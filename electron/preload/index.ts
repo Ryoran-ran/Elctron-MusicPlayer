@@ -13,6 +13,10 @@ const api: LibraryApi = {
   openAlbumFolder: (id) => ipcRenderer.invoke('album:open-folder', id),
   rescan: () => ipcRenderer.invoke('library:rescan'),
   saveQueue: (entries) => ipcRenderer.invoke('queue:save', entries),
+  savePlaylist: (id, details) =>
+    ipcRenderer.invoke('playlist:save', id, details),
+  deletePlaylist: (id) => ipcRenderer.invoke('playlist:delete', id),
+  queuePlaylist: (id, mode) => ipcRenderer.invoke('playlist:queue', id, mode),
   chooseCover: (id) => ipcRenderer.invoke('cover:choose', id),
   importCover: (id, bytes) => ipcRenderer.invoke('cover:import', id, bytes),
   adjustCover: (id, adjustment, expectedCoverPath) =>

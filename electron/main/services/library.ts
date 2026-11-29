@@ -15,10 +15,16 @@ import {
   trackDetailsSchema,
   coverAdjustmentSchema,
   queueSchema,
+  playlistDetailsSchema,
+  playlistQueueModeSchema,
 } from '../../../shared/validation'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
 import type { QueueEntry } from '../../../shared/queue'
+import type {
+  PlaylistDetails,
+  PlaylistQueueMode,
+} from '../../../shared/playlists'
 
 export class LibraryService {
   private db: Database.Database | null = null
@@ -93,6 +99,36 @@ export class LibraryService {
       this.requireRepository().updateTrack(
         idSchema.parse(id),
         trackDetailsSchema.parse(details),
+      )
+      return this.snapshot()
+    })
+  }
+
+  savePlaylist(
+    id: number | null,
+    details: PlaylistDetails,
+  ): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().savePlaylist(
+        id === null ? null : idSchema.parse(id),
+        playlistDetailsSchema.parse(details),
+      )
+      return this.snapshot()
+    })
+  }
+
+  deletePlaylist(id: number): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().deletePlaylist(idSchema.parse(id))
+      return this.snapshot()
+    })
+  }
+
+  queuePlaylist(id: number, mode: PlaylistQueueMode): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().queuePlaylist(
+        idSchema.parse(id),
+        playlistQueueModeSchema.parse(mode),
       )
       return this.snapshot()
     })
@@ -215,6 +251,7 @@ export class LibraryService {
       token: this.token,
       albums,
       queue: this.requireRepository().queue(),
+      playlists: this.requireRepository().playlists(),
       warnings: [
         ...this.warnings,
         ...(missing

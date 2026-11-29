@@ -5,7 +5,7 @@ export function openDatabase(file: string): Database.Database {
   try {
     db.pragma('foreign_keys = ON')
     const version = db.pragma('user_version', { simple: true }) as number
-    if (version > 6)
+    if (version > 8)
       throw new Error(
         'このライブラリは新しいバージョンのアプリで作成されています。',
       )
@@ -129,6 +129,34 @@ export function openDatabase(file: string): Database.Database {
         );
         CREATE INDEX IF NOT EXISTS playback_queue_track ON playback_queue(track_id);
         PRAGMA user_version = 6;`)
+      })()
+    }
+    if (version < 7) {
+      db.transaction(() => {
+        db.exec(`CREATE TABLE IF NOT EXISTS playlists (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          name_key TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS playlist_entries (
+          playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL CHECK (position >= 0),
+          PRIMARY KEY (playlist_id, id), UNIQUE (playlist_id, position)
+        );
+        CREATE INDEX IF NOT EXISTS playlist_entries_track ON playlist_entries(track_id);
+        PRAGMA user_version = 7;`)
+      })()
+    }
+    if (version < 8) {
+      db.transaction(() => {
+        const columns = db.pragma('table_info(albums)') as { name: string }[]
+        if (!columns.some((column) => column.name === 'cover_rotation'))
+          db.exec(
+            'ALTER TABLE albums ADD COLUMN cover_rotation REAL NOT NULL DEFAULT 0 CHECK (cover_rotation BETWEEN -180 AND 180)',
+          )
+        db.pragma('user_version = 8')
       })()
     }
     db.pragma('journal_mode = WAL')

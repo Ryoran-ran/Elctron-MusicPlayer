@@ -18,10 +18,21 @@ export function resolveQueue(
   library: LibrarySnapshot | null,
 ): ResolvedQueueEntry[] {
   if (!library) return []
+  return resolveEntries(library, library.queue)
+}
+
+export function resolveEntries(
+  library: LibrarySnapshot,
+  entries: readonly QueueEntry[],
+  includeDeleted = false,
+): ResolvedQueueEntry[] {
   const tracks = new Map<number, { album: Album; track: Track }>()
   for (const album of library.albums)
-    for (const track of album.tracks) tracks.set(track.id, { album, track })
-  return library.queue.flatMap((entry) => {
+    for (const track of includeDeleted
+      ? [...album.tracks, ...album.deletedTracks]
+      : album.tracks)
+      tracks.set(track.id, { album, track })
+  return entries.flatMap((entry) => {
     const resolved = tracks.get(entry.trackId)
     return resolved ? [{ ...entry, ...resolved, token: library.token }] : []
   })

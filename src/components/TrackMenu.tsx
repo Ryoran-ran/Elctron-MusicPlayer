@@ -8,7 +8,7 @@ import {
 } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 
-interface TrackMenuItem {
+export interface TrackMenuItem {
   label: string
   ariaLabel: string
   icon: ReactNode

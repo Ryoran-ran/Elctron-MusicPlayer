@@ -37,7 +37,19 @@ import { usePlayer } from './features/player/usePlayer'
 import { AlbumEditor } from './components/AlbumEditor'
 import { CoverEditor } from './components/CoverEditor'
 import { QueuePanel } from './components/QueuePanel'
-import { TrackMenu } from './components/TrackMenu'
+import {
+  PlaylistAddDialog,
+  PlaylistDeleteDialog,
+  PlaylistNameDialog,
+  PlaylistView,
+} from './components/Playlists'
+import type {
+  Playlist,
+  PlaylistDetails,
+  PlaylistQueueMode,
+} from '../shared/playlists'
+import { resolvePlaylist } from '../shared/playlists'
+import { TrackMenu, type TrackMenuItem } from './components/TrackMenu'
 import { ReservationDialog, ReservationStatus } from './components/Reservations'
 import { MAX_QUEUE_LENGTH, type QueueEntry } from '../shared/queue'
 import type { CoverAdjustment } from '../shared/cover'
@@ -65,15 +77,40 @@ export default function App() {
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
   const [showQueue, setShowQueue] = useState(false)
+  const [showPlaylists, setShowPlaylists] = useState(false)
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(
+    null,
+  )
+  const [playlistDraft, setPlaylistDraft] = useState<{
+    id: number | null
+    details: PlaylistDetails
+  } | null>(null)
+  const [addingToPlaylist, setAddingToPlaylist] = useState<{
+    trackIds?: number[]
+    playlistId?: number
+  } | null>(null)
+  const [deletingPlaylist, setDeletingPlaylist] = useState<Playlist | null>(
+    null,
+  )
+  const [selectingTracks, setSelectingTracks] = useState(false)
+  const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([])
+  const [pendingQueuePlay, setPendingQueuePlay] = useState<string | null>(null)
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
   const reportError = useCallback((message: string) => setNotice(message), [])
   const player = usePlayer(reportError, library)
-  const { restore, clear } = player
+  const { restore, clear, playQueue } = player
   const selected =
     library?.albums.find((album) => album.id === selectedId) ?? null
+  const selectedPlaylist = library?.playlists.find(
+    (item) => item.id === selectedPlaylistId,
+  )
+  const pickedTracks =
+    selected?.tracks.filter(
+      (track) => selectedTrackIds.includes(track.id) && !track.missing,
+    ) ?? []
   const trackCount =
     library?.albums.reduce((count, album) => count + album.tracks.length, 0) ??
     0
@@ -134,6 +171,9 @@ export default function App() {
       'importCover',
       'adjustCover',
       'saveQueue',
+      'savePlaylist',
+      'deletePlaylist',
+      'queuePlaylist',
       'savePreferences',
     ]
     if (
@@ -179,7 +219,17 @@ export default function App() {
   useEffect(() => {
     if (!selectedId && scrollRef.current)
       scrollRef.current.scrollTop = shelfScroll.current
-  }, [selectedId])
+  }, [selectedId, showPlaylists])
+
+  useEffect(() => {
+    if (
+      !pendingQueuePlay ||
+      !library?.queue.some((entry) => entry.id === pendingQueuePlay)
+    )
+      return
+    playQueue(pendingQueuePlay)
+    setPendingQueuePlay(null)
+  }, [library, pendingQueuePlay, playQueue])
 
   async function operation(action: () => Promise<LibrarySnapshot | null>) {
     if (busy || !ready) return
@@ -210,10 +260,30 @@ export default function App() {
   }
 
   function openAlbum(album: Album) {
-    if (selectedId === null)
+    if (selectedId === null && !showPlaylists)
       shelfScroll.current = scrollRef.current?.scrollTop ?? 0
+    setShowPlaylists(false)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
     setSelectedId(album.id)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  function openPlaylist(id: number | null) {
+    if (!showPlaylists && selectedId === null)
+      shelfScroll.current = scrollRef.current?.scrollTop ?? 0
+    setShowPlaylists(true)
+    setSelectedPlaylistId(id)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  function openShelf() {
+    setShowPlaylists(false)
+    setSelectedId(null)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
   }
 
   function openPlayingAlbum() {
@@ -239,45 +309,64 @@ export default function App() {
     }
   }
 
+  function trackMenuItems(track: Track): TrackMenuItem[] {
+    const unavailable = track.missing || !!track.deletedAt
+    return [
+      {
+        label: '情報を編集',
+        ariaLabel: `${track.title}の情報を編集`,
+        icon: <Pencil size={16} />,
+        disabled: !!track.deletedAt,
+        onSelect: () => setEditingTrack(track),
+      },
+      {
+        label: 'キューに追加',
+        ariaLabel: `${track.title}をキューに追加`,
+        icon: <ListPlus size={16} />,
+        disabled: unavailable,
+        onSelect: () => void enqueue([track]),
+      },
+      {
+        label: 'プレイリストに追加…',
+        ariaLabel: `${track.title}をプレイリストに追加`,
+        icon: <ListMusic size={16} />,
+        disabled: unavailable,
+        onSelect: () =>
+          setAddingToPlaylist({
+            trackIds: [track.id],
+            playlistId: selectedPlaylistId ?? undefined,
+          }),
+      },
+      {
+        label: '再生予約…',
+        ariaLabel: `${track.title}の再生予約`,
+        icon: <Clock size={16} />,
+        disabled: unavailable || !player.selection,
+        title: player.selection
+          ? '次に再生・最後の曲として予約'
+          : '曲を再生してから予約できます',
+        onSelect: () => setReservingTrackId(track.id),
+      },
+      {
+        label: 'Finderで表示',
+        ariaLabel: `${track.title}をFinderで表示`,
+        icon: <FolderOpen size={16} />,
+        disabled: unavailable,
+        onSelect: () =>
+          void openSavedLocation(() =>
+            window.libraryApi.showTrackInFolder(track.id),
+          ),
+      },
+    ]
+  }
+
   function renderTrackMenu(track: Track) {
     return (
       <TrackMenu
         label={`${track.title}のその他の操作`}
         disabled={busy || !ready}
         items={[
-          {
-            label: '情報を編集',
-            ariaLabel: `${track.title}の情報を編集`,
-            icon: <Pencil size={16} />,
-            onSelect: () => setEditingTrack(track),
-          },
-          {
-            label: 'キューに追加',
-            ariaLabel: `${track.title}をキューに追加`,
-            icon: <ListPlus size={16} />,
-            disabled: track.missing,
-            onSelect: () => void enqueue([track]),
-          },
-          {
-            label: '再生予約…',
-            ariaLabel: `${track.title}の再生予約`,
-            icon: <Clock size={16} />,
-            disabled: track.missing || !player.selection,
-            title: player.selection
-              ? '次に再生・最後の曲として予約'
-              : '曲を再生してから予約できます',
-            onSelect: () => setReservingTrackId(track.id),
-          },
-          {
-            label: 'Finderで表示',
-            ariaLabel: `${track.title}をFinderで表示`,
-            icon: <FolderOpen size={16} />,
-            disabled: track.missing,
-            onSelect: () =>
-              void openSavedLocation(() =>
-                window.libraryApi.showTrackInFolder(track.id),
-              ),
-          },
+          ...trackMenuItems(track),
           {
             label: '曲を削除…',
             ariaLabel: `${track.title}を削除`,
@@ -288,6 +377,53 @@ export default function App() {
         ]}
       />
     )
+  }
+
+  async function savePlaylist(
+    id: number | null,
+    details: PlaylistDetails,
+  ): Promise<void> {
+    const existing = new Set(library?.playlists.map((item) => item.id) ?? [])
+    await commitChange(async () => {
+      const next = await window.libraryApi.savePlaylist(id, details)
+      const created = next.playlists.find((item) => !existing.has(item.id))
+      if (id !== null) setSelectedPlaylistId(id)
+      else if (created) setSelectedPlaylistId(created.id)
+      return next
+    })
+  }
+
+  async function queuePlaylist(
+    id: number,
+    mode: PlaylistQueueMode,
+    entryId?: string,
+  ): Promise<void> {
+    const playlist = library?.playlists.find((item) => item.id === id)
+    const playable =
+      library && playlist
+        ? resolvePlaylist(library, playlist).filter(
+            (entry) => !entry.track.missing && !entry.track.deletedAt,
+          )
+        : []
+    const start = entryId
+      ? Math.max(
+          0,
+          playable.findIndex((entry) => entry.id === entryId),
+        )
+      : 0
+    await commitChange(async () => {
+      const next = await window.libraryApi.queuePlaylist(id, mode)
+      if (mode === 'replace') setPendingQueuePlay(next.queue[start]?.id ?? null)
+      return next
+    })
+  }
+
+  async function removePlaylist(): Promise<void> {
+    if (!deletingPlaylist) return
+    await commitChange(() =>
+      window.libraryApi.deletePlaylist(deletingPlaylist.id),
+    )
+    if (selectedPlaylistId === deletingPlaylist.id) setSelectedPlaylistId(null)
   }
 
   async function openSavedLocation(action: () => Promise<void>) {
@@ -399,10 +535,24 @@ export default function App() {
           </div>
         </div>
         <div className="sidebar-section-label">マイライブラリ</div>
-        <button className="nav-item active" onClick={() => setSelectedId(null)}>
+        <button
+          className={`nav-item ${!showPlaylists ? 'active' : ''}`}
+          aria-current={!showPlaylists ? 'page' : undefined}
+          onClick={openShelf}
+        >
           <Library size={19} />
           <span>CD棚</span>
           <span className="nav-count">{library?.albums.length ?? 0}</span>
+        </button>
+        <button
+          className={`nav-item ${showPlaylists ? 'active' : ''}`}
+          aria-current={showPlaylists ? 'page' : undefined}
+          disabled={busy || !ready || !library}
+          onClick={() => openPlaylist(null)}
+        >
+          <ListMusic size={19} />
+          <span>プレイリスト</span>
+          <span className="nav-count">{library?.playlists?.length ?? 0}</span>
         </button>
         <div className="sidebar-library">
           <span className="status-dot" />
@@ -439,7 +589,11 @@ export default function App() {
           <div className="breadcrumb">
             <span>ライブラリ</span>
             <span>/</span>
-            <strong>{selected ? selected.title : 'CD棚'}</strong>
+            <strong>
+              {showPlaylists
+                ? (selectedPlaylist?.name ?? 'プレイリスト')
+                : (selected?.title ?? 'CD棚')}
+            </strong>
           </div>
           <div className="topbar-actions">
             <button
@@ -501,9 +655,35 @@ export default function App() {
               )}
             </details>
           )}
-          {selected && library ? (
+          {showPlaylists && library ? (
+            <PlaylistView
+              key={selectedPlaylistId ?? 'shelf'}
+              library={library}
+              selectedId={selectedPlaylistId}
+              onSelect={openPlaylist}
+              onBack={() => openPlaylist(null)}
+              busy={busy || !ready}
+              onNew={() =>
+                setPlaylistDraft({
+                  id: null,
+                  details: { name: '', entries: [] },
+                })
+              }
+              onRename={(playlist) =>
+                setPlaylistDraft({
+                  id: playlist.id,
+                  details: { name: playlist.name, entries: playlist.entries },
+                })
+              }
+              onAdd={(id) => setAddingToPlaylist({ playlistId: id })}
+              onDelete={setDeletingPlaylist}
+              onSave={savePlaylist}
+              onQueue={queuePlaylist}
+              trackMenuItems={trackMenuItems}
+            />
+          ) : selected && library ? (
             <>
-              <button className="back-link" onClick={() => setSelectedId(null)}>
+              <button className="back-link" onClick={openShelf}>
                 <ArrowLeft size={16} /> CD棚に戻る
               </button>
               <section className="album-detail">
@@ -606,6 +786,16 @@ export default function App() {
                   <span className="track-hint">曲を選ぶと再生します</span>
                   <button
                     className="button secondary"
+                    disabled={busy || !ready || !selected.tracks.length}
+                    onClick={() => {
+                      setSelectingTracks(!selectingTracks)
+                      setSelectedTrackIds([])
+                    }}
+                  >
+                    {selectingTracks ? '選択を終了' : '曲を選択'}
+                  </button>
+                  <button
+                    className="button secondary"
                     disabled={
                       busy ||
                       !ready ||
@@ -644,9 +834,59 @@ export default function App() {
                 selected={tagFilters}
                 onChange={setTagFilters}
               />
+              {selectingTracks && (
+                <div
+                  className="track-selection-bar"
+                  role="group"
+                  aria-label="アルバムの曲を選択"
+                >
+                  <strong>{pickedTracks.length}曲を選択中</strong>
+                  <button
+                    className="button secondary"
+                    disabled={busy || !ready}
+                    onClick={() =>
+                      setSelectedTrackIds((ids) => [
+                        ...new Set([
+                          ...ids,
+                          ...filteredTracks
+                            .filter((track) => !track.missing)
+                            .map((track) => track.id),
+                        ]),
+                      ])
+                    }
+                  >
+                    表示中の曲をすべて選択
+                  </button>
+                  <button
+                    className="button secondary"
+                    disabled={busy || !pickedTracks.length}
+                    onClick={() => setSelectedTrackIds([])}
+                  >
+                    選択を解除
+                  </button>
+                  <button
+                    className="button primary"
+                    disabled={busy || !ready || !pickedTracks.length}
+                    onClick={() =>
+                      setAddingToPlaylist({
+                        trackIds: pickedTracks.map((track) => track.id),
+                        playlistId: selectedPlaylistId ?? undefined,
+                      })
+                    }
+                  >
+                    <ListPlus size={15} />
+                    プレイリストに追加
+                  </button>
+                </div>
+              )}
               <table className="track-table">
                 <thead>
                   <tr>
+                    {selectingTracks && (
+                      <th className="selection-column">
+                        <span className="sr-only">選択</span>
+                      </th>
+                    )}
                     <th className="number-column">#</th>
                     <th>曲名 / アーティスト</th>
                     <th className="time-column">時間</th>
@@ -663,8 +903,28 @@ export default function App() {
                     return (
                       <tr
                         key={track.id}
-                        className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''}`}
+                        className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''} ${selectingTracks && selectedTrackIds.includes(track.id) ? 'track-selected' : ''}`}
                       >
+                        {selectingTracks && (
+                          <td className="selection-column">
+                            <input
+                              type="checkbox"
+                              aria-label={`${track.title}を選択`}
+                              checked={
+                                selectedTrackIds.includes(track.id) &&
+                                !track.missing
+                              }
+                              disabled={busy || track.missing}
+                              onChange={(event) =>
+                                setSelectedTrackIds((ids) =>
+                                  event.target.checked
+                                    ? [...ids, track.id]
+                                    : ids.filter((id) => id !== track.id),
+                                )
+                              }
+                            />
+                          </td>
+                        )}
                         <td className="number-column">
                           {current && player.playing ? (
                             <span className="equalizer">♫</span>
@@ -799,6 +1059,7 @@ export default function App() {
                     <button
                       className="album-card"
                       key={album.id}
+                      aria-label={album.title}
                       onClick={() => openAlbum(album)}
                     >
                       <div className="album-art">
@@ -909,7 +1170,50 @@ export default function App() {
           error={notice}
           onSave={(entries) => void saveQueue(entries)}
           onReserve={setReservingTrackId}
+          onSavePlaylist={() => {
+            setShowQueue(false)
+            setPlaylistDraft({
+              id: null,
+              details: { name: '', entries: [...(library?.queue ?? [])] },
+            })
+          }}
           onClose={() => setShowQueue(false)}
+        />
+      )}
+      {playlistDraft && (
+        <PlaylistNameDialog
+          key={playlistDraft.id ?? 'new'}
+          draft={playlistDraft}
+          onSave={async (id, details) => {
+            await savePlaylist(id, details)
+            setShowPlaylists(true)
+            setSelectingTracks(false)
+            setSelectedTrackIds([])
+            if (scrollRef.current) scrollRef.current.scrollTop = 0
+          }}
+          onClose={() => setPlaylistDraft(null)}
+        />
+      )}
+      {addingToPlaylist && library && (
+        <PlaylistAddDialog
+          library={library}
+          initialTrackIds={addingToPlaylist.trackIds}
+          initialPlaylistId={addingToPlaylist.playlistId}
+          onSave={async (id, details) => {
+            await savePlaylist(id, details)
+            setShowPlaylists(true)
+            setSelectingTracks(false)
+            setSelectedTrackIds([])
+            if (scrollRef.current) scrollRef.current.scrollTop = 0
+          }}
+          onClose={() => setAddingToPlaylist(null)}
+        />
+      )}
+      {deletingPlaylist && (
+        <PlaylistDeleteDialog
+          playlist={deletingPlaylist}
+          onDelete={removePlaylist}
+          onClose={() => setDeletingPlaylist(null)}
         />
       )}
       {reservingTrackId !== null && library && (

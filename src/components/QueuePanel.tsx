@@ -24,6 +24,7 @@ export function QueuePanel({
   onSave,
   onClose,
   onReserve,
+  onSavePlaylist,
 }: {
   player: PlayerState
   busy: boolean
@@ -31,6 +32,7 @@ export function QueuePanel({
   onSave: (entries: QueueEntry[]) => void
   onClose: () => void
   onReserve: (trackId: number) => void
+  onSavePlaylist: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -78,6 +80,13 @@ export function QueuePanel({
       )}
       <ReservationStatus player={player} busy={busy} onChange={onReserve} />
       <div className="queue-controls">
+        <button
+          className="button secondary"
+          disabled={busy || !entries.length}
+          onClick={onSavePlaylist}
+        >
+          <ListMusic size={15} /> プレイリストに保存
+        </button>
         <button
           className="button primary"
           disabled={busy || !playable}

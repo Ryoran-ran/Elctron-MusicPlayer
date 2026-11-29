@@ -287,6 +287,926 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
   }
 })
 
+test('playlists save the queue, edit order and names, add tracks from menus, persist and delete independently of audio', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-playlist-edit-e2e-'),
+  )
+  const source = path.join(workspace, 'source')
+  const profile = path.join(workspace, 'profile')
+  await mkdir(profile)
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  await writeFile(
+    path.join(profile, 'preferences.json'),
+    JSON.stringify({
+      libraryRoot: null,
+      speed: 100,
+      volume: 0,
+      width: 1280,
+      height: 860,
+    }),
+  )
+  const launch = () =>
+    electron.launch({
+      executablePath: require('electron'),
+      args: ['.', `--user-data-dir=${profile}`],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+    })
+  let app = await launch()
+  try {
+    let page = await app.firstWindow()
+    await expect(
+      page.getByRole('heading', { name: 'CD棚を、ここから。' }),
+    ).toBeVisible()
+    await chooseImport(app, page, [source])
+    const saved = await page.evaluate(() => window.libraryApi.rescan())
+    const [a, b] = saved.albums
+    await page.getByRole('button', { name: a.title }).click()
+    await page
+      .getByRole('button', { name: '表示中の曲をキューに追加', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: '01 Original toneを再生', exact: true })
+      .click()
+    await page
+      .getByRole('combobox', { name: '再生モード', exact: true })
+      .selectOption('repeat-track')
+    const audioSource = await page.locator('audio').getAttribute('src')
+    await page.getByRole('button', { name: 'CD棚に戻る' }).click()
+    await page.getByRole('button', { name: b.title }).click()
+    await clickTrackMenuItem(
+      page,
+      '01 Original tone',
+      '01 Original toneをキューに追加',
+    )
+    await page
+      .getByRole('button', { name: '再生キューを開く（3曲）', exact: true })
+      .click()
+    await page
+      .getByRole('dialog', { name: '再生キュー', exact: false })
+      .getByRole('button', { name: 'プレイリストに保存', exact: true })
+      .click()
+    let editor = page.getByRole('dialog', {
+      name: 'プレイリストを作成',
+      exact: true,
+    })
+    await editor
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('初級クラス')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    let panel = page.getByRole('region', { name: 'プレイリスト', exact: true })
+    const rows = () => panel.locator('.playlist-entries tbody > tr')
+    await expect(rows()).toHaveCount(3)
+    await panel
+      .getByRole('button', { name: '1番目のプレイリスト曲の操作', exact: true })
+      .click()
+    await panel
+      .getByRole('menuitem', { name: '1番目の曲を下へ移動', exact: true })
+      .click()
+    await expect(rows().first()).toContainText('02 Short tone')
+    await panel
+      .getByRole('button', { name: '3番目のプレイリスト曲の操作', exact: true })
+      .click()
+    await panel
+      .getByRole('menuitem', {
+        name: '3番目の曲をプレイリストから外す',
+        exact: true,
+      })
+      .click()
+    await expect(rows()).toHaveCount(2)
+    await panel.getByRole('button', { name: '曲を追加', exact: true }).click()
+    let add = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await add
+      .getByRole('combobox', { name: '曲を探すアルバム', exact: true })
+      .selectOption(String(b.id))
+    await add
+      .getByRole('checkbox', {
+        name: `${b.tracks[0].title}（${b.title}）を選択`,
+        exact: true,
+      })
+      .check()
+    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(rows()).toHaveCount(3)
+    await expect(rows().nth(2)).toContainText(b.title)
+    await panel
+      .getByRole('button', { name: 'プレイリスト名を変更', exact: true })
+      .click()
+    editor = page.getByRole('dialog', {
+      name: 'プレイリスト名を変更',
+      exact: true,
+    })
+    await editor
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('デモ用')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(
+      panel.getByRole('heading', { name: 'デモ用', exact: true }),
+    ).toBeVisible()
+    const originalQueue = await page.evaluate(
+      async () => (await window.libraryApi.initialize()).library!.queue,
+    )
+    expect(originalQueue.map((entry) => entry.trackId)).toEqual([
+      a.tracks[0].id,
+      a.tracks[1].id,
+      b.tracks[0].id,
+    ])
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((element) => (element as HTMLAudioElement).paused),
+    ).toBe(false)
+    await panel
+      .getByRole('button', { name: 'プレイリスト一覧に戻る', exact: true })
+      .click()
+    await panel.getByRole('button', { name: '新しく作る', exact: true }).click()
+    editor = page.getByRole('dialog', {
+      name: 'プレイリストを作成',
+      exact: true,
+    })
+    await editor
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('デモ用')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(editor.getByRole('alert')).toContainText(
+      '同じ名前のプレイリスト',
+    )
+    await expect(
+      editor.getByRole('textbox', { name: 'プレイリスト名', exact: true }),
+    ).toHaveValue('デモ用')
+    await editor
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('練習用')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(
+      panel.getByRole('heading', { name: '練習用', exact: true }),
+    ).toBeVisible()
+    await expect(
+      panel.getByRole('button', { name: '置き換えて再生', exact: true }),
+    ).toBeDisabled()
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'CD棚', exact: false })
+      .click()
+    await page.getByRole('button', { name: b.title, exact: true }).click()
+    await clickTrackMenuItem(
+      page,
+      '01 Original tone',
+      '01 Original toneをプレイリストに追加',
+    )
+    add = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(
+      panel.getByRole('heading', { name: '練習用', exact: true }),
+    ).toBeVisible()
+    await expect(rows()).toHaveCount(1)
+    await panel
+      .getByRole('button', { name: 'プレイリスト一覧に戻る', exact: true })
+      .click()
+    await panel.getByRole('button', { name: 'デモ用', exact: true }).click()
+    await panel
+      .getByRole('button', { name: 'キューに追加', exact: true })
+      .click()
+    await expect(panel.getByRole('status')).toContainText(
+      'キューに追加しました',
+    )
+    expect(
+      (await page.evaluate(() => window.libraryApi.initialize())).library!
+        .queue,
+    ).toHaveLength(6)
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    await page.setViewportSize({ width: 920, height: 640 })
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await page.screenshot({
+      path: 'test-results/playlists.png',
+      fullPage: true,
+    })
+    await app.close()
+    app = await launch()
+    page = await app.firstWindow()
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'プレイリスト', exact: false })
+      .click()
+    panel = page.getByRole('region', { name: 'プレイリスト', exact: true })
+    await panel.getByRole('button', { name: 'デモ用', exact: true }).click()
+    await expect(rows().locator('.track-title strong')).toHaveText([
+      '02 Short tone',
+      '01 Original tone',
+      '01 Original tone',
+    ])
+    await panel
+      .getByRole('button', { name: 'プレイリストを削除', exact: true })
+      .click()
+    let confirm = page.getByRole('dialog', {
+      name: 'プレイリストを削除しますか？',
+      exact: true,
+    })
+    await confirm
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(rows()).toHaveCount(3)
+    await panel
+      .getByRole('button', { name: 'プレイリストを削除', exact: true })
+      .click()
+    confirm = page.getByRole('dialog', {
+      name: 'プレイリストを削除しますか？',
+      exact: true,
+    })
+    await confirm.getByRole('button', { name: '削除する', exact: true }).click()
+    await expect(panel.locator('.album-grid .album-card')).toHaveCount(1)
+    expect(
+      (await page.evaluate(() => window.libraryApi.initialize())).library!
+        .queue,
+    ).toHaveLength(6)
+    expect(await readFile(path.join(saved.root, a.tracks[0].filePath))).toEqual(
+      await readFile(
+        path.join(source, '01 Waltz Practice', '01 Original tone.wav'),
+      ),
+    )
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('playlist creation from a track, playback replacement and live reservations remain independent of saved playlist edits and deletion', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-playlist-play-e2e-'),
+  )
+  const source = path.join(workspace, 'source')
+  const profile = path.join(workspace, 'profile')
+  await mkdir(profile)
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  await writeFile(
+    path.join(profile, 'preferences.json'),
+    JSON.stringify({
+      libraryRoot: null,
+      speed: 110,
+      volume: 0,
+      width: 1280,
+      height: 860,
+    }),
+  )
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${profile}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await expect(
+      page.getByRole('heading', { name: 'CD棚を、ここから。' }),
+    ).toBeVisible()
+    await chooseImport(app, page, [source])
+    await page.getByRole('button', { name: '01 Waltz Practice' }).click()
+    await clickTrackMenuItem(
+      page,
+      '01 Original tone',
+      '01 Original toneをプレイリストに追加',
+    )
+    let add = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await add
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('デモ用')
+    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    let panel = page.getByRole('region', { name: 'プレイリスト', exact: true })
+    await panel.getByRole('button', { name: '曲を追加', exact: true }).click()
+    add = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await add
+      .getByRole('checkbox', {
+        name: '01 Original tone（01 Waltz Practice）を選択',
+        exact: true,
+      })
+      .check()
+    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(panel.locator('.playlist-entries tbody > tr')).toHaveCount(2)
+    await panel
+      .getByRole('button', { name: '置き換えて再生', exact: true })
+      .click()
+    await expect(
+      panel.getByRole('heading', { name: 'デモ用', exact: true }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: '一時停止', exact: true }),
+    ).toBeVisible()
+    const queue = (await page.evaluate(() => window.libraryApi.initialize()))
+      .library!.queue
+    expect(queue).toHaveLength(2)
+    const audioSource = await page.locator('audio').getAttribute('src')
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'CD棚', exact: false })
+      .click()
+    await page
+      .getByRole('button', { name: '01 Waltz Practice', exact: true })
+      .click()
+    await clickTrackMenuItem(page, '02 Short tone', '02 Short toneの再生予約')
+    await page
+      .getByRole('dialog', { name: '再生予約', exact: true })
+      .getByRole('button', { name: '最後の曲として予約', exact: true })
+      .click()
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'プレイリスト', exact: false })
+      .click()
+    panel = page.getByRole('region', { name: 'プレイリスト', exact: true })
+    await panel.getByRole('button', { name: 'デモ用', exact: true }).click()
+    await panel
+      .getByRole('button', { name: 'プレイリスト名を変更', exact: true })
+      .click()
+    const editor = page.getByRole('dialog', {
+      name: 'プレイリスト名を変更',
+      exact: true,
+    })
+    await editor
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('本番用')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await panel
+      .getByRole('button', { name: 'プレイリスト一覧に戻る', exact: true })
+      .click()
+    await expect(
+      page.locator('.workspace > .reservation-status'),
+    ).toContainText('最後の曲として予約')
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'プレイリスト', exact: false })
+      .click()
+    await panel.getByRole('button', { name: '本番用', exact: true }).click()
+    await page
+      .getByRole('region', { name: 'プレイリスト', exact: true })
+      .getByRole('button', { name: '置き換えて再生', exact: true })
+      .click()
+    await expect(page.locator('.workspace > .reservation-status')).toHaveCount(
+      0,
+    )
+    const loaded = (await page.evaluate(() => window.libraryApi.initialize()))
+      .library!.queue
+    expect(loaded).toHaveLength(2)
+    expect(loaded[0].id).not.toBe(queue[0].id)
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'プレイリスト', exact: false })
+      .click()
+    panel = page.getByRole('region', { name: 'プレイリスト', exact: true })
+    await panel.getByRole('button', { name: '本番用', exact: true }).click()
+    await panel
+      .getByRole('button', { name: 'プレイリストを削除', exact: true })
+      .click()
+    await page
+      .getByRole('dialog', {
+        name: 'プレイリストを削除しますか？',
+        exact: true,
+      })
+      .getByRole('button', { name: '削除する', exact: true })
+      .click()
+    await expect(panel).toContainText('プレイリストはまだありません')
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((element) => (element as HTMLAudioElement).paused),
+    ).toBe(false)
+    await page
+      .getByRole('button', { name: '再生キューを開く（2曲）', exact: true })
+      .click()
+    const queuePanel = page.getByRole('dialog', {
+      name: '再生キュー',
+      exact: false,
+    })
+    await finishPlayingTrack(page)
+    await expect(queuePanel.locator('.queue-list > li').nth(1)).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+    await expect
+      .poll(() =>
+        page
+          .locator('audio')
+          .evaluate((element) => (element as HTMLAudioElement).playbackRate),
+      )
+      .toBe(1.1)
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('album-style playlist pages and bulk album selection preserve playback, selections on cancel and source track order', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-playlist-bulk-e2e-'),
+  )
+  const source = path.join(workspace, 'source')
+  const profile = path.join(workspace, 'profile')
+  await mkdir(profile)
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  await writeFile(
+    path.join(profile, 'preferences.json'),
+    JSON.stringify({
+      libraryRoot: null,
+      speed: 100,
+      volume: 0,
+      width: 1280,
+      height: 860,
+    }),
+  )
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${profile}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await expect(
+      page.getByRole('heading', { name: 'CD棚を、ここから。' }),
+    ).toBeVisible()
+    await chooseImport(app, page, [source])
+    const library = (await page.evaluate(() => window.libraryApi.initialize()))
+      .library!
+    const [a, b, c] = library.albums
+    await page.getByRole('button', { name: a.title, exact: true }).click()
+    await page
+      .getByRole('button', { name: `${a.tracks[0].title}を再生`, exact: true })
+      .click()
+    await page
+      .getByRole('combobox', { name: '再生モード', exact: true })
+      .selectOption('repeat-track')
+    const audioSource = await page.locator('audio').getAttribute('src')
+    await page.setViewportSize({ width: 920, height: 640 })
+    await page.getByRole('button', { name: '曲を選択', exact: true }).click()
+    const selection = page.getByRole('group', {
+      name: 'アルバムの曲を選択',
+      exact: true,
+    })
+    await expect(
+      selection.getByRole('button', {
+        name: 'プレイリストに追加',
+        exact: true,
+      }),
+    ).toBeDisabled()
+    await page
+      .getByRole('checkbox', {
+        name: `${a.tracks[1].title}を選択`,
+        exact: true,
+      })
+      .check()
+    await expect(selection).toContainText('1曲を選択中')
+    await selection
+      .getByRole('button', { name: '表示中の曲をすべて選択', exact: true })
+      .click()
+    await expect(selection).toContainText('2曲を選択中')
+    await selection
+      .getByRole('button', { name: '選択を解除', exact: true })
+      .click()
+    // Select in reverse click order; the saved list should retain the album's track order.
+    await page
+      .getByRole('checkbox', {
+        name: `${a.tracks[1].title}を選択`,
+        exact: true,
+      })
+      .check()
+    await page
+      .getByRole('checkbox', {
+        name: `${a.tracks[0].title}を選択`,
+        exact: true,
+      })
+      .check()
+    await page.screenshot({
+      path: 'test-results/album-selection.png',
+      fullPage: true,
+    })
+    await selection
+      .getByRole('button', { name: 'プレイリストに追加', exact: true })
+      .click()
+    let picker = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await expect(picker.getByRole('checkbox').first()).toBeChecked()
+    await expect(picker.getByRole('checkbox').nth(1)).toBeChecked()
+    await picker
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(selection).toContainText('2曲を選択中')
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    await selection
+      .getByRole('button', { name: 'プレイリストに追加', exact: true })
+      .click()
+    picker = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await picker
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('パーティー用')
+    await page.screenshot({
+      path: 'test-results/playlist-bulk-picker.png',
+      fullPage: true,
+    })
+    await picker.getByRole('button', { name: '追加する', exact: true }).click()
+    const panel = page.getByRole('region', {
+      name: 'プレイリスト',
+      exact: true,
+    })
+    await expect(
+      panel.getByRole('heading', { name: 'パーティー用', exact: true }),
+    ).toBeVisible()
+    await expect(panel.locator('.album-detail')).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const readList = async () =>
+      (await page.evaluate(() => window.libraryApi.initialize())).library!
+        .playlists[0]
+    expect((await readList()).entries.map((entry) => entry.trackId)).toEqual(
+      a.tracks.map((track) => track.id),
+    )
+    expect(
+      (await page.evaluate(() => window.libraryApi.initialize())).library!
+        .queue,
+    ).toHaveLength(0)
+    await panel.getByRole('button', { name: '曲を追加', exact: true }).click()
+    picker = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await expect(
+      picker.getByRole('button', { name: '追加する', exact: true }),
+    ).toBeDisabled()
+    await picker
+      .getByRole('combobox', { name: '曲を探すアルバム', exact: true })
+      .selectOption(String(b.id))
+    await picker
+      .getByRole('button', { name: '表示中の曲をすべて選択', exact: true })
+      .click()
+    await picker
+      .getByRole('combobox', { name: '曲を探すアルバム', exact: true })
+      .selectOption(String(c.id))
+    await picker
+      .getByRole('button', { name: '表示中の曲をすべて選択', exact: true })
+      .click()
+    await expect(picker).toContainText('4曲を選択中')
+    await picker.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(panel.locator('.playlist-entries tbody > tr')).toHaveCount(6)
+    expect((await readList()).entries.map((entry) => entry.trackId)).toEqual(
+      [...a.tracks, ...b.tracks, ...c.tracks].map((track) => track.id),
+    )
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).paused),
+    ).toBe(false)
+    await page.screenshot({
+      path: 'test-results/playlist-detail.png',
+      fullPage: true,
+    })
+    await panel
+      .getByRole('button', { name: 'プレイリスト一覧に戻る', exact: true })
+      .click()
+    await expect(
+      panel.getByRole('heading', {
+        name: 'わたしのプレイリスト.',
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(panel.locator('.album-grid .album-card')).toHaveCount(1)
+    await page.screenshot({
+      path: 'test-results/playlist-shelf.png',
+      fullPage: true,
+    })
+    await panel
+      .getByRole('button', { name: 'パーティー用', exact: true })
+      .click()
+    await panel
+      .getByRole('button', { name: '3番目の曲を再生', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: '再生キューを開く（6曲）', exact: true })
+      .click()
+    const queuePanel = page.getByRole('dialog', {
+      name: '再生キュー',
+      exact: false,
+    })
+    await expect(queuePanel.locator('.queue-list > li').nth(2)).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+    await expect(page.locator('audio')).toHaveAttribute(
+      'src',
+      new RegExp(`/track/${b.tracks[0].id}$`),
+    )
+    await queuePanel
+      .getByRole('button', { name: '再生キューを閉じる', exact: true })
+      .click()
+    await page
+      .locator('.player')
+      .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
+      .click()
+    await expect(
+      page.getByRole('heading', { name: b.title, exact: true }),
+    ).toBeVisible()
+    expect(await page.getByRole('checkbox').count()).toBe(0)
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('playlist track menus share library actions and reservations while removal only changes the saved playlist', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-playlist-actions-e2e-'),
+  )
+  const source = path.join(workspace, 'source')
+  const profile = path.join(workspace, 'profile')
+  await mkdir(profile)
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  await writeFile(
+    path.join(profile, 'preferences.json'),
+    JSON.stringify({
+      libraryRoot: null,
+      speed: 100,
+      volume: 0,
+      width: 1280,
+      height: 860,
+    }),
+  )
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${profile}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await expect(
+      page.getByRole('heading', { name: 'CD棚を、ここから。' }),
+    ).toBeVisible()
+    await chooseImport(app, page, [source])
+    const saved = await page.evaluate(async () => {
+      const library = (await window.libraryApi.initialize()).library!
+      const [a, b, c] = library.albums
+      return window.libraryApi.savePlaylist(null, {
+        name: '演奏用',
+        entries: [
+          a.tracks[0],
+          b.tracks[0],
+          b.tracks[0],
+          c.tracks[0],
+          a.tracks[1],
+        ].map((track) => ({ id: crypto.randomUUID(), trackId: track.id })),
+      })
+    })
+    const [a, b, c] = saved.albums
+    const initialEntries = saved.playlists[0].entries
+    const bFile = path.join(saved.root, b.tracks[0].filePath)
+    const bAudio = await readFile(bFile)
+    await page.getByRole('button', { name: '再読み込み', exact: true }).click()
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'プレイリスト', exact: false })
+      .click()
+    const panel = page.getByRole('region', {
+      name: 'プレイリスト',
+      exact: true,
+    })
+    await panel.getByRole('button', { name: '演奏用', exact: true }).click()
+    const openMenu = async (index: number) => {
+      await panel
+        .getByRole('button', {
+          name: `${index}番目のプレイリスト曲の操作`,
+          exact: true,
+        })
+        .click()
+      return panel.getByRole('menu', {
+        name: `${index}番目のプレイリスト曲の操作`,
+        exact: true,
+      })
+    }
+    const action = async (index: number, name: string) => {
+      const menu = await openMenu(index)
+      await menu.getByRole('menuitem', { name, exact: true }).click()
+    }
+    let menu = await openMenu(1)
+    await expect(
+      menu.getByRole('menuitem', {
+        name: `${a.tracks[0].title}の再生予約`,
+        exact: true,
+      }),
+    ).toBeDisabled()
+    await expect(
+      menu.getByRole('menuitem', {
+        name: `${a.tracks[0].title}を削除`,
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await panel
+      .getByRole('button', { name: '1番目の曲を再生', exact: true })
+      .click()
+    await page
+      .getByRole('combobox', { name: '再生モード', exact: true })
+      .selectOption('repeat-track')
+    const audioSource = await page.locator('audio').getAttribute('src')
+    await action(2, `${b.tracks[0].title}の情報を編集`)
+    const editor = page.getByRole('dialog', {
+      name: '曲の情報を編集',
+      exact: true,
+    })
+    await editor
+      .getByRole('textbox', { name: '曲名', exact: false })
+      .fill('予約曲')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(
+      panel.locator('.playlist-entries tbody > tr').nth(1),
+    ).toContainText('予約曲')
+    await expect(
+      panel.locator('.playlist-entries tbody > tr').nth(2),
+    ).toContainText('予約曲')
+    await action(2, '予約曲をキューに追加')
+    let snapshot = (await page.evaluate(() => window.libraryApi.initialize()))
+      .library!
+    expect(snapshot.queue).toHaveLength(6)
+    expect(snapshot.playlists[0].entries).toEqual(initialEntries)
+    expect(snapshot.albums[1].tracks[0].title).toBe('予約曲')
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    await app.evaluate(({ shell }) => {
+      Reflect.set(globalThis, 'playlistFinderCalls', [] as string[])
+      shell.showItemInFolder = (file) =>
+        Reflect.get(globalThis, 'playlistFinderCalls').push(file)
+    })
+    await action(2, '予約曲をFinderで表示')
+    await expect
+      .poll(() =>
+        app.evaluate(() => Reflect.get(globalThis, 'playlistFinderCalls')),
+      )
+      .toEqual([bFile])
+    await action(2, '予約曲をプレイリストに追加')
+    const add = page.getByRole('dialog', {
+      name: 'プレイリストに曲を追加',
+      exact: true,
+    })
+    await add
+      .getByRole('combobox', { name: '追加先のプレイリスト', exact: true })
+      .selectOption('0')
+    await add
+      .getByRole('textbox', { name: 'プレイリスト名', exact: true })
+      .fill('予備用')
+    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(
+      panel.getByRole('heading', { name: '予備用', exact: true }),
+    ).toBeVisible()
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    await panel
+      .getByRole('button', { name: 'プレイリスト一覧に戻る', exact: true })
+      .click()
+    await panel.getByRole('button', { name: '演奏用', exact: true }).click()
+    await action(2, '予約曲の再生予約')
+    let reservation = page.getByRole('dialog', {
+      name: '再生予約',
+      exact: true,
+    })
+    await expect(
+      reservation.getByRole('combobox', { name: '予約する曲', exact: true }),
+    ).toHaveValue(String(b.tracks[0].id))
+    await reservation
+      .getByRole('button', { name: '次に再生', exact: true })
+      .click()
+    await expect(
+      page.locator('.workspace > .reservation-status'),
+    ).toContainText('次に再生')
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    await finishPlayingTrack(page)
+    await expect(page.locator('audio')).toHaveAttribute(
+      'src',
+      `dance-media://${saved.token}/track/${b.tracks[0].id}`,
+    )
+    await action(4, `${c.tracks[0].title}の再生予約`)
+    reservation = page.getByRole('dialog', { name: '再生予約', exact: true })
+    await reservation
+      .getByRole('button', { name: '最後の曲として予約', exact: true })
+      .click()
+    await finishPlayingTrack(page)
+    await expect(page.locator('audio')).toHaveAttribute(
+      'src',
+      `dance-media://${saved.token}/track/${c.tracks[0].id}`,
+    )
+    await finishPlayingTrack(page)
+    await expect
+      .poll(() =>
+        page
+          .locator('audio')
+          .evaluate((audio) => (audio as HTMLAudioElement).paused),
+      )
+      .toBe(true)
+    await action(3, '3番目の曲をプレイリストから外す')
+    snapshot = (await page.evaluate(() => window.libraryApi.initialize()))
+      .library!
+    expect(
+      snapshot.playlists.find((item) => item.name === '演奏用')!.entries,
+    ).toEqual(initialEntries.filter((_, index) => index !== 2))
+    expect(snapshot.queue).toHaveLength(6)
+    expect(snapshot.albums[1].tracks[0].deletedAt).toBeNull()
+    expect(await readFile(bFile)).toEqual(bAudio)
+    // Saved entries for missing/deleted tracks retain only the applicable actions.
+    await unlink(path.join(saved.root, a.tracks[1].filePath))
+    await page.evaluate(
+      (id) => window.libraryApi.deleteTrack(id),
+      b.tracks[0].id,
+    )
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'CD棚', exact: false })
+      .click()
+    await page.getByRole('button', { name: '再読み込み', exact: true }).click()
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: 'プレイリスト', exact: false })
+      .click()
+    await panel.getByRole('button', { name: '演奏用', exact: true }).click()
+    for (const [index, title, deleted] of [
+      [2, '予約曲', true],
+      [4, a.tracks[1].title, false],
+    ] as const) {
+      menu = await openMenu(index)
+      await expect(
+        menu.getByRole('menuitem', {
+          name: `${title}をキューに追加`,
+          exact: true,
+        }),
+      ).toBeDisabled()
+      await expect(
+        menu.getByRole('menuitem', {
+          name: `${title}をプレイリストに追加`,
+          exact: true,
+        }),
+      ).toBeDisabled()
+      await expect(
+        menu.getByRole('menuitem', { name: `${title}の再生予約`, exact: true }),
+      ).toBeDisabled()
+      await expect(
+        menu.getByRole('menuitem', {
+          name: `${title}をFinderで表示`,
+          exact: true,
+        }),
+      ).toBeDisabled()
+      if (deleted)
+        await expect(
+          menu.getByRole('menuitem', {
+            name: `${title}の情報を編集`,
+            exact: true,
+          }),
+        ).toBeDisabled()
+      else
+        await expect(
+          menu.getByRole('menuitem', {
+            name: `${title}の情報を編集`,
+            exact: true,
+          }),
+        ).toBeEnabled()
+      await expect(
+        menu.getByRole('menuitem', {
+          name: `${index}番目の曲をプレイリストから外す`,
+          exact: true,
+        }),
+      ).toBeEnabled()
+      await page.keyboard.press('Escape')
+    }
+    await page.setViewportSize({ width: 920, height: 640 })
+    menu = await openMenu(1)
+    const bounds = await menu.boundingBox()
+    expect(bounds).not.toBeNull()
+    expect(bounds!.y).toBeGreaterThanOrEqual(0)
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(640)
+    await page.screenshot({
+      path: 'test-results/playlist-track-menu.png',
+      fullPage: true,
+    })
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('track overflow menus keep rows compact, support keyboard dismissal and stay within the viewport while audio continues', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-track-menu-e2e-'))
   const source = path.join(workspace, 'source')
@@ -346,6 +1266,13 @@ test('track overflow menus keep rows compact, support keyboard dismissal and sta
     await expect(
       menu.getByRole('menuitem', {
         name: '01 Original toneをキューに追加',
+        exact: true,
+      }),
+    ).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(
+      menu.getByRole('menuitem', {
+        name: '01 Original toneをプレイリストに追加',
         exact: true,
       }),
     ).toBeFocused()
@@ -1670,7 +2597,7 @@ test('continuous playback, track and album loops, live mode changes and mode per
   }
 })
 
-test('cover editor drags, zooms, cancels, resets and persists across views and restart without interrupting audio', async () => {
+test('cover editor rotates, drags, accepts numeric input, fine tunes and resets each field, persisting across views and restart without interrupting audio', async () => {
   const workspace = await mkdtemp(
     path.join(tmpdir(), 'dance-cover-adjust-e2e-'),
   )
@@ -1740,6 +2667,133 @@ test('cover editor drags, zooms, cancels, resets and persists across views and r
       exact: true,
     })
     await expect(editor.getByRole('slider', { name: '拡大率' })).toBeEnabled()
+    for (const [label, value] of [
+      ['拡大率', '150.5'],
+      ['左右の位置', '23.4'],
+      ['上下の位置', '76.5'],
+      ['傾き', '-12.3'],
+    ]) {
+      await editor
+        .getByRole('spinbutton', { name: `${label}を数値で入力`, exact: true })
+        .fill(value)
+      await expect(
+        editor.getByRole('slider', { name: label, exact: true }),
+      ).toHaveValue(value)
+    }
+    const rotationInput = editor.getByRole('spinbutton', {
+      name: '傾きを数値で入力',
+      exact: true,
+    })
+    await rotationInput.fill('')
+    await expect(
+      editor.getByRole('slider', { name: '傾き', exact: true }),
+    ).toHaveValue('-12.3')
+    await rotationInput.press('Tab')
+    await expect(rotationInput).toHaveValue('-12.3')
+    await rotationInput.fill('-5.5')
+    await rotationInput.press('Enter')
+    await expect(editor).toBeVisible()
+    await expect(editor.locator('.cover-adjust-preview img')).toHaveAttribute(
+      'style',
+      /rotate\(-5.5deg\)/,
+    )
+    const zoomInput = editor.getByRole('spinbutton', {
+      name: '拡大率を数値で入力',
+      exact: true,
+    })
+    await zoomInput.fill('999')
+    await expect(
+      editor.getByRole('slider', { name: '拡大率', exact: true }),
+    ).toHaveValue('150.5')
+    await zoomInput.press('Tab')
+    await expect(zoomInput).toHaveValue('300')
+    await expect(
+      editor.getByRole('slider', { name: '拡大率', exact: true }),
+    ).toHaveValue('300')
+    const xInput = editor.getByRole('spinbutton', {
+      name: '左右の位置を数値で入力',
+      exact: true,
+    })
+    await xInput.fill('-20')
+    await xInput.press('Tab')
+    await expect(xInput).toHaveValue('0')
+    await zoomInput.fill('')
+    await zoomInput.pressSequentially('175.5')
+    await expect(zoomInput).toHaveValue('175.5')
+    await expect(
+      editor.getByRole('slider', { name: '拡大率', exact: true }),
+    ).toHaveValue('175.5')
+    await editor
+      .getByRole('button', { name: 'すべてリセット', exact: true })
+      .click()
+
+    for (const [label, start, next] of [
+      ['拡大率', '100', '101'],
+      ['左右の位置', '50', '51'],
+      ['上下の位置', '50', '51'],
+      ['傾き', '0', '0.1'],
+    ]) {
+      await editor
+        .getByRole('button', { name: `${label}を増やす`, exact: true })
+        .click()
+      await expect(
+        editor.getByRole('slider', { name: label, exact: true }),
+      ).toHaveValue(next)
+      await expect(
+        editor.getByRole('spinbutton', {
+          name: `${label}を数値で入力`,
+          exact: true,
+        }),
+      ).toHaveValue(next)
+      await editor
+        .getByRole('button', { name: `${label}を減らす`, exact: true })
+        .click()
+      await expect(
+        editor.getByRole('slider', { name: label, exact: true }),
+      ).toHaveValue(start)
+    }
+    await expect(
+      editor.getByRole('button', { name: '拡大率を減らす', exact: true }),
+    ).toBeDisabled()
+    for (const [label, maximum] of [
+      ['拡大率', '300'],
+      ['左右の位置', '100'],
+      ['上下の位置', '100'],
+      ['傾き', '180'],
+    ]) {
+      await editor
+        .getByRole('slider', { name: label, exact: true })
+        .fill(maximum)
+      await expect(
+        editor.getByRole('button', { name: `${label}を増やす`, exact: true }),
+      ).toBeDisabled()
+    }
+    const values = [
+      ['拡大率', '150', '100'],
+      ['左右の位置', '25', '50'],
+      ['上下の位置', '75', '50'],
+      ['傾き', '12.3', '0'],
+    ]
+    for (const [label, value] of values)
+      await editor.getByRole('slider', { name: label, exact: true }).fill(value)
+    for (const [label, value, initial] of values) {
+      await editor
+        .getByRole('button', { name: `${label}をリセット`, exact: true })
+        .click()
+      for (const [other, expected] of values)
+        await expect(
+          editor.getByRole('slider', { name: other, exact: true }),
+        ).toHaveValue(other === label ? initial : expected)
+      for (const [other, expected] of values)
+        await expect(
+          editor.getByRole('spinbutton', {
+            name: `${other}を数値で入力`,
+            exact: true,
+          }),
+        ).toHaveValue(other === label ? initial : expected)
+      await editor.getByRole('slider', { name: label, exact: true }).fill(value)
+    }
+    await editor.getByRole('slider', { name: '傾き', exact: true }).fill('0')
     await editor.getByRole('slider', { name: '拡大率' }).fill('150')
     await editor.getByRole('slider', { name: '左右の位置' }).fill('25')
     await editor.getByRole('slider', { name: '上下の位置' }).fill('75')
@@ -1768,6 +2822,45 @@ test('cover editor drags, zooms, cancels, resets and persists across views and r
         ),
       )
       .toBeGreaterThan(75)
+    await editor.getByRole('slider', { name: '傾き', exact: true }).fill('12.3')
+    await editor
+      .getByRole('slider', { name: '拡大率', exact: true })
+      .fill('200')
+    await editor
+      .getByRole('slider', { name: '左右の位置', exact: true })
+      .fill('50')
+    await editor
+      .getByRole('slider', { name: '上下の位置', exact: true })
+      .fill('50')
+    const beforeRotationDrag = (await preview.locator('img').boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(
+      box.x + box.width / 2 + 20,
+      box.y + box.height / 2 + 10,
+      { steps: 5 },
+    )
+    await page.mouse.up()
+    const afterRotationDrag = (await preview.locator('img').boundingBox())!
+    expect(afterRotationDrag.x - beforeRotationDrag.x).toBeCloseTo(20, 0)
+    expect(afterRotationDrag.y - beforeRotationDrag.y).toBeCloseTo(10, 0)
+    for (const label of ['左右の位置', '上下の位置'])
+      await expect(
+        editor.getByRole('spinbutton', {
+          name: `${label}を数値で入力`,
+          exact: true,
+        }),
+      ).toHaveValue(
+        await editor
+          .getByRole('slider', { name: label, exact: true })
+          .inputValue(),
+      )
+    await editor
+      .getByRole('spinbutton', { name: '傾きを数値で入力', exact: true })
+      .fill('12.4')
+    await editor
+      .getByRole('spinbutton', { name: '傾きを数値で入力', exact: true })
+      .press('Tab')
     const previewStyle = (await preview.locator('img').getAttribute('style'))!
     await page.screenshot({
       path: 'test-results/cover-adjust.png',
@@ -1839,7 +2932,7 @@ test('cover editor drags, zooms, cancels, resets and persists across views and r
       .click()
     editor = page.getByRole('dialog', { name: '画像の位置を調整', exact: true })
     await editor
-      .getByRole('button', { name: '中央・100%に戻す', exact: true })
+      .getByRole('button', { name: 'すべてリセット', exact: true })
       .click()
     await expect(editor.getByRole('slider', { name: '拡大率' })).toHaveValue(
       '100',
@@ -1850,6 +2943,9 @@ test('cover editor drags, zooms, cancels, resets and persists across views and r
     await expect(
       editor.getByRole('slider', { name: '上下の位置' }),
     ).toHaveValue('50')
+    await expect(
+      editor.getByRole('slider', { name: '傾き', exact: true }),
+    ).toHaveValue('0')
     await page.setViewportSize({ width: 920, height: 640 })
     expect(
       await page.evaluate(
@@ -1865,6 +2961,9 @@ test('cover editor drags, zooms, cancels, resets and persists across views and r
       path: 'test-results/cover-adjust-narrow.png',
       fullPage: true,
     })
+    await editor
+      .getByRole('spinbutton', { name: '傾きを数値で入力', exact: true })
+      .fill('-5.5')
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('cover:adjust')
       ipcMain.handle('cover:adjust', () => {
@@ -1873,6 +2972,9 @@ test('cover editor drags, zooms, cancels, resets and persists across views and r
     })
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(editor.getByRole('alert')).toContainText('テスト用の保存失敗')
+    await expect(
+      editor.getByRole('slider', { name: '傾き', exact: true }),
+    ).toHaveValue('-5.5')
     await expect(editor.getByRole('slider', { name: '拡大率' })).toHaveValue(
       '100',
     )

@@ -1,6 +1,7 @@
 import type { PlaybackMode } from './playback'
 import type { CoverAdjustment } from './cover'
 import type { QueueEntry } from './queue'
+import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
 
 export interface Track {
   id: number
@@ -49,6 +50,7 @@ export interface LibrarySnapshot {
   token: string
   albums: Album[]
   queue: QueueEntry[]
+  playlists: Playlist[]
   warnings: string[]
   importSummary?: { imported: number; skipped: number }
 }
@@ -87,6 +89,12 @@ export interface LibraryApi {
     expectedCoverPath: string,
   ): Promise<LibrarySnapshot>
   saveQueue(entries: QueueEntry[]): Promise<LibrarySnapshot>
+  savePlaylist(
+    id: number | null,
+    details: PlaylistDetails,
+  ): Promise<LibrarySnapshot>
+  deletePlaylist(id: number): Promise<LibrarySnapshot>
+  queuePlaylist(id: number, mode: PlaylistQueueMode): Promise<LibrarySnapshot>
   savePreferences(
     values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'>,
   ): Promise<void>

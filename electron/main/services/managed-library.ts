@@ -69,7 +69,7 @@ export async function prepareManagedLibrary(
           const version = original.pragma('user_version', {
             simple: true,
           }) as number
-          if (version < 1 || version > 6)
+          if (version < 1 || version > 8)
             throw new Error('以前のライブラリDBの形式に対応していません。')
           await original.backup(path.join(staging, 'library.sqlite'))
         } finally {

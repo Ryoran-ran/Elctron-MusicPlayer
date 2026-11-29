@@ -13,6 +13,8 @@ import {
   trackDetailsSchema,
   coverAdjustmentSchema,
   queueSchema,
+  playlistDetailsSchema,
+  playlistQueueModeSchema,
 } from '../../../shared/validation'
 import type { LibraryService } from '../services/library'
 import type { PreferenceStore } from '../services/preferences'
@@ -129,6 +131,19 @@ export function registerIpc(
     return library.importAudio(result.filePaths)
   })
   handle('library:rescan', () => library.rescan())
+  handle('playlist:save', (id, details) =>
+    library.savePlaylist(
+      id === null ? null : idSchema.parse(id),
+      playlistDetailsSchema.parse(details),
+    ),
+  )
+  handle('playlist:delete', (id) => library.deletePlaylist(idSchema.parse(id)))
+  handle('playlist:queue', (id, mode) =>
+    library.queuePlaylist(
+      idSchema.parse(id),
+      playlistQueueModeSchema.parse(mode),
+    ),
+  )
   handle('queue:save', (entries) =>
     library.saveQueue(queueSchema.parse(entries)),
   )

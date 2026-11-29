@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { normalizeSpeed, PLAYBACK_MODES, SPEED_STEP } from './playback'
 import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
 import { MAX_QUEUE_LENGTH } from './queue'
+import { normalizePlaylistName } from './playlists'
 
 export const tagsSchema = z
   .array(
@@ -23,6 +24,32 @@ export const tagsSchema = z
   .transform(uniqueTags)
 
 export const idSchema = z.number().int().positive().safe()
+export const playlistDetailsSchema = z
+  .object({
+    name: z
+      .string()
+      .transform(normalizePlaylistName)
+      .pipe(
+        z
+          .string()
+          .min(1, 'プレイリスト名を入力してください。')
+          .max(100, 'プレイリスト名は100文字以内にしてください。')
+          .regex(/^[^\p{Cc}]+$/u, 'プレイリスト名に制御文字は使えません。'),
+      ),
+    entries: z
+      .array(z.object({ id: z.uuid(), trackId: idSchema }).strict())
+      .max(
+        MAX_QUEUE_LENGTH,
+        `プレイリストは${MAX_QUEUE_LENGTH}曲まで登録できます。`,
+      )
+      .refine(
+        (entries) =>
+          new Set(entries.map((entry) => entry.id)).size === entries.length,
+        '項目IDが重複しています。',
+      ),
+  })
+  .strict()
+export const playlistQueueModeSchema = z.enum(['append', 'replace'])
 export const queueSchema = z
   .array(
     z
@@ -43,6 +70,7 @@ export const coverAdjustmentSchema = z
     x: z.number().min(0).max(100),
     y: z.number().min(0).max(100),
     zoom: z.number().min(1).max(3),
+    rotation: z.number().min(-180).max(180).default(0),
   })
   .strict()
 export const albumDetailsSchema = z
