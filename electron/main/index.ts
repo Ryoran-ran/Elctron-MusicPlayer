@@ -1,0 +1,133 @@
+import { app, BrowserWindow, protocol, session } from 'electron'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { LibraryService } from './services/library'
+import { PreferenceStore } from './services/preferences'
+import { mediaResponse } from './services/media'
+import { registerIpc } from './ipc'
+
+const directory = path.dirname(fileURLToPath(import.meta.url))
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'dance-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+    },
+  },
+])
+app.setName('Dance Music Library')
+const library = new LibraryService()
+let window: BrowserWindow | null = null
+let preferences: PreferenceStore
+let quitting = false
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => {
+    if (window?.isMinimized()) window.restore()
+    window?.focus()
+  })
+  app
+    .whenReady()
+    .then(async () => {
+      preferences = new PreferenceStore(app.getPath('userData'))
+      await preferences.load()
+      protocol.handle('dance-media', (request) =>
+        mediaResponse(request, library),
+      )
+      session.defaultSession.setPermissionRequestHandler(
+        (_contents, _permission, callback) => callback(false),
+      )
+      session.defaultSession.setPermissionCheckHandler(() => false)
+      // Production runtime never needs an Internet connection.
+      if (app.isPackaged || !process.env.ELECTRON_RENDERER_URL) {
+        session.defaultSession.webRequest.onBeforeRequest(
+          (details, callback) => {
+            callback({ cancel: /^https?:|^wss?:/.test(details.url) })
+          },
+        )
+      }
+      createWindow()
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      })
+    })
+    .catch((error: unknown) => {
+      console.error(error)
+      app.quit()
+    })
+}
+
+function createWindow(): void {
+  const rendererFile = path.join(directory, '../renderer/index.html')
+  const rendererUrl = process.env.ELECTRON_RENDERER_URL
+    ? new URL(process.env.ELECTRON_RENDERER_URL).toString()
+    : pathToFileURL(rendererFile).toString()
+  window = new BrowserWindow({
+    width: preferences.values.width,
+    height: preferences.values.height,
+    minWidth: 920,
+    minHeight: 640,
+    title: 'Dance Music Library',
+    backgroundColor: '#f7f8fc',
+    webPreferences: {
+      preload: path.join(directory, '../preload/index.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  })
+  const current = window
+  current.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  current.webContents.on('will-navigate', (event) => event.preventDefault())
+  current.webContents.on('will-attach-webview', (event) =>
+    event.preventDefault(),
+  )
+  registerIpc(
+    current,
+    library,
+    preferences,
+    rendererUrl,
+    path.join(app.getPath('userData'), 'Library'),
+  )
+  const captureWindowSize = () => {
+    if (!current.isMaximized() && !current.isFullScreen()) {
+      const [width, height] = current.getSize()
+      preferences.values.width = Math.max(920, Math.min(7680, width))
+      preferences.values.height = Math.max(640, Math.min(4320, height))
+    }
+  }
+  current.on('close', () => {
+    captureWindowSize()
+    if (!quitting) void preferences.save().catch(console.error)
+  })
+  current.on('closed', () => {
+    window = null
+  })
+  if (process.env.ELECTRON_RENDERER_URL) void current.loadURL(rendererUrl)
+  else void current.loadFile(rendererFile)
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+app.on('before-quit', (event) => {
+  if (quitting) return
+  event.preventDefault()
+  quitting = true
+  if (window && !window.isMaximized() && !window.isFullScreen()) {
+    const [width, height] = window.getSize()
+    preferences.values.width = Math.max(920, Math.min(7680, width))
+    preferences.values.height = Math.max(640, Math.min(4320, height))
+  }
+  void (preferences?.save() ?? Promise.resolve())
+    .catch(console.error)
+    .finally(() => {
+      library.close()
+      app.quit()
+    })
+})

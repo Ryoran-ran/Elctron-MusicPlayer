@@ -1,0 +1,102 @@
+import type { PlaybackMode } from './playback'
+import type { CoverAdjustment } from './cover'
+
+export interface Track {
+  id: number
+  albumId: number
+  title: string
+  artist: string
+  trackNumber: number
+  filePath: string
+  duration: number | null
+  missing: boolean
+  memo: string
+  deletedAt: string | null
+  tags: string[]
+}
+
+export interface Album {
+  id: number
+  title: string
+  artist: string
+  folderPath: string
+  coverPath: string | null
+  coverAdjustment: CoverAdjustment
+  memo: string
+  tracks: Track[]
+  deletedTracks: Track[]
+  tags: string[]
+}
+
+export interface AlbumDetails {
+  title: string
+  artist: string
+  memo: string
+  tags?: string[]
+}
+
+export interface TrackDetails {
+  title: string
+  artist: string
+  trackNumber: number
+  memo: string
+  tags?: string[]
+}
+
+export interface LibrarySnapshot {
+  root: string
+  token: string
+  albums: Album[]
+  warnings: string[]
+  importSummary?: { imported: number; skipped: number }
+}
+
+export interface Preferences {
+  libraryRoot: string | null
+  volume: number
+  speed: number
+  playbackMode: PlaybackMode
+  width: number
+  height: number
+}
+
+export interface AppState {
+  library: LibrarySnapshot | null
+  preferences: Preferences
+  notice: string | null
+}
+
+export interface LibraryApi {
+  initialize(): Promise<AppState>
+  importAudio(): Promise<LibrarySnapshot | null>
+  updateAlbum(albumId: number, details: AlbumDetails): Promise<LibrarySnapshot>
+  addTracks(albumId: number): Promise<LibrarySnapshot | null>
+  updateTrack(trackId: number, details: TrackDetails): Promise<LibrarySnapshot>
+  deleteTrack(trackId: number): Promise<LibrarySnapshot>
+  restoreTrack(trackId: number): Promise<LibrarySnapshot>
+  showTrackInFolder(trackId: number): Promise<void>
+  openAlbumFolder(albumId: number): Promise<void>
+  rescan(): Promise<LibrarySnapshot>
+  chooseCover(albumId: number): Promise<LibrarySnapshot | null>
+  importCover(albumId: number, bytes: ArrayBuffer): Promise<LibrarySnapshot>
+  adjustCover(
+    albumId: number,
+    adjustment: CoverAdjustment,
+    expectedCoverPath: string,
+  ): Promise<LibrarySnapshot>
+  savePreferences(
+    values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'>,
+  ): Promise<void>
+}
+
+export function mediaUrl(
+  token: string,
+  kind: 'track' | 'cover',
+  id: number,
+): string {
+  return `dance-media://${token}/${kind}/${id}`
+}
+
+export function coverUrl(token: string, id: number, coverPath: string): string {
+  return `${mediaUrl(token, 'cover', id)}?v=${encodeURIComponent(coverPath)}`
+}

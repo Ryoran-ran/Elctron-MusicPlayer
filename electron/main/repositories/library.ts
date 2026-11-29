@@ -1,0 +1,337 @@
+import type Database from 'better-sqlite3'
+import type {
+  Album,
+  AlbumDetails,
+  Track,
+  TrackDetails,
+} from '../../../shared/types'
+import type { ScannedAlbum } from '../services/scanner'
+import { tagKey } from '../../../shared/tags'
+import type { CoverAdjustment } from '../../../shared/cover'
+
+export interface ImportSource {
+  key: string
+  folderPath: string
+}
+export interface ImportedFile {
+  sourceKey: string
+  sourceName: string
+  hash: string
+  filePath: string
+}
+
+export interface ImportTarget {
+  id: number
+  title: string
+  folderPath: string
+}
+
+interface AlbumRow {
+  id: number
+  title: string
+  artist: string
+  folder_path: string
+  cover_path: string | null
+  cover_x: number
+  cover_y: number
+  cover_zoom: number
+  memo: string
+}
+interface TrackRow {
+  id: number
+  album_id: number
+  title: string
+  artist: string
+  track_number: number
+  file_path: string
+  duration: number | null
+  missing: number
+  memo: string
+  deleted_at: string | null
+}
+
+function mapTrack(t: TrackRow, tags: string[] = []): Track {
+  return {
+    id: t.id,
+    albumId: t.album_id,
+    title: t.title,
+    artist: t.artist,
+    trackNumber: t.track_number,
+    filePath: t.file_path,
+    duration: t.duration,
+    missing: Boolean(t.missing),
+    memo: t.memo,
+    deletedAt: t.deleted_at,
+    tags,
+  }
+}
+
+export class LibraryRepository {
+  constructor(private readonly db: Database.Database) {}
+
+  private tagMap(kind: 'album' | 'track'): Map<number, string[]> {
+    const tags = new Map<number, string[]>()
+    const rows = this.db
+      .prepare(
+        `SELECT r.${kind}_id AS id, t.name FROM ${kind}_tags r
+      JOIN tags t ON t.id = r.tag_id ORDER BY t.name, t.id`,
+      )
+      .all() as { id: number; name: string }[]
+    for (const row of rows) {
+      const names = tags.get(row.id) ?? []
+      names.push(row.name)
+      tags.set(row.id, names)
+    }
+    return tags
+  }
+
+  private setTags(kind: 'album' | 'track', id: number, tags: string[]): void {
+    this.db.prepare(`DELETE FROM ${kind}_tags WHERE ${kind}_id = ?`).run(id)
+    const insert = this.db.prepare(
+      'INSERT INTO tags (name, name_key) VALUES (?, ?) ON CONFLICT(name_key) DO NOTHING',
+    )
+    const get = this.db.prepare('SELECT id FROM tags WHERE name_key = ?')
+    const link = this.db.prepare(
+      `INSERT INTO ${kind}_tags (${kind}_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+    )
+    for (const name of tags) {
+      const key = tagKey(name)
+      insert.run(name, key)
+      const tag = get.get(key) as { id: number }
+      link.run(id, tag.id)
+    }
+  }
+
+  importScan(albums: ScannedAlbum[]): void {
+    const insertAlbum = this.db
+      .prepare(`INSERT INTO albums (title, artist, folder_path, cover_path)
+      VALUES (@title, @artist, @folderPath, @coverPath) ON CONFLICT(folder_path) DO NOTHING`)
+    const getAlbum = this.db.prepare(
+      'SELECT id FROM albums WHERE folder_path = ?',
+    )
+    const setCover = this.db.prepare(
+      'UPDATE albums SET cover_path = ? WHERE id = ? AND cover_path IS NULL',
+    )
+    const insertTrack = this.db.prepare(`INSERT INTO tracks
+      (album_id, title, artist, track_number, file_path, duration)
+      VALUES (@albumId, @title, @artist, @trackNumber, @filePath, @duration)
+      ON CONFLICT(file_path) DO UPDATE SET missing = 0`)
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE tracks SET missing = 1').run()
+      for (const album of albums) {
+        insertAlbum.run({
+          title: album.title,
+          artist: album.artist,
+          folderPath: album.folderPath,
+          coverPath: album.coverPath,
+        })
+        const row = getAlbum.get(album.folderPath) as { id: number }
+        if (album.coverPath) setCover.run(album.coverPath, row.id)
+        for (const track of album.tracks)
+          insertTrack.run({ ...track, albumId: row.id })
+      }
+    })()
+  }
+
+  list(): Album[] {
+    const albumTags = this.tagMap('album')
+    const trackTags = this.tagMap('track')
+    const tracksByAlbum = new Map<number, Track[]>()
+    const deletedByAlbum = new Map<number, Track[]>()
+    for (const t of this.db
+      .prepare(
+        'SELECT * FROM tracks ORDER BY track_number, file_path COLLATE NOCASE, id',
+      )
+      .all() as TrackRow[]) {
+      const collection = t.deleted_at ? deletedByAlbum : tracksByAlbum
+      const list = collection.get(t.album_id) ?? []
+      list.push(mapTrack(t, trackTags.get(t.id)))
+      collection.set(t.album_id, list)
+    }
+    return (
+      this.db
+        .prepare('SELECT * FROM albums ORDER BY title COLLATE NOCASE, id')
+        .all() as AlbumRow[]
+    ).map((a) => ({
+      id: a.id,
+      title: a.title,
+      artist: a.artist,
+      folderPath: a.folder_path,
+      coverPath: a.cover_path,
+      coverAdjustment: { x: a.cover_x, y: a.cover_y, zoom: a.cover_zoom },
+      memo: a.memo,
+      tracks: tracksByAlbum.get(a.id) ?? [],
+      deletedTracks: deletedByAlbum.get(a.id) ?? [],
+      tags: albumTags.get(a.id) ?? [],
+    }))
+  }
+
+  trackPath(id: number): string | null {
+    const row = this.db
+      .prepare(
+        'SELECT file_path FROM tracks WHERE id = ? AND deleted_at IS NULL',
+      )
+      .get(id) as { file_path: string } | undefined
+    return row?.file_path ?? null
+  }
+
+  coverPath(id: number): string | null {
+    const row = this.db
+      .prepare('SELECT cover_path FROM albums WHERE id = ?')
+      .get(id) as { cover_path: string | null } | undefined
+    return row?.cover_path ?? null
+  }
+
+  hasAlbum(id: number): boolean {
+    return Boolean(
+      this.db.prepare('SELECT id FROM albums WHERE id = ?').get(id),
+    )
+  }
+
+  setCover(id: number, relative: string): void {
+    this.db
+      .prepare(
+        "UPDATE albums SET cover_path = ?, cover_x = 50, cover_y = 50, cover_zoom = 1, updated_at = datetime('now') WHERE id = ?",
+      )
+      .run(relative, id)
+  }
+
+  adjustCover(
+    id: number,
+    adjustment: CoverAdjustment,
+    expectedCoverPath: string,
+  ): void {
+    const result = this.db
+      .prepare(
+        `UPDATE albums SET cover_x = @x, cover_y = @y, cover_zoom = @zoom,
+      updated_at = datetime('now') WHERE id = @id AND cover_path = @expectedCoverPath`,
+      )
+      .run({ id, ...adjustment, expectedCoverPath })
+    if (!result.changes)
+      throw new Error(
+        '画像が変更されています。閉じてから調整画面を開き直してください。',
+      )
+  }
+
+  updateAlbum(id: number, details: AlbumDetails): void {
+    this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE albums SET title = @title, artist = @artist,
+      memo = @memo, updated_at = datetime('now') WHERE id = @id`,
+        )
+        .run({ id, ...details })
+      if (!result.changes) throw new Error('編集するアルバムが見つかりません。')
+      if (details.tags !== undefined) this.setTags('album', id, details.tags)
+    })()
+  }
+
+  track(id: number): Track | null {
+    const row = this.db.prepare('SELECT * FROM tracks WHERE id = ?').get(id) as
+      TrackRow | undefined
+    return row ? mapTrack(row, this.tagMap('track').get(id)) : null
+  }
+
+  allFilePaths(): string[] {
+    return (
+      this.db.prepare('SELECT file_path FROM tracks').all() as {
+        file_path: string
+      }[]
+    ).map((row) => row.file_path)
+  }
+
+  importTarget(id: number): ImportTarget | null {
+    const row = this.db
+      .prepare('SELECT id, title, folder_path FROM albums WHERE id = ?')
+      .get(id) as { id: number; title: string; folder_path: string } | undefined
+    return row
+      ? { id: row.id, title: row.title, folderPath: row.folder_path }
+      : null
+  }
+
+  importedFileInAlbum(albumId: number, hash: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT f.file_path FROM imported_files f
+      JOIN tracks t ON t.file_path = f.file_path
+      WHERE t.album_id = ? AND f.content_hash = ? LIMIT 1`,
+      )
+      .get(albumId, hash) as { file_path: string } | undefined
+    return row?.file_path ?? null
+  }
+
+  updateTrack(id: number, details: TrackDetails): void {
+    this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE tracks SET title = @title, artist = @artist,
+      track_number = @trackNumber, memo = @memo, updated_at = datetime('now')
+      WHERE id = @id AND deleted_at IS NULL`,
+        )
+        .run({ ...details, id })
+      if (!result.changes) throw new Error('編集する曲が見つかりません。')
+      if (details.tags !== undefined) this.setTags('track', id, details.tags)
+    })()
+  }
+
+  deleteTrack(id: number): void {
+    const result = this.db
+      .prepare(
+        `UPDATE tracks SET deleted_at = datetime('now'),
+      updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`,
+      )
+      .run(id)
+    if (!result.changes) throw new Error('削除する曲が見つかりません。')
+  }
+
+  restoreTrack(id: number, missing: boolean): void {
+    const result = this.db
+      .prepare(
+        `UPDATE tracks SET deleted_at = NULL, missing = ?,
+      updated_at = datetime('now') WHERE id = ? AND deleted_at IS NOT NULL`,
+      )
+      .run(Number(missing), id)
+    if (!result.changes) throw new Error('復元する曲が見つかりません。')
+  }
+
+  importFolder(key: string): string | null {
+    const row = this.db
+      .prepare('SELECT folder_path FROM import_sources WHERE source_key = ?')
+      .get(key) as { folder_path: string } | undefined
+    return row?.folder_path ?? null
+  }
+
+  importedFile(key: string, name: string, hash: string): string | null {
+    const row = this.db
+      .prepare(
+        'SELECT file_path FROM imported_files WHERE source_key = ? AND source_name = ? AND content_hash = ?',
+      )
+      .get(key, name, hash) as { file_path: string } | undefined
+    return row?.file_path ?? null
+  }
+
+  commitImport(
+    albums: ScannedAlbum[],
+    sources: ImportSource[],
+    files: ImportedFile[],
+  ): void {
+    this.db.transaction(() => {
+      this.importScan(albums)
+      const insertSource = this.db.prepare(
+        'INSERT INTO import_sources (source_key, folder_path) VALUES (?, ?) ON CONFLICT(source_key) DO NOTHING',
+      )
+      const insertFile = this.db
+        .prepare(`INSERT INTO imported_files (source_key, source_name, content_hash, file_path)
+        VALUES (?, ?, ?, ?) ON CONFLICT(source_key, source_name, content_hash) DO UPDATE SET file_path = excluded.file_path`)
+      for (const source of sources)
+        insertSource.run(source.key, source.folderPath)
+      for (const file of files)
+        insertFile.run(
+          file.sourceKey,
+          file.sourceName,
+          file.hash,
+          file.filePath,
+        )
+    })()
+  }
+}

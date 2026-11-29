@@ -1,0 +1,889 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Disc3,
+  FolderOpen,
+  Grid2X2,
+  ImagePlus,
+  Library,
+  LoaderCircle,
+  Music2,
+  Play,
+  RefreshCw,
+  X,
+  ShieldCheck,
+  Download,
+  Pencil,
+  Plus,
+  Trash2,
+  RotateCcw,
+  Move,
+} from 'lucide-react'
+import type {
+  Album,
+  AlbumDetails,
+  LibrarySnapshot,
+  LibraryApi,
+  Track,
+  TrackDetails,
+} from '../shared/types'
+import { Cover } from './components/Cover'
+import { Player, formatTime } from './components/Player'
+import { usePlayer } from './features/player/usePlayer'
+import { AlbumEditor } from './components/AlbumEditor'
+import { CoverEditor } from './components/CoverEditor'
+import type { CoverAdjustment } from '../shared/cover'
+import {
+  TrackEditor,
+  TrackDeletion,
+  DeletedTracks,
+} from './components/TrackDialogs'
+import { errorMessage } from './utils/errors'
+import { TagFilter, TagList } from './components/Tags'
+import { albumMatchesTags, trackMatchesTags, uniqueTags } from '../shared/tags'
+
+export default function App() {
+  const [library, setLibrary] = useState<LibrarySnapshot | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [ready, setReady] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [importSummary, setImportSummary] = useState<string | null>(null)
+  const [enlarged, setEnlarged] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [editingAlbum, setEditingAlbum] = useState<Album | null>(null)
+  const [adjustingCover, setAdjustingCover] = useState<Album | null>(null)
+  const [editingTrack, setEditingTrack] = useState<Track | null>(null)
+  const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
+  const [showDeleted, setShowDeleted] = useState(false)
+  const [tagFilters, setTagFilters] = useState<string[]>([])
+  const scrollRef = useRef<HTMLElement | null>(null)
+  const shelfScroll = useRef(0)
+  const reportError = useCallback((message: string) => setNotice(message), [])
+  const player = usePlayer(reportError, library)
+  const { restore, clear } = player
+  const selected =
+    library?.albums.find((album) => album.id === selectedId) ?? null
+  const trackCount =
+    library?.albums.reduce((count, album) => count + album.tracks.length, 0) ??
+    0
+  const allTags = uniqueTags(
+    library?.albums.flatMap((album) => [
+      ...album.tags,
+      ...album.tracks.flatMap((track) => track.tags),
+    ]) ?? [],
+  ).sort((a, b) => a.localeCompare(b, 'ja'))
+  const tagSuggestions = uniqueTags([
+    ...allTags,
+    'ワルツ',
+    'タンゴ',
+    'ルンバ',
+    'チャチャチャ',
+    'サンバ',
+    'デモ',
+    'レッスン',
+    '初心者向け',
+    'お気に入り',
+  ])
+  const filteredAlbums =
+    library?.albums.filter((album) => albumMatchesTags(album, tagFilters)) ?? []
+  const filteredTracks =
+    selected?.tracks.filter((track) =>
+      trackMatchesTags(selected, track, tagFilters),
+    ) ?? []
+  const matchingTracks = tagFilters.length
+    ? filteredAlbums.flatMap((album) =>
+        album.tracks
+          .filter((track) => trackMatchesTags(album, track, tagFilters))
+          .map((track) => ({ album, track })),
+      )
+    : []
+
+  useEffect(() => {
+    let active = true
+    setReady(false)
+    if (!window.libraryApi) {
+      setNotice(
+        'Electronアプリから起動してください。ターミナルで npm run dev を実行します。',
+      )
+      setBusy(false)
+      return
+    }
+    const methods: (keyof LibraryApi)[] = [
+      'initialize',
+      'importAudio',
+      'updateAlbum',
+      'addTracks',
+      'updateTrack',
+      'deleteTrack',
+      'restoreTrack',
+      'showTrackInFolder',
+      'openAlbumFolder',
+      'rescan',
+      'chooseCover',
+      'importCover',
+      'adjustCover',
+      'savePreferences',
+    ]
+    if (
+      methods.some((method) => typeof window.libraryApi[method] !== 'function')
+    ) {
+      setNotice(
+        'アプリの更新を反映するため、アプリを完全に終了してから起動し直してください。開発中の場合はターミナルの起動処理も停止し、npm run dev を実行し直してください。',
+      )
+      setBusy(false)
+      return
+    }
+    void window.libraryApi
+      .initialize()
+      .then((state) => {
+        if (!active) return
+        setLibrary(state.library)
+        restore(state.preferences)
+        setNotice(state.notice)
+        setReady(true)
+      })
+      .catch((error: unknown) => {
+        if (active) setNotice(errorMessage(error))
+      })
+      .finally(() => {
+        if (active) setBusy(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [restore])
+
+  useEffect(() => {
+    if (!ready) return
+    void window.libraryApi
+      .savePreferences({
+        speed: player.speed,
+        volume: player.volume,
+        playbackMode: player.playbackMode,
+      })
+      .catch(() => setNotice('再生設定を保存できませんでした。'))
+  }, [player.speed, player.volume, player.playbackMode, ready])
+
+  useEffect(() => {
+    if (!selectedId && scrollRef.current)
+      scrollRef.current.scrollTop = shelfScroll.current
+  }, [selectedId])
+
+  async function operation(action: () => Promise<LibrarySnapshot | null>) {
+    if (busy || !ready) return
+    setBusy(true)
+    setNotice(null)
+    setImportSummary(null)
+    try {
+      const snapshot = await action()
+      if (snapshot) {
+        if (snapshot.token !== library?.token) {
+          clear()
+          setTagFilters([])
+          setSelectedId(null)
+          shelfScroll.current = 0
+        }
+        setLibrary(snapshot)
+        if (snapshot.importSummary) {
+          setImportSummary(
+            `${snapshot.importSummary.imported}曲をアプリに保存しました。${snapshot.importSummary.skipped}曲は取り込み済みのためスキップしました。`,
+          )
+        }
+      }
+    } catch (error) {
+      setNotice(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function openAlbum(album: Album) {
+    if (selectedId === null)
+      shelfScroll.current = scrollRef.current?.scrollTop ?? 0
+    setSelectedId(album.id)
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  function openPlayingAlbum() {
+    const current = player.selection
+    if (!current || current.token !== library?.token) return
+    const album = library.albums.find((item) => item.id === current.album.id)
+    if (album) openAlbum(album)
+  }
+
+  async function commitChange(
+    action: () => Promise<LibrarySnapshot>,
+  ): Promise<void> {
+    if (busy || !ready)
+      throw new Error('読み込みの完了後にもう一度保存してください。')
+    setBusy(true)
+    try {
+      const snapshot = await action()
+      setLibrary(snapshot)
+      setImportSummary(null)
+      setNotice(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function openSavedLocation(action: () => Promise<void>) {
+    if (busy || !ready) return
+    try {
+      await action()
+    } catch (error) {
+      setNotice(errorMessage(error))
+    }
+  }
+
+  async function saveAlbum(details: AlbumDetails): Promise<void> {
+    const album = editingAlbum
+    if (!album) throw new Error('編集するアルバムが見つかりません。')
+    await commitChange(() => window.libraryApi.updateAlbum(album.id, details))
+  }
+
+  async function saveCoverAdjustment(
+    adjustment: CoverAdjustment,
+  ): Promise<void> {
+    if (!adjustingCover?.coverPath)
+      throw new Error('調整する画像が見つかりません。')
+    const album = adjustingCover
+    await commitChange(() =>
+      window.libraryApi.adjustCover(album.id, adjustment, album.coverPath!),
+    )
+  }
+
+  async function saveTrack(details: TrackDetails): Promise<void> {
+    const track = editingTrack
+    if (!track) throw new Error('編集する曲が見つかりません。')
+    await commitChange(() => window.libraryApi.updateTrack(track.id, details))
+  }
+
+  async function removeTrack(): Promise<void> {
+    const track = deletingTrack
+    if (!track) throw new Error('削除する曲が見つかりません。')
+    await commitChange(() => window.libraryApi.deleteTrack(track.id))
+  }
+
+  async function dropCover(event: React.DragEvent) {
+    event.preventDefault()
+    setDragging(false)
+    if (!selected || busy) return
+    const files = Array.from(event.dataTransfer.files)
+    const file = files[0]
+    if (
+      files.length !== 1 ||
+      !file ||
+      !/\.(jpe?g|png|webp)$/i.test(file.name)
+    ) {
+      setNotice('JPEG・PNG・WebP画像を1枚ドロップしてください。')
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setNotice('画像は20MB以下にしてください。')
+      return
+    }
+    await operation(async () =>
+      window.libraryApi.importCover(selected.id, await file.arrayBuffer()),
+    )
+  }
+
+  return (
+    <div
+      className="app"
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => event.preventDefault()}
+    >
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark">
+            <Disc3 size={25} />
+          </div>
+          <div>
+            <strong>Dance Music</strong>
+            <span>LIBRARY</span>
+          </div>
+        </div>
+        <div className="sidebar-section-label">マイライブラリ</div>
+        <button className="nav-item active" onClick={() => setSelectedId(null)}>
+          <Library size={19} />
+          <span>CD棚</span>
+          <span className="nav-count">{library?.albums.length ?? 0}</span>
+        </button>
+        <div className="sidebar-library">
+          <span className="status-dot" />
+          <span>ローカルライブラリ</span>
+        </div>
+        <div className="sidebar-bottom">
+          <div className="offline-note">
+            <ShieldCheck size={19} />
+            <div>
+              <strong>いつもの音楽を、手元に。</strong>
+              <p>
+                インターネット接続なしで
+                <br />
+                音楽を楽しめます。
+              </p>
+            </div>
+          </div>
+          <button
+            className="nav-item"
+            disabled={busy || !ready}
+            onClick={() =>
+              void operation(() => window.libraryApi.importAudio())
+            }
+          >
+            <Download size={19} />
+            <span>音源を追加</span>
+            <ArrowUpRight size={15} />
+          </button>
+          <span className="version">Dance Music Library · v0.1.0</span>
+        </div>
+      </aside>
+      <div className="workspace">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>ライブラリ</span>
+            <span>/</span>
+            <strong>{selected ? selected.title : 'CD棚'}</strong>
+          </div>
+          <span className="local-badge">
+            <span className="status-dot" /> ローカル保存
+          </span>
+        </header>
+        <main ref={scrollRef} className="main-content" aria-busy={busy}>
+          {importSummary && (
+            <div className="import-summary" role="status">
+              <span>{importSummary}</span>
+              <button
+                className="icon-button"
+                aria-label="取り込み結果を閉じる"
+                onClick={() => setImportSummary(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          {notice && (
+            <div className="notice" role="alert">
+              <span>{notice}</span>
+              <button
+                className="icon-button"
+                aria-label="通知を閉じる"
+                onClick={() => setNotice(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          {library && library.warnings.length > 0 && (
+            <details className="warnings">
+              <summary>
+                {library.warnings.length}件のお知らせ・ファイルの確認
+              </summary>
+              <ul>
+                {library.warnings.slice(0, 100).map((warning, index) => (
+                  <li key={index}>{warning}</li>
+                ))}
+              </ul>
+              {library.warnings.length > 100 && (
+                <p>ほか {library.warnings.length - 100} 件</p>
+              )}
+            </details>
+          )}
+          {selected && library ? (
+            <>
+              <button className="back-link" onClick={() => setSelectedId(null)}>
+                <ArrowLeft size={16} /> CD棚に戻る
+              </button>
+              <section className="album-detail">
+                <div
+                  className={`cover-drop ${dragging ? 'dragging' : ''}`}
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    setDragging(true)
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(event) => void dropCover(event)}
+                >
+                  <button
+                    className="cover-zoom"
+                    aria-label="ジャケットを拡大"
+                    onClick={() => setEnlarged(true)}
+                  >
+                    <Cover
+                      key={selected.coverPath}
+                      album={selected}
+                      token={library.token}
+                    />
+                  </button>
+                  <button
+                    className="cover-edit"
+                    disabled={busy || !ready}
+                    onClick={() =>
+                      void operation(() =>
+                        window.libraryApi.chooseCover(selected.id),
+                      )
+                    }
+                  >
+                    <ImagePlus size={16} /> 画像を
+                    {selected.coverPath ? '変更' : '登録'}
+                  </button>
+                  {selected.coverPath && (
+                    <button
+                      className="cover-edit"
+                      disabled={busy || !ready}
+                      onClick={() => setAdjustingCover(selected)}
+                    >
+                      <Move size={15} /> 画像の位置を調整
+                    </button>
+                  )}
+                </div>
+                <div className="album-information">
+                  <span className="eyebrow accent">YOUR CD COLLECTION</span>
+                  <div className="album-title-row">
+                    <h1>{selected.title}</h1>
+                    <button
+                      className="button secondary edit-album-button"
+                      disabled={busy || !ready}
+                      onClick={() => setEditingAlbum(selected)}
+                    >
+                      <Pencil size={16} /> 情報を編集
+                    </button>
+                  </div>
+                  <p>{selected.artist || 'アーティスト未登録'}</p>
+                  <TagList tags={selected.tags} />
+                  <div className="album-stats">
+                    <Disc3 size={16} />
+                    <span>{selected.tracks.length}曲</span>
+                    <span>·</span>
+                    <span>
+                      {formatTime(
+                        selected.tracks.reduce(
+                          (sum, track) => sum + (track.duration ?? 0),
+                          0,
+                        ),
+                      )}
+                    </span>
+                  </div>
+                  <p className="folder-label">
+                    <FolderOpen size={14} />
+                    アプリに保存済み
+                    <button
+                      className="saved-folder-button"
+                      disabled={busy || !ready}
+                      title="アプリに保存したアルバムのフォルダをFinderで開く"
+                      onClick={() =>
+                        void openSavedLocation(() =>
+                          window.libraryApi.openAlbumFolder(selected.id),
+                        )
+                      }
+                    >
+                      保存先を開く <ArrowUpRight size={12} />
+                    </button>
+                  </p>
+                  {selected.memo && (
+                    <p className="album-memo">{selected.memo}</p>
+                  )}
+                  <span className="drop-hint">
+                    ジャケット画像はドラッグ＆ドロップでも登録できます
+                  </span>
+                </div>
+              </section>
+              <div className="track-heading">
+                <h2>収録曲</h2>
+                <div className="track-tools">
+                  <span className="track-hint">曲を選ぶと再生します</span>
+                  <button
+                    className="button secondary"
+                    aria-label="削除した曲を表示"
+                    disabled={busy || !ready || !selected.deletedTracks.length}
+                    onClick={() => setShowDeleted(true)}
+                  >
+                    <RotateCcw size={15} /> 削除した曲 (
+                    {selected.deletedTracks.length})
+                  </button>
+                  <button
+                    className="button primary"
+                    disabled={busy || !ready}
+                    onClick={() =>
+                      void operation(() =>
+                        window.libraryApi.addTracks(selected.id),
+                      )
+                    }
+                  >
+                    <Plus size={16} /> 曲を追加
+                  </button>
+                </div>
+              </div>
+              <TagFilter
+                tags={allTags}
+                selected={tagFilters}
+                onChange={setTagFilters}
+              />
+              <table className="track-table">
+                <thead>
+                  <tr>
+                    <th className="number-column">#</th>
+                    <th>曲名 / アーティスト</th>
+                    <th className="time-column">時間</th>
+                    <th className="action-column">
+                      <span className="sr-only">操作</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTracks.map((track) => {
+                    const current =
+                      player.selection?.track.id === track.id &&
+                      player.selection.token === library.token
+                    return (
+                      <tr
+                        key={track.id}
+                        className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''}`}
+                      >
+                        <td className="number-column">
+                          {current && player.playing ? (
+                            <span className="equalizer">♫</span>
+                          ) : (
+                            String(track.trackNumber).padStart(2, '0')
+                          )}
+                        </td>
+                        <td>
+                          <button
+                            className="track-title"
+                            onClick={() =>
+                              player.playTrack(selected, track, library.token)
+                            }
+                          >
+                            <strong>{track.title}</strong>
+                            <span>
+                              {track.missing
+                                ? 'ファイルが見つかりません'
+                                : track.artist || '—'}
+                            </span>
+                            {track.memo && (
+                              <span className="track-memo" title={track.memo}>
+                                {track.memo}
+                              </span>
+                            )}
+                            <TagList tags={track.tags} />
+                          </button>
+                        </td>
+                        <td className="time-column">
+                          {formatTime(track.duration)}
+                        </td>
+                        <td>
+                          <div className="track-actions">
+                            <button
+                              className="track-play"
+                              aria-label={`${track.title}を再生`}
+                              onClick={() =>
+                                player.playTrack(selected, track, library.token)
+                              }
+                            >
+                              <Play size={17} fill="currentColor" />
+                            </button>
+                            <button
+                              className="icon-button"
+                              aria-label={`${track.title}の情報を編集`}
+                              title="曲の情報を編集"
+                              disabled={busy || !ready}
+                              onClick={() => setEditingTrack(track)}
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              className="icon-button"
+                              aria-label={`${track.title}をFinderで表示`}
+                              title="Finderで音源ファイルを表示"
+                              disabled={busy || !ready || track.missing}
+                              onClick={() =>
+                                void openSavedLocation(() =>
+                                  window.libraryApi.showTrackInFolder(track.id),
+                                )
+                              }
+                            >
+                              <FolderOpen size={15} />
+                            </button>
+                            <button
+                              className="icon-button delete-track-button"
+                              aria-label={`${track.title}を削除`}
+                              title="曲を削除"
+                              disabled={busy || !ready}
+                              onClick={() => setDeletingTrack(track)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+              {!selected.tracks.length && (
+                <p className="empty-tracks">
+                  このアルバムには曲がありません。「曲を追加」または「削除した曲」から追加・復元できます。
+                </p>
+              )}
+              {selected.tracks.length > 0 && !filteredTracks.length && (
+                <p className="empty-tracks">
+                  選んだタグに一致する曲がありません。絞り込みをクリアするとすべての収録曲を表示します。
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="page-heading">
+                <div>
+                  <span className="eyebrow accent">
+                    YOUR MUSIC, YOUR MOMENT
+                  </span>
+                  <h1>
+                    わたしのCD棚<span className="heading-dot">.</span>
+                  </h1>
+                  <p>いつものジャケットから、今日のダンスを。</p>
+                </div>
+                <div className="page-actions">
+                  {Boolean(library?.albums.length) && (
+                    <button
+                      className="button primary"
+                      disabled={busy || !ready}
+                      onClick={() =>
+                        void operation(() => window.libraryApi.importAudio())
+                      }
+                    >
+                      <Download size={16} /> 音源を取り込む
+                    </button>
+                  )}
+                  <button
+                    className="button secondary"
+                    disabled={busy || !ready || !library}
+                    onClick={() =>
+                      void operation(() => window.libraryApi.rescan())
+                    }
+                  >
+                    {busy ? (
+                      <LoaderCircle size={16} className="spin" />
+                    ) : (
+                      <RefreshCw size={16} />
+                    )}{' '}
+                    再読み込み
+                  </button>
+                </div>
+              </div>
+              <div className="collection-toolbar">
+                <div>
+                  <span className="collection-label">
+                    <Grid2X2 size={17} />{' '}
+                    {tagFilters.length ? '一致するCD' : 'すべてのCD'}
+                  </span>
+                  <span className="collection-count">
+                    {tagFilters.length
+                      ? filteredAlbums.length
+                      : (library?.albums.length ?? 0)}
+                    枚のCD <span>·</span>{' '}
+                    {tagFilters.length ? matchingTracks.length : trackCount}曲
+                  </span>
+                </div>
+                <span className="sort-label">CD名順</span>
+              </div>
+              <TagFilter
+                tags={allTags}
+                selected={tagFilters}
+                onChange={setTagFilters}
+              />
+              {busy && !library ? (
+                <div className="empty-state">
+                  <LoaderCircle size={36} className="spin" />
+                  <h2>ライブラリを読み込み中</h2>
+                  <p>音楽ファイルを確認しています。</p>
+                </div>
+              ) : library?.albums.length ? (
+                <div className="album-grid">
+                  {filteredAlbums.map((album) => (
+                    <button
+                      className="album-card"
+                      key={album.id}
+                      onClick={() => openAlbum(album)}
+                    >
+                      <div className="album-art">
+                        <Cover
+                          key={album.coverPath}
+                          album={album}
+                          token={library.token}
+                        />
+                        <span className="album-open">
+                          <ArrowUpRight size={22} />
+                        </span>
+                      </div>
+                      <strong title={album.title}>{album.title}</strong>
+                      <span className="album-caption">
+                        {album.tracks.length}曲 <span>·</span>{' '}
+                        {album.artist || 'CDコレクション'}
+                      </span>
+                      <TagList tags={album.tags} />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state">
+                  <div className="empty-icon">
+                    <Disc3 size={48} strokeWidth={1.25} />
+                    <Music2 className="mini-note" size={20} />
+                  </div>
+                  <h2>CD棚を、ここから。</h2>
+                  <p>
+                    音源やCDフォルダを取り込むと、アプリにコピーして保存します。
+                    <br />
+                    取り込み後は、元の保存場所を気にせず再生できます。
+                  </p>
+                  <button
+                    className="button primary"
+                    disabled={busy || !ready}
+                    onClick={() =>
+                      void operation(() => window.libraryApi.importAudio())
+                    }
+                  >
+                    <Download size={18} /> 音源を取り込む
+                  </button>
+                  <span className="empty-caption">
+                    MP3 / WAV / M4A に対応 · 元の音源はそのまま
+                  </span>
+                </div>
+              )}
+              {tagFilters.length > 0 && library && (
+                <section className="tag-results" aria-label="タグに一致する曲">
+                  <h2>
+                    一致する曲 <span>{matchingTracks.length}曲</span>
+                  </h2>
+                  {!filteredAlbums.length && (
+                    <p>選んだタグに一致するアルバムはありません。</p>
+                  )}
+                  {!matchingTracks.length && (
+                    <p>選んだタグに一致する曲はありません。</p>
+                  )}
+                  {matchingTracks.map(({ album, track }) => (
+                    <div className="tag-result" key={track.id}>
+                      <button
+                        className="track-title"
+                        aria-label={`${track.title}を再生`}
+                        onClick={() =>
+                          player.playTrack(album, track, library.token)
+                        }
+                      >
+                        <strong>{track.title}</strong>
+                        <span>
+                          {track.artist || '—'}
+                          {track.missing ? ' · ファイルが見つかりません' : ''}
+                        </span>
+                        <TagList tags={track.tags} />
+                      </button>
+                      <button
+                        className="tag-album-link"
+                        onClick={() => openAlbum(album)}
+                      >
+                        {album.title}
+                        <ArrowUpRight size={14} />
+                      </button>
+                      <span>{formatTime(track.duration)}</span>
+                    </div>
+                  ))}
+                </section>
+              )}
+              {library && (
+                <div className="library-path" title={library.root}>
+                  <FolderOpen size={14} />
+                  <span>アプリの保存先: {library.root}</span>
+                </div>
+              )}
+            </>
+          )}
+          {busy && library && (
+            <div className="busy-badge" role="status">
+              <LoaderCircle className="spin" size={17} /> ライブラリを更新中…
+            </div>
+          )}
+        </main>
+      </div>
+      <Player player={player} onOpenAlbum={openPlayingAlbum} />
+      {editingTrack && (
+        <TrackEditor
+          key={editingTrack.id}
+          track={editingTrack}
+          tagSuggestions={tagSuggestions}
+          onSave={saveTrack}
+          onClose={() => setEditingTrack(null)}
+        />
+      )}
+      {deletingTrack && (
+        <TrackDeletion
+          key={deletingTrack.id}
+          track={deletingTrack}
+          playing={player.selection?.track.id === deletingTrack.id}
+          onDelete={removeTrack}
+          onClose={() => setDeletingTrack(null)}
+        />
+      )}
+      {showDeleted && selected && (
+        <DeletedTracks
+          album={selected}
+          onRestore={(id) =>
+            commitChange(() => window.libraryApi.restoreTrack(id))
+          }
+          onClose={() => setShowDeleted(false)}
+        />
+      )}
+      {editingAlbum && (
+        <AlbumEditor
+          key={editingAlbum.id}
+          album={editingAlbum}
+          tagSuggestions={tagSuggestions}
+          onSave={saveAlbum}
+          onClose={() => setEditingAlbum(null)}
+        />
+      )}
+      {adjustingCover && library && (
+        <CoverEditor
+          key={`${adjustingCover.id}:${adjustingCover.coverPath}`}
+          album={adjustingCover}
+          token={library.token}
+          onSave={saveCoverAdjustment}
+          onClose={() => setAdjustingCover(null)}
+        />
+      )}
+      {enlarged && selected && library && (
+        <div className="modal-backdrop" onClick={() => setEnlarged(false)}>
+          <div
+            className="cover-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="ジャケット画像"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              autoFocus
+              className="modal-close icon-button"
+              aria-label="拡大画像を閉じる"
+              onClick={() => setEnlarged(false)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setEnlarged(false)
+              }}
+            >
+              <X />
+            </button>
+            <Cover
+              key={selected.coverPath}
+              album={selected}
+              token={library.token}
+            />
+            <h2>{selected.title}</h2>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

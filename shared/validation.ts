@@ -1,0 +1,92 @@
+import { z } from 'zod'
+import { normalizeSpeed, PLAYBACK_MODES, SPEED_STEP } from './playback'
+import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
+
+export const tagsSchema = z
+  .array(
+    z
+      .string()
+      .transform(normalizeTag)
+      .pipe(
+        z
+          .string()
+          .min(1, 'タグ名を入力してください。')
+          .regex(/^[^,、\p{Cc}]+$/u, 'タグ名にカンマや制御文字は使えません。')
+          .max(
+            MAX_TAG_LENGTH,
+            `タグ名は${MAX_TAG_LENGTH}文字以内にしてください。`,
+          ),
+      ),
+  )
+  .max(MAX_TAGS, `タグは${MAX_TAGS}個まで登録できます。`)
+  .transform(uniqueTags)
+
+export const idSchema = z.number().int().positive().safe()
+export const coverAdjustmentSchema = z
+  .object({
+    x: z.number().min(0).max(100),
+    y: z.number().min(0).max(100),
+    zoom: z.number().min(1).max(3),
+  })
+  .strict()
+export const albumDetailsSchema = z
+  .object({
+    tags: tagsSchema.optional(),
+    title: z
+      .string()
+      .trim()
+      .min(1, 'アルバム名を入力してください。')
+      .max(200, 'アルバム名は200文字以内にしてください。'),
+    artist: z
+      .string()
+      .trim()
+      .max(200, 'アーティスト名は200文字以内にしてください。'),
+    memo: z.string().max(5000, 'メモは5,000文字以内にしてください。'),
+  })
+  .strict()
+export const trackDetailsSchema = z
+  .object({
+    tags: tagsSchema.optional(),
+    title: z
+      .string()
+      .trim()
+      .min(1, '曲名を入力してください。')
+      .max(200, '曲名は200文字以内にしてください。'),
+    artist: z
+      .string()
+      .trim()
+      .max(200, 'アーティスト名は200文字以内にしてください。'),
+    trackNumber: z
+      .number()
+      .int('トラック番号は整数にしてください。')
+      .min(0, 'トラック番号は0以上にしてください。')
+      .max(9999, 'トラック番号は9,999以下にしてください。'),
+    memo: z.string().max(5000, 'メモは5,000文字以内にしてください。'),
+  })
+  .strict()
+
+export const playbackPreferencesSchema = z
+  .object({
+    volume: z.number().min(0).max(1),
+    speed: z.number().int().min(50).max(150).multipleOf(SPEED_STEP),
+    playbackMode: z.enum(PLAYBACK_MODES),
+  })
+  .strict()
+
+export const preferencesSchema = playbackPreferencesSchema.extend({
+  playbackMode: z.enum(PLAYBACK_MODES).default('single'),
+  // Preserve other saved preferences when upgrading from 1% increments.
+  speed: z.number().int().min(50).max(150).transform(normalizeSpeed),
+  libraryRoot: z.string().nullable(),
+  width: z.number().int().min(920).max(7680),
+  height: z.number().int().min(640).max(4320),
+})
+
+export const defaultPreferences = {
+  libraryRoot: null,
+  volume: 0.8,
+  speed: 100,
+  playbackMode: 'single' as const,
+  width: 1280,
+  height: 860,
+}

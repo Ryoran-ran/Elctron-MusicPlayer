@@ -1,0 +1,8 @@
+node_modules
+out
+dist-tests
+package-lock.json
+test-results
+playwright-report
+.test-data
+docs/specification.md

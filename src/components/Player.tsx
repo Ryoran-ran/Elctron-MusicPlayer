@@ -1,0 +1,237 @@
+import {
+  Pause,
+  Play,
+  Square,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  Minus,
+  Plus,
+  RotateCcw,
+  Music2,
+} from 'lucide-react'
+import type { PlayerState } from '../features/player/usePlayer'
+import { Cover } from './Cover'
+import { SPEED_STEP } from '../../shared/playback'
+import type { PlaybackMode } from '../../shared/playback'
+import { useState } from 'react'
+
+export function formatTime(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds)) return '—'
+  const value = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`
+}
+
+export function Player({
+  player,
+  onOpenAlbum,
+}: {
+  player: PlayerState
+  onOpenAlbum: () => void
+}) {
+  const [speedDraft, setSpeedDraft] = useState<string | null>(null)
+  const { selection, playing, position, duration, speed, volume, muted } =
+    player
+  const index =
+    selection?.album.tracks.findIndex((t) => t.id === selection.track.id) ?? -1
+  return (
+    <footer className="player" aria-label="音楽プレーヤー">
+      <button
+        type="button"
+        className="now-playing"
+        aria-label="再生中のアルバムを開く"
+        title={selection ? `${selection.album.title}を開く` : undefined}
+        disabled={!selection}
+        onClick={onOpenAlbum}
+      >
+        <Cover album={selection?.album ?? null} token={selection?.token} />
+        <div>
+          <span className="eyebrow">
+            {playing
+              ? '再生中'
+              : selection
+                ? '停止・一時停止中'
+                : 'READY TO DANCE'}
+          </span>
+          <strong>
+            {selection?.track.title ?? '音楽を選んではじめましょう'}
+          </strong>
+          <span className="muted truncate">
+            {selection?.album.title ?? 'ジャケットから、お気に入りの1曲へ。'}
+          </span>
+        </div>
+      </button>
+      <div className="playback">
+        <div className="transport">
+          <button
+            className="icon-button"
+            title="前の曲"
+            aria-label="前の曲"
+            disabled={!selection || index <= 0}
+            onClick={() => player.step(-1)}
+          >
+            <SkipBack size={19} />
+          </button>
+          <button
+            className="play-button"
+            title={playing ? '一時停止' : '再生'}
+            aria-label={playing ? '一時停止' : '再生'}
+            disabled={!selection}
+            onClick={player.toggle}
+          >
+            {playing ? (
+              <Pause fill="currentColor" size={22} />
+            ) : (
+              <Play fill="currentColor" size={22} />
+            )}
+          </button>
+          <button
+            className="icon-button"
+            title="停止"
+            aria-label="停止"
+            disabled={!selection}
+            onClick={player.stop}
+          >
+            <Square size={17} />
+          </button>
+          <button
+            className="icon-button"
+            title="次の曲"
+            aria-label="次の曲"
+            disabled={!selection || index >= selection.album.tracks.length - 1}
+            onClick={() => player.step(1)}
+          >
+            <SkipForward size={19} />
+          </button>
+          <label className="mode">
+            <Music2 size={13} aria-hidden="true" />
+            <select
+              aria-label="再生モード"
+              title="連続再生・アルバムループは、再生中のアルバム内で再生します"
+              value={player.playbackMode}
+              onChange={(event) =>
+                player.setPlaybackMode(event.target.value as PlaybackMode)
+              }
+            >
+              <option value="single">1曲で停止</option>
+              <option value="continuous">連続再生</option>
+              <option value="repeat-track">1曲ループ</option>
+              <option value="repeat-album">アルバムループ</option>
+            </select>
+          </label>
+        </div>
+        <div className="seek">
+          <span>{formatTime(position)}</span>
+          <input
+            aria-label="再生位置"
+            type="range"
+            min="0"
+            max={duration || 1}
+            step="0.1"
+            value={Math.min(position, duration || 1)}
+            disabled={!selection || !duration}
+            onChange={(event) => player.seek(Number(event.target.value))}
+          />
+          <span>{formatTime(duration)}</span>
+        </div>
+      </div>
+      <div className="player-adjustments">
+        <div className="speed-row">
+          <span className="eyebrow">再生速度</span>
+          <span className="pitch-label">音程をキープ</span>
+        </div>
+        <div className="speed-controls">
+          <button
+            className="small-button"
+            aria-label="速度を5%下げる"
+            disabled={speed <= 50}
+            onClick={() => player.setSpeed(speed - SPEED_STEP)}
+          >
+            <Minus size={15} />
+          </button>
+          <label className="speed-input">
+            <input
+              aria-label="再生速度（%）"
+              type="number"
+              min="50"
+              max="150"
+              step={SPEED_STEP}
+              value={speedDraft ?? speed}
+              onFocus={() => setSpeedDraft(String(speed))}
+              onChange={(event) => {
+                setSpeedDraft(event.target.value)
+                const value = event.target.valueAsNumber
+                if (
+                  Number.isFinite(value) &&
+                  value >= 50 &&
+                  value <= 150 &&
+                  value % SPEED_STEP === 0
+                ) {
+                  player.setSpeed(value)
+                }
+              }}
+              onBlur={() => {
+                if (speedDraft?.trim()) player.setSpeed(Number(speedDraft))
+                setSpeedDraft(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur()
+              }}
+            />
+            %
+          </label>
+          <button
+            className="small-button"
+            aria-label="速度を5%上げる"
+            disabled={speed >= 150}
+            onClick={() => player.setSpeed(speed + SPEED_STEP)}
+          >
+            <Plus size={15} />
+          </button>
+          <button
+            className="icon-button reset"
+            aria-label="速度を100%に戻す"
+            title="100%に戻す"
+            onClick={() => player.setSpeed(100)}
+          >
+            <RotateCcw size={15} />
+          </button>
+        </div>
+        <input
+          className="speed-slider"
+          aria-label="速度スライダー"
+          type="range"
+          min="50"
+          max="150"
+          step={SPEED_STEP}
+          value={speed}
+          onChange={(event) => player.setSpeed(Number(event.target.value))}
+        />
+      </div>
+      <div className="volume-controls">
+        <button
+          className="icon-button"
+          aria-label={muted ? 'ミュート解除' : 'ミュート'}
+          onClick={() => player.setMuted(!muted)}
+        >
+          {muted || volume === 0 ? (
+            <VolumeX size={19} />
+          ) : (
+            <Volume2 size={19} />
+          )}
+        </button>
+        <input
+          aria-label="音量"
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          value={volume}
+          onChange={(event) => player.setVolume(Number(event.target.value))}
+        />
+        <span>{Math.round(volume * 100)}%</span>
+      </div>
+    </footer>
+  )
+}

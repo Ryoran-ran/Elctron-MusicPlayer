@@ -1,0 +1,225 @@
+import {
+  dialog,
+  ipcMain,
+  shell,
+  type BrowserWindow,
+  type IpcMainInvokeEvent,
+} from 'electron'
+import { readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
+import {
+  albumDetailsSchema,
+  idSchema,
+  trackDetailsSchema,
+  coverAdjustmentSchema,
+} from '../../../shared/validation'
+import type { LibraryService } from '../services/library'
+import type { PreferenceStore } from '../services/preferences'
+import type { AppState } from '../../../shared/types'
+import { MAX_IMAGE_BYTES, prepareCover } from '../services/images'
+import { prepareManagedLibrary } from '../services/managed-library'
+import { exists } from '../services/importer'
+
+export function registerIpc(
+  window: BrowserWindow,
+  library: LibraryService,
+  preferences: PreferenceStore,
+  rendererUrl: string,
+  managedRoot: string,
+): void {
+  function trusted(event: IpcMainInvokeEvent): void {
+    if (
+      event.sender !== window.webContents ||
+      event.senderFrame !== window.webContents.mainFrame ||
+      event.senderFrame.url !== rendererUrl
+    ) {
+      throw new Error('許可されていない呼び出しです。')
+    }
+  }
+  function handle(
+    channel: string,
+    operation: (...args: unknown[]) => unknown,
+  ): void {
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+      trusted(event)
+      try {
+        return await operation(...args)
+      } catch (error) {
+        console.error(`[${channel}]`, error)
+        throw new Error(
+          error instanceof Error ? error.message : '操作に失敗しました。',
+        )
+      }
+    })
+  }
+
+  let initialState: Promise<AppState> | null = null
+  let opened = false
+  async function openManaged(previousRoot: string | null) {
+    const migrated = await prepareManagedLibrary(managedRoot, previousRoot)
+    const snapshot = await library.open(managedRoot)
+    opened = true
+    preferences.values.libraryRoot = snapshot.root
+    try {
+      await preferences.save()
+    } catch {
+      snapshot.warnings.push('保存先の設定を保存できませんでした。')
+    }
+    return { snapshot, migrated }
+  }
+  handle('library:initialize', () => {
+    initialState ??= (async () => {
+      let notice: string | null = null
+      let snapshot = null
+      try {
+        const result = await openManaged(preferences.values.libraryRoot)
+        snapshot = result.snapshot
+        if (result.migrated)
+          notice =
+            '以前のライブラリをアプリの保存先へコピーしました。元の音源・管理情報はそのまま残しています。'
+      } catch (error) {
+        console.error('[library:initialize]', error)
+        notice =
+          'アプリの保存先を準備できませんでした。以前のライブラリがある場合は、保存場所を確認して「音源を取り込む」から元のライブラリフォルダを選択してください。空き容量や書き込み権限も確認してください。'
+      }
+      return { library: snapshot, preferences: preferences.values, notice }
+    })()
+    return initialState.then((state) => ({
+      ...state,
+      library: opened ? library.snapshot() : null,
+      preferences: preferences.values,
+    }))
+  })
+
+  handle('library:import-audio', async () => {
+    await initialState
+    const result = await dialog.showOpenDialog(window, {
+      title: '音源ファイルまたはCDフォルダを取り込む',
+      properties: ['openFile', 'openDirectory', 'multiSelections'],
+      filters: [{ name: '音源', extensions: ['mp3', 'wav', 'm4a'] }],
+      buttonLabel: 'コピーして取り込む',
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    if (!opened) {
+      if (!preferences.values.libraryRoot) {
+        await openManaged(null)
+        return library.importAudio(result.filePaths)
+      }
+      const source = result.filePaths[0]
+      if (
+        result.filePaths.length !== 1 ||
+        !(await stat(source)).isDirectory() ||
+        !(await exists(path.join(source, 'library.sqlite')))
+      ) {
+        throw new Error(
+          '移行元のlibrary.sqliteが入ったライブラリフォルダを選択してください。元のデータは変更していません。',
+        )
+      }
+      const recovered = await openManaged(source)
+      recovered.snapshot.importSummary = {
+        imported: recovered.snapshot.albums
+          .flatMap((a) => a.tracks)
+          .filter((t) => !t.missing).length,
+        skipped: 0,
+      }
+      return recovered.snapshot
+    }
+    return library.importAudio(result.filePaths)
+  })
+  handle('library:rescan', () => library.rescan())
+  handle('album:update', (id, details) => {
+    const parsed = albumDetailsSchema.safeParse(details)
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+    return library.updateAlbum(idSchema.parse(id), parsed.data)
+  })
+  handle('track:update', (id, details) => {
+    const parsed = trackDetailsSchema.safeParse(details)
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+    return library.updateTrack(idSchema.parse(id), parsed.data)
+  })
+  handle('track:delete', (id) => library.deleteTrack(idSchema.parse(id)))
+  handle('track:restore', (id) => library.restoreTrack(idSchema.parse(id)))
+  handle('track:show-in-folder', async (input) => {
+    const id = idSchema.parse(input)
+    let file: string
+    try {
+      file = await library.mediaPath(library.snapshot().token, 'track', id)
+    } catch {
+      throw new Error(
+        '音源ファイルが見つからないか、アクセスできません。保存先を確認して再読み込みしてください。',
+      )
+    }
+    shell.showItemInFolder(file)
+  })
+  handle('album:open-folder', async (input) => {
+    const id = idSchema.parse(input)
+    let directory: string
+    try {
+      directory = await library.albumDirectory(id)
+    } catch {
+      throw new Error(
+        '保存先フォルダが見つからないか、アクセスできません。保存先を確認して再読み込みしてください。',
+      )
+    }
+    const error = await shell.openPath(directory)
+    if (error)
+      throw new Error(
+        '保存先フォルダを開けませんでした。Finderでアクセスできるか確認してください。',
+      )
+  })
+  handle('album:add-tracks', async (input) => {
+    const id = idSchema.parse(input)
+    if (!library.snapshot().albums.some((album) => album.id === id))
+      throw new Error('アルバムが見つかりません。')
+    const result = await dialog.showOpenDialog(window, {
+      title: 'このアルバムに追加する音源を選択',
+      buttonLabel: 'このアルバムに追加',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '音源', extensions: ['mp3', 'wav', 'm4a'] }],
+    })
+    if (result.canceled || !result.filePaths.length) return null
+    return library.importAudio(result.filePaths, id)
+  })
+
+  async function importImage(id: number, bytes: Uint8Array, token: string) {
+    return library.importCover(id, await prepareCover(bytes), token)
+  }
+
+  handle('cover:choose', async (input) => {
+    const id = idSchema.parse(input)
+    const token = library.snapshot().token
+    const result = await dialog.showOpenDialog(window, {
+      title: 'ジャケット画像を選択',
+      properties: ['openFile'],
+      filters: [{ name: '画像', extensions: ['jpg', 'jpeg', 'png', 'webp'] }],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    const file = result.filePaths[0]
+    if (
+      !['.jpg', '.jpeg', '.png', '.webp'].includes(
+        path.extname(file).toLowerCase(),
+      )
+    )
+      throw new Error('対応した画像を選択してください。')
+    if ((await stat(file)).size > MAX_IMAGE_BYTES)
+      throw new Error('画像は20MB以下にしてください。')
+    return importImage(id, await readFile(file), token)
+  })
+  handle('cover:import', (input, bytes) => {
+    const id = idSchema.parse(input)
+    if (!(bytes instanceof ArrayBuffer))
+      throw new Error('無効な画像データです。')
+    return importImage(id, new Uint8Array(bytes), library.snapshot().token)
+  })
+  handle('cover:adjust', (input, adjustment, expectedCoverPath) => {
+    if (typeof expectedCoverPath !== 'string')
+      throw new Error('調整する画像が不明です。')
+    return library.adjustCover(
+      idSchema.parse(input),
+      coverAdjustmentSchema.parse(adjustment),
+      expectedCoverPath,
+    )
+  })
+  handle('preferences:playback', (input) => preferences.updatePlayback(input))
+}

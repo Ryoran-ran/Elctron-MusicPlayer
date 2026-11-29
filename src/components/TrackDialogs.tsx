@@ -1,0 +1,321 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import { LoaderCircle, RotateCcw, X } from 'lucide-react'
+import type { Album, Track, TrackDetails } from '../../shared/types'
+import { trackDetailsSchema } from '../../shared/validation'
+import { errorMessage } from '../utils/errors'
+import { TagInput } from './Tags'
+import { splitTags } from '../../shared/tags'
+
+function TrackDialog({
+  title,
+  busy,
+  onClose,
+  children,
+}: {
+  title: string
+  busy: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  const reference = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    const dialog = reference.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
+  return (
+    <dialog
+      ref={reference}
+      className="album-editor track-dialog"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) onClose()
+      }}
+    >
+      <div className="editor-heading">
+        <h2 id={titleId}>{title}</h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="ダイアログを閉じる"
+          disabled={busy}
+          onClick={onClose}
+        >
+          <X size={20} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  )
+}
+
+export function TrackEditor({
+  track,
+  onSave,
+  onClose,
+  tagSuggestions,
+}: {
+  track: Track
+  onSave: (details: TrackDetails) => Promise<void>
+  onClose: () => void
+  tagSuggestions: string[]
+}) {
+  const id = useId()
+  const [title, setTitle] = useState(track.title)
+  const [artist, setArtist] = useState(track.artist)
+  const [number, setNumber] = useState(String(track.trackNumber))
+  const [memo, setMemo] = useState(track.memo)
+  const [tags, setTags] = useState(track.tags.join(', '))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    const result = trackDetailsSchema.safeParse({
+      title,
+      artist,
+      trackNumber: Number(number),
+      memo,
+      tags: splitTags(tags),
+    })
+    if (!result.success) {
+      setError(result.error.issues[0].message)
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await onSave(result.data)
+      onClose()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <TrackDialog title="曲の情報を編集" busy={saving} onClose={onClose}>
+      <p className="editor-description">
+        曲名や曲順、レッスン用のメモを変更できます。
+      </p>
+      {error && (
+        <div className="notice" role="alert">
+          {error}
+        </div>
+      )}
+      <form onSubmit={(event) => void submit(event)}>
+        <fieldset disabled={saving}>
+          <label htmlFor={`${id}-title`}>
+            曲名 <span className="field-required">必須</span>
+          </label>
+          <input
+            id={`${id}-title`}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            required
+            maxLength={200}
+            autoComplete="off"
+          />
+          <label htmlFor={`${id}-artist`}>アーティスト名</label>
+          <input
+            id={`${id}-artist`}
+            value={artist}
+            onChange={(event) => setArtist(event.target.value)}
+            maxLength={200}
+            autoComplete="off"
+          />
+          <label htmlFor={`${id}-number`}>トラック番号（曲順）</label>
+          <input
+            id={`${id}-number`}
+            type="number"
+            min="0"
+            max="9999"
+            step="1"
+            value={number}
+            onChange={(event) => setNumber(event.target.value)}
+            required
+          />
+          <TagInput
+            value={tags}
+            onChange={setTags}
+            suggestions={tagSuggestions}
+          />
+          <label htmlFor={`${id}-memo`}>メモ</label>
+          <textarea
+            id={`${id}-memo`}
+            value={memo}
+            onChange={(event) => setMemo(event.target.value)}
+            rows={4}
+            maxLength={5000}
+          />
+        </fieldset>
+        <div className="editor-actions">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={saving}
+            onClick={onClose}
+          >
+            キャンセル
+          </button>
+          <button
+            type="submit"
+            className="button primary"
+            disabled={saving || !title.trim() || !number.trim()}
+          >
+            {saving && <LoaderCircle size={16} className="spin" />}
+            {saving ? '保存中…' : '保存する'}
+          </button>
+        </div>
+      </form>
+    </TrackDialog>
+  )
+}
+
+export function TrackDeletion({
+  track,
+  playing,
+  onDelete,
+  onClose,
+}: {
+  track: Track
+  playing: boolean
+  onDelete: () => Promise<void>
+  onClose: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onDelete()
+      onClose()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <TrackDialog title="曲を削除しますか？" busy={busy} onClose={onClose}>
+      <p className="delete-track-title">{track.title}</p>
+      <p className="editor-description">
+        このアルバムの曲一覧から取り除きます。「削除した曲」から元に戻せます。取り込み元の音源は変更しません。
+      </p>
+      {playing && (
+        <p className="deletion-playing-note">
+          この曲を削除すると、現在の再生を停止します。
+        </p>
+      )}
+      {error && (
+        <div className="notice" role="alert">
+          {error}
+        </div>
+      )}
+      <form onSubmit={(event) => void submit(event)}>
+        <div className="editor-actions">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy}
+            onClick={onClose}
+          >
+            キャンセル
+          </button>
+          <button type="submit" className="button danger" disabled={busy}>
+            {busy ? '削除中…' : '削除する'}
+          </button>
+        </div>
+      </form>
+    </TrackDialog>
+  )
+}
+
+export function DeletedTracks({
+  album,
+  onRestore,
+  onClose,
+}: {
+  album: Album
+  onRestore: (id: number) => Promise<void>
+  onClose: () => void
+}) {
+  const [restoring, setRestoring] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  async function restore(id: number) {
+    if (restoring !== null) return
+    setRestoring(id)
+    setError(null)
+    try {
+      await onRestore(id)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setRestoring(null)
+    }
+  }
+  return (
+    <TrackDialog title="削除した曲" busy={restoring !== null} onClose={onClose}>
+      <p className="editor-description">
+        曲名・曲順・メモを保持しています。復元用に音源も保管するため、削除しても使用容量は減りません。
+      </p>
+      {error && (
+        <div className="notice" role="alert">
+          {error}
+        </div>
+      )}
+      {album.deletedTracks.length ? (
+        <ul className="deleted-tracks">
+          {album.deletedTracks.map((track) => (
+            <li key={track.id}>
+              <div>
+                <strong>{track.title}</strong>
+                <span>
+                  トラック {track.trackNumber}
+                  {track.artist ? ` · ${track.artist}` : ''}
+                </span>
+              </div>
+              <button
+                className="button secondary"
+                aria-label={`${track.title}を復元`}
+                disabled={restoring !== null}
+                onClick={() => void restore(track.id)}
+              >
+                {restoring === track.id ? (
+                  <LoaderCircle size={15} className="spin" />
+                ) : (
+                  <RotateCcw size={15} />
+                )}{' '}
+                復元
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="empty-deleted-tracks">削除した曲はありません。</p>
+      )}
+      <div className="editor-actions">
+        <button
+          type="button"
+          className="button secondary"
+          disabled={restoring !== null}
+          onClick={onClose}
+        >
+          閉じる
+        </button>
+      </div>
+    </TrackDialog>
+  )
+}

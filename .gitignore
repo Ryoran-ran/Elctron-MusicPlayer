@@ -1,0 +1,10 @@
+node_modules/
+out/
+dist-tests/
+test-results/
+playwright-report/
+.test-data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
