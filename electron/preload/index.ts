@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { BackupProgress } from '../../shared/backup'
 import type { ImportProgress } from '../../shared/import'
 import type { LibraryApi } from '../../shared/types'
 
@@ -15,6 +16,22 @@ const api: LibraryApi = {
     ipcRenderer.on('library:import-progress', receive)
     return () => {
       ipcRenderer.removeListener('library:import-progress', receive)
+    }
+  },
+  createBackup: () => ipcRenderer.invoke('backup:create'),
+  chooseBackup: () => ipcRenderer.invoke('backup:choose'),
+  restoreBackup: (id) => ipcRenderer.invoke('backup:restore', id),
+  openBackupFolder: (id) => ipcRenderer.invoke('backup:open-folder', id),
+  getBackupProgress: () => ipcRenderer.invoke('backup:progress'),
+  cancelBackup: (id) => ipcRenderer.invoke('backup:cancel', id),
+  onBackupProgress: (listener) => {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      progress: BackupProgress | null,
+    ) => listener(progress)
+    ipcRenderer.on('backup:progress', receive)
+    return () => {
+      ipcRenderer.removeListener('backup:progress', receive)
     }
   },
   updateAlbum: (id, details) => ipcRenderer.invoke('album:update', id, details),

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { realpath, stat, mkdir, writeFile } from 'node:fs/promises'
+import { realpath, stat, mkdir, writeFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { openDatabase } from '../database'
@@ -11,6 +11,23 @@ import type { LibrarySnapshot } from '../../../shared/types'
 import { prepareAudioImport, type PreparedImport } from './importer'
 import { ImportTask, isImportAborted } from './import-task'
 import type { ImportProgress } from '../../../shared/import'
+import type {
+  BackupInfo,
+  BackupProgress,
+  RestoreResult,
+} from '../../../shared/backup'
+import {
+  BackupTask,
+  createLibraryBackup,
+  inspectLibraryBackup,
+  backupInfo,
+  prepareBackupRestore,
+  prepareRecovery,
+  beginRestoreSwap,
+  finishRestoreSwap,
+  recoverInterruptedRestore,
+  type BackupManifest,
+} from './backup'
 import {
   albumDetailsSchema,
   idSchema,
@@ -38,6 +55,171 @@ export class LibraryService {
   private importTask: ImportTask | null = null
   private importFinished: Promise<void> | null = null
   private importListeners = new Set<(progress: ImportProgress | null) => void>()
+
+  private backupTask: BackupTask | null = null
+  private backupFinished: Promise<void> | null = null
+  private backupListeners = new Set<(progress: BackupProgress | null) => void>()
+  private backupLocations = new Map<string, string>()
+  private selectedBackup: {
+    id: string
+    root: string
+    source: string
+    token: string
+    manifest: BackupManifest
+  } | null = null
+
+  getBackupProgress(): BackupProgress | null {
+    return this.backupTask ? { ...this.backupTask.progress } : null
+  }
+  onBackupProgress(
+    listener: (progress: BackupProgress | null) => void,
+  ): () => void {
+    this.backupListeners.add(listener)
+    return () => {
+      this.backupListeners.delete(listener)
+    }
+  }
+  cancelBackup(id: string): boolean {
+    return this.backupTask?.progress.id === id
+      ? this.backupTask.cancel()
+      : false
+  }
+  async stopBackup(): Promise<void> {
+    this.backupTask?.cancel()
+    await this.backupFinished
+  }
+  private async backupOperation<T>(
+    operation: BackupProgress['operation'],
+    action: (task: BackupTask) => Promise<T>,
+  ): Promise<T | null> {
+    return this.exclusive(async () => {
+      const notify = (progress: BackupProgress | null) => {
+        for (const listener of this.backupListeners)
+          listener(progress ? { ...progress } : null)
+      }
+      const task = new BackupTask(operation, notify)
+      this.backupTask = task
+      let finish!: () => void
+      this.backupFinished = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      try {
+        task.update({}, true)
+        task.check()
+        return await action(task)
+      } catch (error) {
+        if (isImportAborted(error, task.signal)) return null
+        throw error
+      } finally {
+        this.backupTask = null
+        this.backupFinished = null
+        finish()
+        notify(null)
+      }
+    })
+  }
+  createBackup(parent: string): Promise<BackupInfo | null> {
+    return this.backupOperation('backup', async (task) => {
+      this.requireRepository()
+      const saved = await createLibraryBackup(this.root, this.db!, parent, task)
+      this.backupLocations.set(saved.id, saved.path)
+      return saved
+    })
+  }
+  inspectBackup(
+    source: string,
+    rootOverride?: string,
+  ): Promise<BackupInfo | null> {
+    return this.backupOperation('inspect', async (task) => {
+      this.selectedBackup = null
+      const root = this.root || rootOverride
+      if (!root) throw new Error('ライブラリの保存先が不明です。')
+      const checked = await inspectLibraryBackup(source, root, task)
+      const id = randomUUID()
+      this.selectedBackup = {
+        id,
+        root: await realpath(root),
+        source: checked.root,
+        manifest: checked.manifest,
+        token: this.token,
+      }
+      return backupInfo(checked.manifest, checked.root, id)
+    })
+  }
+  async backupDirectory(id: string): Promise<string> {
+    const location = this.backupLocations.get(id)
+    if (!location) throw new Error('バックアップの保存先が見つかりません。')
+    if (!(await stat(await safePath(location, '.'))).isDirectory())
+      throw new Error('保存先が見つかりません。')
+    if ((await realpath(location)) !== location)
+      throw new Error('保存先が変更されています。')
+    return location
+  }
+  restoreBackup(id: string): Promise<RestoreResult | null> {
+    return this.backupOperation('restore', async (task) => {
+      const chosen = this.selectedBackup
+      if (!chosen || chosen.id !== id || chosen.token !== this.token)
+        throw new Error('復元するバックアップを選び直してください。')
+      const root = chosen.root
+      const wasOpen = this.db !== null
+      const oldToken = this.token
+      const oldWarnings = this.warnings
+      const prepared = await prepareBackupRestore(
+        chosen.source,
+        chosen.manifest,
+        root,
+        task,
+      )
+      let cleanup = true
+      try {
+        const recoveryManifest = this.db
+          ? await prepareRecovery(root, this.db, task)
+          : null
+        task.check()
+        try {
+          const recovery = await beginRestoreSwap(
+            root,
+            prepared.stage,
+            recoveryManifest,
+            task,
+            () => {
+              this.db?.pragma('wal_checkpoint(TRUNCATE)')
+              this.close()
+            },
+          )
+          this.db = openDatabase(path.join(root, 'library.sqlite'))
+          this.repository = new LibraryRepository(this.db)
+          this.root = root
+          this.token = randomUUID()
+          this.warnings = prepared.warnings
+          const snapshot = this.snapshot()
+          await finishRestoreSwap(root)
+          this.selectedBackup = null
+          this.backupLocations.set(recovery.id, recovery.path)
+          return { library: snapshot, recovery }
+        } catch (error) {
+          this.close()
+          try {
+            await recoverInterruptedRestore(root, true, prepared.stage)
+            if (wasOpen) {
+              this.db = openDatabase(path.join(root, 'library.sqlite'))
+              this.repository = new LibraryRepository(this.db)
+            }
+            this.token = oldToken
+            this.warnings = oldWarnings
+          } catch {
+            cleanup = false
+            throw new Error(
+              `復元を完了できませんでした。元のデータと一時フォルダを保持しています。保存先を確認してください: ${path.dirname(root)}`,
+            )
+          }
+          throw error
+        }
+      } finally {
+        if (cleanup) await rm(prepared.stage, { recursive: true, force: true })
+      }
+    })
+  }
 
   getImportProgress(): ImportProgress | null {
     return this.importTask ? { ...this.importTask.progress } : null

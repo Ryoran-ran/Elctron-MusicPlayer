@@ -23,6 +23,7 @@ import { MAX_IMAGE_BYTES, prepareCover } from '../services/images'
 import { prepareManagedLibrary } from '../services/managed-library'
 import { exists } from '../services/importer'
 import { z } from 'zod'
+import { recoverInterruptedRestore } from '../services/backup'
 
 export function registerIpc(
   window: BrowserWindow,
@@ -68,9 +69,56 @@ export function registerIpc(
     library.cancelImport(z.uuid().parse(id)),
   )
 
+  const unsubscribeBackup = library.onBackupProgress((progress) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send('backup:progress', progress)
+  })
+  window.once('closed', unsubscribeBackup)
+  handle('backup:progress', () => library.getBackupProgress())
+  handle('backup:cancel', (id) => library.cancelBackup(z.uuid().parse(id)))
+  handle('backup:create', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: 'バックアップの保存先を選択',
+      buttonLabel: 'ここにバックアップを作成',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return library.createBackup(result.filePaths[0])
+  })
+  handle('backup:choose', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: '復元するバックアップフォルダを選択',
+      buttonLabel: 'このバックアップを確認',
+      properties: ['openDirectory'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return library.inspectBackup(result.filePaths[0], managedRoot)
+  })
+  handle('backup:restore', async (id) => {
+    const result = await library.restoreBackup(z.uuid().parse(id))
+    if (result) {
+      opened = true
+      preferences.values.libraryRoot = result.library.root
+      await preferences.save().catch(() => {
+        result.library.warnings.push('保存先の設定を保存できませんでした。')
+      })
+    }
+    return result
+  })
+  handle('backup:open-folder', async (id) => {
+    const error = await shell.openPath(
+      await library.backupDirectory(z.uuid().parse(id)),
+    )
+    if (error)
+      throw new Error(
+        'バックアップのフォルダを開けませんでした。Finderで保存先を確認してください。',
+      )
+  })
+
   let initialState: Promise<AppState> | null = null
   let opened = false
   async function openManaged(previousRoot: string | null) {
+    await recoverInterruptedRestore(managedRoot)
     const migrated = await prepareManagedLibrary(managedRoot, previousRoot)
     const snapshot = await library.open(managedRoot)
     opened = true

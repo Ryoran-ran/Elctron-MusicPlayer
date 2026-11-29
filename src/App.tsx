@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Archive,
   ArrowLeft,
   ArrowUpRight,
   Disc3,
@@ -32,6 +33,8 @@ import type {
   TrackDetails,
 } from '../shared/types'
 import { Cover } from './components/Cover'
+import { BackupPanel } from './components/BackupPanel'
+import type { BackupProgress, RestoreResult } from '../shared/backup'
 import { ImportProgressPanel } from './components/ImportProgress'
 import type { ImportProgress } from '../shared/import'
 import { Player, formatTime } from './components/Player'
@@ -74,7 +77,11 @@ export default function App() {
   const [cancellingImportId, setCancellingImportId] = useState<string | null>(
     null,
   )
-  const busy = busyState || importProgress !== null
+  const [backupProgress, setBackupProgress] = useState<BackupProgress | null>(
+    null,
+  )
+  const [showBackup, setShowBackup] = useState(false)
+  const busy = busyState || importProgress !== null || backupProgress !== null
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [importSummary, setImportSummary] = useState<string | null>(null)
@@ -171,6 +178,13 @@ export default function App() {
       'getImportProgress',
       'onImportProgress',
       'cancelImport',
+      'createBackup',
+      'chooseBackup',
+      'restoreBackup',
+      'openBackupFolder',
+      'getBackupProgress',
+      'onBackupProgress',
+      'cancelBackup',
       'updateAlbum',
       'addTracks',
       'updateTrack',
@@ -202,13 +216,26 @@ export default function App() {
       receivedProgress = true
       if (active) setImportProgress(progress)
     })
+    let receivedBackup = false
+    const unsubscribeBackup = window.libraryApi.onBackupProgress((progress) => {
+      receivedBackup = true
+      if (active) {
+        setBackupProgress(progress)
+        if (progress) setShowBackup(true)
+      }
+    })
     void Promise.all([
       window.libraryApi.initialize(),
       window.libraryApi.getImportProgress(),
+      window.libraryApi.getBackupProgress(),
     ])
-      .then(([state, progress]) => {
+      .then(([state, progress, backup]) => {
         if (!active) return
         if (!receivedProgress) setImportProgress(progress)
+        if (!receivedBackup) {
+          setBackupProgress(backup)
+          if (backup) setShowBackup(true)
+        }
         setLibrary(state.library)
         restore(state.preferences)
         setNotice(state.notice)
@@ -223,6 +250,7 @@ export default function App() {
     return () => {
       active = false
       unsubscribeImport()
+      unsubscribeBackup()
     }
   }, [restore])
 
@@ -292,6 +320,23 @@ export default function App() {
     } finally {
       setCancellingImportId(null)
     }
+  }
+
+  function acceptRestoredLibrary(result: RestoreResult) {
+    clear()
+    setLibrary(result.library)
+    setSelectedId(null)
+    setShowPlaylists(false)
+    setSelectedPlaylistId(null)
+    setTagFilters([])
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
+    setPendingQueuePlay(null)
+    setReservingTrackId(null)
+    setNotice(null)
+    setImportSummary(null)
+    shelfScroll.current = 0
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
   }
 
   function openAlbum(album: Album) {
@@ -615,6 +660,14 @@ export default function App() {
             <Download size={19} />
             <span>音源を追加</span>
             <ArrowUpRight size={15} />
+          </button>
+          <button
+            className="nav-item"
+            disabled={!ready || (busy && !backupProgress)}
+            onClick={() => setShowBackup(true)}
+          >
+            <Archive size={19} />
+            <span>バックアップ</span>
           </button>
           <span className="version">Dance Music Library · v0.1.0</span>
         </div>
@@ -1205,6 +1258,17 @@ export default function App() {
         </main>
       </div>
       <Player player={player} onOpenAlbum={openPlayingAlbum} />
+      {showBackup && (
+        <BackupPanel
+          library={library}
+          progress={backupProgress}
+          otherBusy={importProgress !== null}
+          onBusyChange={setBusy}
+          onStopPlayback={clear}
+          onRestored={acceptRestoredLibrary}
+          onClose={() => setShowBackup(false)}
+        />
+      )}
       {showQueue && (
         <QueuePanel
           player={player}

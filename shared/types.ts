@@ -3,6 +3,7 @@ import type { CoverAdjustment } from './cover'
 import type { QueueEntry } from './queue'
 import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
 import type { ImportProgress } from './import'
+import type { BackupInfo, BackupProgress, RestoreResult } from './backup'
 
 export interface Track {
   id: number
@@ -79,6 +80,15 @@ export interface LibraryApi {
     listener: (progress: ImportProgress | null) => void,
   ): () => void
   cancelImport(id: string): Promise<boolean>
+  createBackup(): Promise<BackupInfo | null>
+  chooseBackup(): Promise<BackupInfo | null>
+  restoreBackup(id: string): Promise<RestoreResult | null>
+  openBackupFolder(id: string): Promise<void>
+  getBackupProgress(): Promise<BackupProgress | null>
+  onBackupProgress(
+    listener: (progress: BackupProgress | null) => void,
+  ): () => void
+  cancelBackup(id: string): Promise<boolean>
   updateAlbum(albumId: number, details: AlbumDetails): Promise<LibrarySnapshot>
   addTracks(albumId: number): Promise<LibrarySnapshot | null>
   updateTrack(trackId: number, details: TrackDetails): Promise<LibrarySnapshot>
