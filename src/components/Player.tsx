@@ -47,7 +47,9 @@ export function Player({
         <div>
           <span className="eyebrow">
             {playing
-              ? '再生中'
+              ? selection?.reservationKind === 'final'
+                ? '最後の曲・終了後に停止'
+                : '再生中'
               : selection
                 ? '停止・一時停止中'
                 : 'READY TO DANCE'}
@@ -107,7 +109,7 @@ export function Player({
             <select
               aria-label="再生モード"
               title={
-                selection?.queueEntryId
+                selection?.queueEntryId || selection?.resumeAfter?.queueEntryId
                   ? 'キューの順番で再生します'
                   : '再生中のアルバム内で再生します'
               }
@@ -120,7 +122,9 @@ export function Player({
               <option value="continuous">連続再生</option>
               <option value="repeat-track">1曲ループ</option>
               <option value="repeat-album">
-                {selection?.queueEntryId ? 'キューループ' : 'アルバムループ'}
+                {selection?.queueEntryId || selection?.resumeAfter?.queueEntryId
+                  ? 'キューループ'
+                  : 'アルバムループ'}
               </option>
             </select>
           </label>

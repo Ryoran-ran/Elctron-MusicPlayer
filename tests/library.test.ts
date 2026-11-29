@@ -39,6 +39,11 @@ import { albumMatchesTags, trackMatchesTags } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
 import { coverUrl, mediaUrl } from '../shared/types'
 import {
+  nextAfterReservation,
+  refreshReservation,
+  resolveAnchor,
+} from '../shared/reservations'
+import {
   adjacentQueueEntry,
   MAX_QUEUE_LENGTH,
   moveQueueEntry,
@@ -498,6 +503,89 @@ test('queue migration, persistence, rollback, missing files, metadata changes an
   } finally {
     service.close()
     await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('live reservations refresh metadata and availability and resume the original album or queue occurrence', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-reservations-'))
+  const service = new LibraryService()
+  try {
+    for (const folder of ['A', 'B']) {
+      await mkdir(path.join(root, folder))
+      await writeFile(path.join(root, folder, '01.wav'), tone())
+      await writeFile(path.join(root, folder, '02.wav'), tone())
+    }
+    const initial = await service.open(root)
+    const [a, b] = initial.albums
+    const entries = [a.tracks[0], b.tracks[0], a.tracks[0]].map((track) => ({
+      id: randomUUID(),
+      trackId: track.id,
+    }))
+    let saved = await service.saveQueue(entries)
+    const albumAnchor = {
+      albumId: a.id,
+      trackId: a.tracks[0].id,
+      queueEntryId: null,
+    }
+    const queueAnchor = { ...albumAnchor, queueEntryId: entries[0].id }
+    const pending = {
+      album: b,
+      track: b.tracks[1],
+      token: initial.token,
+      queueEntryId: null,
+      kind: 'final' as const,
+      unavailable: false,
+    }
+    assert.equal(resolveAnchor(saved, albumAnchor)!.track.id, a.tracks[0].id)
+    assert.equal(resolveAnchor(saved, queueAnchor)!.queueEntryId, entries[0].id)
+    assert.equal(
+      nextAfterReservation(saved, albumAnchor, 'continuous')!.track.id,
+      a.tracks[1].id,
+    )
+    assert.equal(
+      nextAfterReservation(saved, queueAnchor, 'continuous')!.track.id,
+      b.tracks[0].id,
+    )
+    assert.equal(
+      nextAfterReservation(
+        saved,
+        { ...queueAnchor, queueEntryId: entries[2].id },
+        'continuous',
+      ),
+      null,
+    )
+    assert.equal(
+      nextAfterReservation(
+        saved,
+        { ...queueAnchor, queueEntryId: entries[2].id },
+        'repeat-album',
+      )!.queueEntryId,
+      entries[0].id,
+    )
+    assert.equal(nextAfterReservation(saved, queueAnchor, 'single'), null)
+    assert.equal(nextAfterReservation(null, albumAnchor, 'continuous'), null)
+    saved = await service.updateTrack(b.tracks[1].id, {
+      title: 'Last Waltz',
+      artist: 'Band',
+      trackNumber: 2,
+      memo: '',
+    })
+    assert.equal(refreshReservation(pending, saved)!.track.title, 'Last Waltz')
+    assert.equal(
+      refreshReservation(pending, { ...saved, token: 'another-library' }),
+      null,
+    )
+    await rm(path.join(root, b.tracks[1].filePath))
+    saved = await service.rescan()
+    assert.equal(refreshReservation(pending, saved)!.unavailable, true)
+    saved = await service.deleteTrack(b.tracks[1].id)
+    assert.equal(refreshReservation(pending, saved)!.unavailable, true)
+    saved = await service.saveQueue([])
+    assert.equal(resolveAnchor(saved, queueAnchor), null)
+    assert.equal(nextAfterReservation(saved, queueAnchor, 'repeat-album'), null)
+  } finally {
+    service.close()
+    await rm(root, { recursive: true, force: true })
   }
 })
 

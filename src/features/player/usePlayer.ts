@@ -14,12 +14,24 @@ import {
   resolveQueue,
 } from '../../../shared/queue'
 import type { ResolvedQueueEntry } from '../../../shared/queue'
+import {
+  nextAfterReservation,
+  refreshReservation,
+  resolveAnchor,
+} from '../../../shared/reservations'
+import type {
+  PlaybackAnchor,
+  PlaybackReservation,
+  ReservationKind,
+} from '../../../shared/reservations'
 
 export interface PlayingSelection {
   album: Album
   track: Track
   token: string
   queueEntryId: string | null
+  reservationKind: ReservationKind | null
+  resumeAfter: PlaybackAnchor | null
 }
 
 export function usePlayer(
@@ -38,6 +50,13 @@ export function usePlayer(
   const [volume, setVolume] = useState(0.8)
   const [muted, setMuted] = useState(false)
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('single')
+  const [reservation, setReservationState] =
+    useState<PlaybackReservation | null>(null)
+  const reservationRef = useRef<PlaybackReservation | null>(null)
+  const setReservation = useCallback((value: PlaybackReservation | null) => {
+    reservationRef.current = value
+    setReservationState(value)
+  }, [])
   const queue = useMemo(() => resolveQueue(library), [library])
   const queueRef = useRef<ResolvedQueueEntry[]>([])
   useEffect(() => {
@@ -117,6 +136,7 @@ export function usePlayer(
       track: Track,
       token: string,
       queueEntryId: string | null,
+      reserved?: { kind: ReservationKind; resumeAfter: PlaybackAnchor },
     ) => {
       const audio = audioRef.current
       if (!audio) return
@@ -127,7 +147,14 @@ export function usePlayer(
         return
       }
       const version = ++playbackVersion.current
-      const next = { album, track, token, queueEntryId }
+      const next = {
+        album,
+        track,
+        token,
+        queueEntryId,
+        reservationKind: reserved?.kind ?? null,
+        resumeAfter: reserved?.resumeAfter ?? null,
+      }
       audio.pause()
       selectionRef.current = next
       setSelection(next)
@@ -146,9 +173,14 @@ export function usePlayer(
 
   const playTrack = useCallback(
     (album: Album, track: Track, token: string) => {
+      if (track.missing) {
+        onError('この音源ファイルが見つかりません。')
+        return
+      }
+      setReservation(null)
       loadTrack(album, track, token, null)
     },
-    [loadTrack],
+    [loadTrack, onError, setReservation],
   )
 
   const playQueue = useCallback(
@@ -165,10 +197,52 @@ export function usePlayer(
         return
       }
       setPlaybackMode('continuous')
+      setReservation(null)
       loadTrack(entry.album, entry.track, entry.token, entry.id)
     },
-    [loadTrack, onError],
+    [loadTrack, onError, setReservation],
   )
+
+  const reserveTrack = useCallback(
+    (
+      album: Album,
+      track: Track,
+      token: string,
+      kind: ReservationKind,
+    ): boolean => {
+      const current = selectionRef.current
+      if (!current || current.token !== token) {
+        onError('曲を再生してから予約してください。')
+        return false
+      }
+      if (track.missing) {
+        onError('この音源ファイルが見つかりません。')
+        return false
+      }
+      setReservation({
+        album,
+        track,
+        token,
+        queueEntryId: null,
+        kind,
+        unavailable: false,
+      })
+      return true
+    },
+    [onError, setReservation],
+  )
+
+  const cancelReservation = useCallback(
+    () => setReservation(null),
+    [setReservation],
+  )
+  const cancelFinishAfter = useCallback(() => {
+    const current = selectionRef.current
+    if (current?.reservationKind !== 'final') return
+    const updated = { ...current, reservationKind: 'next' as const }
+    selectionRef.current = updated
+    setSelection(updated)
+  }, [])
 
   const toggle = useCallback(() => {
     const audio = audioRef.current
@@ -198,6 +272,7 @@ export function usePlayer(
   const clear = useCallback(() => {
     stop()
     selectionRef.current = null
+    setReservation(null)
     setSelection(null)
     setDuration(0)
     const audio = audioRef.current
@@ -205,13 +280,57 @@ export function usePlayer(
       audio.removeAttribute('src')
       audio.load()
     }
-  }, [stop])
+  }, [stop, setReservation])
+
+  const playReserved = useCallback(
+    (current: PlayingSelection): boolean => {
+      const pending = reservationRef.current
+      if (!pending) return false
+      setReservation(null)
+      const target = refreshReservation(pending, library)
+      if (!target || target.unavailable) {
+        onError(
+          '予約した音源が削除されたか、見つからないため停止しました。予約を選び直してください。',
+        )
+        return true
+      }
+      loadTrack(target.album, target.track, target.token, null, {
+        kind: target.kind,
+        resumeAfter: current.resumeAfter ?? {
+          albumId: current.album.id,
+          trackId: current.track.id,
+          queueEntryId: current.queueEntryId,
+        },
+      })
+      return true
+    },
+    [library, loadTrack, onError, setReservation],
+  )
 
   useEffect(() => {
     onEndedRef.current = () => {
       const current = selectionRef.current
       stop()
       if (!current) return
+      if (playReserved(current)) return
+      if (current.reservationKind === 'final') return
+      if (current.reservationKind === 'next' && current.resumeAfter) {
+        if (playbackMode === 'repeat-track') {
+          loadTrack(current.album, current.track, current.token, null, {
+            kind: 'next',
+            resumeAfter: current.resumeAfter,
+          })
+          return
+        }
+        const next = nextAfterReservation(
+          library,
+          current.resumeAfter,
+          playbackMode,
+        )
+        if (next)
+          loadTrack(next.album, next.track, next.token, next.queueEntryId)
+        return
+      }
       if (current.queueEntryId) {
         const next = nextQueueEntry(
           queueRef.current,
@@ -228,7 +347,12 @@ export function usePlayer(
       )
       if (next) playTrack(current.album, next, current.token)
     }
-  }, [playbackMode, playTrack, loadTrack, stop])
+  }, [playbackMode, playTrack, loadTrack, stop, playReserved, library])
+
+  useEffect(() => {
+    const pending = reservationRef.current
+    if (pending) setReservation(refreshReservation(pending, library))
+  }, [library, setReservation])
 
   useEffect(() => {
     const current = selectionRef.current
@@ -269,19 +393,45 @@ export function usePlayer(
   }
 
   const canPrevious = Boolean(
-    selection?.queueEntryId
-      ? adjacentQueueEntry(queue, selection.queueEntryId, -1)
-      : albumStep(-1),
+    selection?.resumeAfter
+      ? resolveAnchor(library, selection.resumeAfter)
+      : selection?.queueEntryId
+        ? adjacentQueueEntry(queue, selection.queueEntryId, -1)
+        : albumStep(-1),
   )
   const canNext = Boolean(
-    selection?.queueEntryId
-      ? adjacentQueueEntry(queue, selection.queueEntryId, 1)
-      : albumStep(1),
+    selection &&
+    (reservation ||
+      (selection.reservationKind === 'final'
+        ? null
+        : selection.resumeAfter
+          ? nextAfterReservation(library, selection.resumeAfter, 'continuous')
+          : selection.queueEntryId
+            ? adjacentQueueEntry(queue, selection.queueEntryId, 1)
+            : albumStep(1))),
   )
 
   function step(direction: -1 | 1) {
     const current = selectionRef.current
     if (!current) return
+    if (direction === 1 && reservationRef.current) {
+      stop()
+      playReserved(current)
+      return
+    }
+    if (current.resumeAfter) {
+      if (direction === 1 && current.reservationKind === 'final') return
+      const next =
+        direction === -1
+          ? resolveAnchor(library, current.resumeAfter)
+          : nextAfterReservation(library, current.resumeAfter, 'continuous')
+      if (next) {
+        setReservation(null)
+        loadTrack(next.album, next.track, next.token, next.queueEntryId)
+      }
+      return
+    }
+    setReservation(null)
     if (current.queueEntryId) {
       const next = adjacentQueueEntry(
         queueRef.current,
@@ -323,6 +473,10 @@ export function usePlayer(
     setPlaybackMode,
     queue,
     playQueue,
+    reservation,
+    reserveTrack,
+    cancelReservation,
+    cancelFinishAfter,
     canPrevious,
     canNext,
     playTrack,

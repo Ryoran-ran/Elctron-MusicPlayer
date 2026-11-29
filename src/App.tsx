@@ -21,6 +21,7 @@ import {
   Move,
   ListMusic,
   ListPlus,
+  Clock,
 } from 'lucide-react'
 import type {
   Album,
@@ -36,6 +37,8 @@ import { usePlayer } from './features/player/usePlayer'
 import { AlbumEditor } from './components/AlbumEditor'
 import { CoverEditor } from './components/CoverEditor'
 import { QueuePanel } from './components/QueuePanel'
+import { TrackMenu } from './components/TrackMenu'
+import { ReservationDialog, ReservationStatus } from './components/Reservations'
 import { MAX_QUEUE_LENGTH, type QueueEntry } from '../shared/queue'
 import type { CoverAdjustment } from '../shared/cover'
 import {
@@ -62,6 +65,7 @@ export default function App() {
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
   const [showQueue, setShowQueue] = useState(false)
+  const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
@@ -235,6 +239,57 @@ export default function App() {
     }
   }
 
+  function renderTrackMenu(track: Track) {
+    return (
+      <TrackMenu
+        label={`${track.title}のその他の操作`}
+        disabled={busy || !ready}
+        items={[
+          {
+            label: '情報を編集',
+            ariaLabel: `${track.title}の情報を編集`,
+            icon: <Pencil size={16} />,
+            onSelect: () => setEditingTrack(track),
+          },
+          {
+            label: 'キューに追加',
+            ariaLabel: `${track.title}をキューに追加`,
+            icon: <ListPlus size={16} />,
+            disabled: track.missing,
+            onSelect: () => void enqueue([track]),
+          },
+          {
+            label: '再生予約…',
+            ariaLabel: `${track.title}の再生予約`,
+            icon: <Clock size={16} />,
+            disabled: track.missing || !player.selection,
+            title: player.selection
+              ? '次に再生・最後の曲として予約'
+              : '曲を再生してから予約できます',
+            onSelect: () => setReservingTrackId(track.id),
+          },
+          {
+            label: 'Finderで表示',
+            ariaLabel: `${track.title}をFinderで表示`,
+            icon: <FolderOpen size={16} />,
+            disabled: track.missing,
+            onSelect: () =>
+              void openSavedLocation(() =>
+                window.libraryApi.showTrackInFolder(track.id),
+              ),
+          },
+          {
+            label: '曲を削除…',
+            ariaLabel: `${track.title}を削除`,
+            icon: <Trash2 size={16} />,
+            danger: true,
+            onSelect: () => setDeletingTrack(track),
+          },
+        ]}
+      />
+    )
+  }
+
   async function openSavedLocation(action: () => Promise<void>) {
     if (busy || !ready) return
     try {
@@ -401,6 +456,11 @@ export default function App() {
             </span>
           </div>
         </header>
+        <ReservationStatus
+          player={player}
+          busy={busy || !ready}
+          onChange={setReservingTrackId}
+        />
         <main ref={scrollRef} className="main-content" aria-busy={busy}>
           {importSummary && (
             <div className="import-summary" role="status">
@@ -647,46 +707,7 @@ export default function App() {
                             >
                               <Play size={17} fill="currentColor" />
                             </button>
-                            <button
-                              className="icon-button"
-                              aria-label={`${track.title}の情報を編集`}
-                              title="曲の情報を編集"
-                              disabled={busy || !ready}
-                              onClick={() => setEditingTrack(track)}
-                            >
-                              <Pencil size={15} />
-                            </button>
-                            <button
-                              className="icon-button"
-                              aria-label={`${track.title}をキューに追加`}
-                              title="再生キューの末尾に追加"
-                              disabled={busy || !ready || track.missing}
-                              onClick={() => void enqueue([track])}
-                            >
-                              <ListPlus size={16} />
-                            </button>
-                            <button
-                              className="icon-button"
-                              aria-label={`${track.title}をFinderで表示`}
-                              title="Finderで音源ファイルを表示"
-                              disabled={busy || !ready || track.missing}
-                              onClick={() =>
-                                void openSavedLocation(() =>
-                                  window.libraryApi.showTrackInFolder(track.id),
-                                )
-                              }
-                            >
-                              <FolderOpen size={15} />
-                            </button>
-                            <button
-                              className="icon-button delete-track-button"
-                              aria-label={`${track.title}を削除`}
-                              title="曲を削除"
-                              disabled={busy || !ready}
-                              onClick={() => setDeletingTrack(track)}
-                            >
-                              <Trash2 size={15} />
-                            </button>
+                            {renderTrackMenu(track)}
                           </div>
                         </td>
                       </tr>
@@ -860,15 +881,7 @@ export default function App() {
                         <ArrowUpRight size={14} />
                       </button>
                       <span>{formatTime(track.duration)}</span>
-                      <button
-                        className="icon-button"
-                        aria-label={`${track.title}をキューに追加`}
-                        title="再生キューの末尾に追加"
-                        disabled={busy || !ready || track.missing}
-                        onClick={() => void enqueue([track])}
-                      >
-                        <ListPlus size={16} />
-                      </button>
+                      {renderTrackMenu(track)}
                     </div>
                   ))}
                 </section>
@@ -895,7 +908,17 @@ export default function App() {
           busy={busy}
           error={notice}
           onSave={(entries) => void saveQueue(entries)}
+          onReserve={setReservingTrackId}
           onClose={() => setShowQueue(false)}
+        />
+      )}
+      {reservingTrackId !== null && library && (
+        <ReservationDialog
+          key={reservingTrackId}
+          library={library}
+          player={player}
+          initialTrackId={reservingTrackId}
+          onClose={() => setReservingTrackId(null)}
         />
       )}
       {editingTrack && (

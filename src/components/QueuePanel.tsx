@@ -7,6 +7,7 @@ import {
   Play,
   Square,
   X,
+  Clock,
 } from 'lucide-react'
 import type { PlayerState } from '../features/player/usePlayer'
 import type { QueueEntry } from '../../shared/queue'
@@ -14,6 +15,7 @@ import type { PlaybackMode } from '../../shared/playback'
 import { moveQueueEntry } from '../../shared/queue'
 import { Cover } from './Cover'
 import { formatTime } from './Player'
+import { ReservationStatus } from './Reservations'
 
 export function QueuePanel({
   player,
@@ -21,12 +23,14 @@ export function QueuePanel({
   error,
   onSave,
   onClose,
+  onReserve,
 }: {
   player: PlayerState
   busy: boolean
   error: string | null
   onSave: (entries: QueueEntry[]) => void
   onClose: () => void
+  onReserve: (trackId: number) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -35,7 +39,10 @@ export function QueuePanel({
     return () => element?.close()
   }, [])
   const entries = player.queue.map(({ id, trackId }) => ({ id, trackId }))
-  const active = Boolean(player.selection?.queueEntryId)
+  const active = Boolean(
+    player.selection?.queueEntryId ||
+    player.selection?.resumeAfter?.queueEntryId,
+  )
   const playable = player.queue.some((entry) => !entry.track.missing)
   return (
     <dialog
@@ -69,6 +76,7 @@ export function QueuePanel({
           {error}
         </div>
       )}
+      <ReservationStatus player={player} busy={busy} onChange={onReserve} />
       <div className="queue-controls">
         <button
           className="button primary"
@@ -148,6 +156,15 @@ export function QueuePanel({
                   {formatTime(entry.track.duration)}
                 </span>
                 <div className="queue-actions">
+                  <button
+                    className="icon-button"
+                    disabled={busy || entry.track.missing || !player.selection}
+                    aria-label={`${index + 1}番目の曲の再生予約`}
+                    title="次に再生・最後の曲として予約"
+                    onClick={() => onReserve(entry.track.id)}
+                  >
+                    <Clock size={16} />
+                  </button>
                   <button
                     className="icon-button"
                     disabled={busy || index === 0}
