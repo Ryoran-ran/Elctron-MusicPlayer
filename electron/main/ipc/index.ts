@@ -22,6 +22,7 @@ import type { AppState } from '../../../shared/types'
 import { MAX_IMAGE_BYTES, prepareCover } from '../services/images'
 import { prepareManagedLibrary } from '../services/managed-library'
 import { exists } from '../services/importer'
+import { z } from 'zod'
 
 export function registerIpc(
   window: BrowserWindow,
@@ -56,6 +57,16 @@ export function registerIpc(
       }
     })
   }
+
+  const unsubscribeImport = library.onImportProgress((progress) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send('library:import-progress', progress)
+  })
+  window.once('closed', unsubscribeImport)
+  handle('library:import-progress', () => library.getImportProgress())
+  handle('library:cancel-import', (id) =>
+    library.cancelImport(z.uuid().parse(id)),
+  )
 
   let initialState: Promise<AppState> | null = null
   let opened = false

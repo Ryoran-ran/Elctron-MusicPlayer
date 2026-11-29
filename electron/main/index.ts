@@ -126,6 +126,7 @@ app.on('before-quit', (event) => {
   }
   void (preferences?.save() ?? Promise.resolve())
     .catch(console.error)
+    .then(() => library.stopImport())
     .finally(() => {
       library.close()
       app.quit()

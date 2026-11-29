@@ -2,6 +2,7 @@ import type { PlaybackMode } from './playback'
 import type { CoverAdjustment } from './cover'
 import type { QueueEntry } from './queue'
 import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
+import type { ImportProgress } from './import'
 
 export interface Track {
   id: number
@@ -52,7 +53,7 @@ export interface LibrarySnapshot {
   queue: QueueEntry[]
   playlists: Playlist[]
   warnings: string[]
-  importSummary?: { imported: number; skipped: number }
+  importSummary?: { imported: number; skipped: number; cancelled?: boolean }
 }
 
 export interface Preferences {
@@ -73,6 +74,11 @@ export interface AppState {
 export interface LibraryApi {
   initialize(): Promise<AppState>
   importAudio(): Promise<LibrarySnapshot | null>
+  getImportProgress(): Promise<ImportProgress | null>
+  onImportProgress(
+    listener: (progress: ImportProgress | null) => void,
+  ): () => void
+  cancelImport(id: string): Promise<boolean>
   updateAlbum(albumId: number, details: AlbumDetails): Promise<LibrarySnapshot>
   addTracks(albumId: number): Promise<LibrarySnapshot | null>
   updateTrack(trackId: number, details: TrackDetails): Promise<LibrarySnapshot>

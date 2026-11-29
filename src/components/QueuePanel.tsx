@@ -16,6 +16,7 @@ import { moveQueueEntry } from '../../shared/queue'
 import { Cover } from './Cover'
 import { formatTime } from './Player'
 import { ReservationStatus } from './Reservations'
+import { ReorderGrip, useTrackReorder } from './useTrackReorder'
 
 export function QueuePanel({
   player,
@@ -25,6 +26,7 @@ export function QueuePanel({
   onClose,
   onReserve,
   onSavePlaylist,
+  onReorder,
 }: {
   player: PlayerState
   busy: boolean
@@ -33,6 +35,7 @@ export function QueuePanel({
   onClose: () => void
   onReserve: (trackId: number) => void
   onSavePlaylist: () => void
+  onReorder: (entries: QueueEntry[]) => Promise<void>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -41,6 +44,11 @@ export function QueuePanel({
     return () => element?.close()
   }, [])
   const entries = player.queue.map(({ id, trackId }) => ({ id, trackId }))
+  const reorder = useTrackReorder({
+    entries,
+    disabled: busy,
+    onSave: onReorder,
+  })
   const active = Boolean(
     player.selection?.queueEntryId ||
     player.selection?.resumeAfter?.queueEntryId,
@@ -71,13 +79,21 @@ export function QueuePanel({
         </button>
       </div>
       <p className="editor-description">
-        アルバムをまたいで好きな順に再生できます。↑↓で並べ替え、×でキューから外します。
+        左端の持ち手をドラッグして並べ替えます。↑↓でも移動でき、×でキューから外します。
       </p>
       {error && (
         <div className="notice" role="alert">
           {error}
         </div>
       )}
+      {reorder.error && (
+        <div className="notice" role="alert">
+          {reorder.error}
+        </div>
+      )}
+      <p className="sr-only" aria-live="polite">
+        {reorder.message}
+      </p>
       <ReservationStatus player={player} busy={busy} onChange={onReserve} />
       <div className="queue-controls">
         <button
@@ -135,11 +151,23 @@ export function QueuePanel({
         </label>
       )}
       {entries.length ? (
-        <ol className="queue-list" aria-label="再生キューの曲">
+        <ol
+          ref={reorder.containerRef}
+          className="queue-list"
+          aria-label="再生キューの曲"
+        >
           {player.queue.map((entry, index) => {
             const current = entry.id === player.selection?.queueEntryId
             return (
-              <li key={entry.id} aria-current={current ? 'true' : undefined}>
+              <li
+                key={entry.id}
+                aria-current={current ? 'true' : undefined}
+                {...reorder.rowProps(entry.id)}
+              >
+                <ReorderGrip
+                  label={`キューの${index + 1}番目の曲をドラッグして並べ替え`}
+                  {...reorder.handleProps(entry.id)}
+                />
                 <span className="queue-number">{index + 1}</span>
                 <Cover album={entry.album} token={entry.token} />
                 <button

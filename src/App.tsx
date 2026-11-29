@@ -32,6 +32,8 @@ import type {
   TrackDetails,
 } from '../shared/types'
 import { Cover } from './components/Cover'
+import { ImportProgressPanel } from './components/ImportProgress'
+import type { ImportProgress } from '../shared/import'
 import { Player, formatTime } from './components/Player'
 import { usePlayer } from './features/player/usePlayer'
 import { AlbumEditor } from './components/AlbumEditor'
@@ -65,7 +67,14 @@ import { albumMatchesTags, trackMatchesTags, uniqueTags } from '../shared/tags'
 export default function App() {
   const [library, setLibrary] = useState<LibrarySnapshot | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [busy, setBusy] = useState(true)
+  const [busyState, setBusy] = useState(true)
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(
+    null,
+  )
+  const [cancellingImportId, setCancellingImportId] = useState<string | null>(
+    null,
+  )
+  const busy = busyState || importProgress !== null
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [importSummary, setImportSummary] = useState<string | null>(null)
@@ -159,6 +168,9 @@ export default function App() {
     const methods: (keyof LibraryApi)[] = [
       'initialize',
       'importAudio',
+      'getImportProgress',
+      'onImportProgress',
+      'cancelImport',
       'updateAlbum',
       'addTracks',
       'updateTrack',
@@ -185,10 +197,18 @@ export default function App() {
       setBusy(false)
       return
     }
-    void window.libraryApi
-      .initialize()
-      .then((state) => {
+    let receivedProgress = false
+    const unsubscribeImport = window.libraryApi.onImportProgress((progress) => {
+      receivedProgress = true
+      if (active) setImportProgress(progress)
+    })
+    void Promise.all([
+      window.libraryApi.initialize(),
+      window.libraryApi.getImportProgress(),
+    ])
+      .then(([state, progress]) => {
         if (!active) return
+        if (!receivedProgress) setImportProgress(progress)
         setLibrary(state.library)
         restore(state.preferences)
         setNotice(state.notice)
@@ -202,6 +222,7 @@ export default function App() {
       })
     return () => {
       active = false
+      unsubscribeImport()
     }
   }, [restore])
 
@@ -248,7 +269,9 @@ export default function App() {
         setLibrary(snapshot)
         if (snapshot.importSummary) {
           setImportSummary(
-            `${snapshot.importSummary.imported}曲をアプリに保存しました。${snapshot.importSummary.skipped}曲は取り込み済みのためスキップしました。`,
+            snapshot.importSummary.cancelled
+              ? '取り込みを中止しました。今回の音源は追加していません。元の音源と既存のライブラリはそのままです。'
+              : `${snapshot.importSummary.imported}曲をアプリに保存しました。${snapshot.importSummary.skipped}曲は取り込み済みのためスキップしました。`,
           )
         }
       }
@@ -256,6 +279,18 @@ export default function App() {
       setNotice(errorMessage(error))
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function cancelAudioImport() {
+    if (!importProgress?.canCancel || cancellingImportId) return
+    setCancellingImportId(importProgress.id)
+    try {
+      await window.libraryApi.cancelImport(importProgress.id)
+    } catch (error) {
+      setNotice(errorMessage(error))
+    } finally {
+      setCancellingImportId(null)
     }
   }
 
@@ -616,6 +651,13 @@ export default function App() {
           onChange={setReservingTrackId}
         />
         <main ref={scrollRef} className="main-content" aria-busy={busy}>
+          {importProgress && (
+            <ImportProgressPanel
+              progress={importProgress}
+              cancelling={cancellingImportId === importProgress.id}
+              onCancel={() => void cancelAudioImport()}
+            />
+          )}
           {importSummary && (
             <div className="import-summary" role="status">
               <span>{importSummary}</span>
@@ -1155,7 +1197,7 @@ export default function App() {
               )}
             </>
           )}
-          {busy && library && (
+          {busy && library && !importProgress && (
             <div className="busy-badge" role="status">
               <LoaderCircle className="spin" size={17} /> ライブラリを更新中…
             </div>
@@ -1169,6 +1211,9 @@ export default function App() {
           busy={busy}
           error={notice}
           onSave={(entries) => void saveQueue(entries)}
+          onReorder={(entries) =>
+            commitChange(() => window.libraryApi.saveQueue(entries))
+          }
           onReserve={setReservingTrackId}
           onSavePlaylist={() => {
             setShowQueue(false)

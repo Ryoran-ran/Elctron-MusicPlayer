@@ -78,3 +78,18 @@ export function moveQueueEntry(
   ;[result[index], result[next]] = [result[next], result[index]]
   return result
 }
+
+export function reorderQueueEntry(
+  queue: readonly QueueEntry[],
+  id: string,
+  targetId: string,
+  edge: 'before' | 'after',
+): QueueEntry[] {
+  const entry = queue.find((item) => item.id === id)
+  if (!entry || id === targetId || !queue.some((item) => item.id === targetId))
+    return [...queue]
+  const result = queue.filter((item) => item.id !== id)
+  const target = result.findIndex((item) => item.id === targetId)
+  result.splice(target + (edge === 'after' ? 1 : 0), 0, entry)
+  return result
+}

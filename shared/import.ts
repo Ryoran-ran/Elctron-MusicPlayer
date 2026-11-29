@@ -1,0 +1,17 @@
+export type ImportPhase =
+  'discovering' | 'copying' | 'analyzing' | 'committing' | 'cancelling'
+
+export interface ImportProgress {
+  id: string
+  phase: ImportPhase
+  totalFiles: number
+  processedFiles: number
+  imported: number
+  skipped: number
+  copiedBytes: number
+  totalBytes: number
+  analyzedFiles: number
+  totalToAnalyze: number
+  currentFile: string | null
+  canCancel: boolean
+}

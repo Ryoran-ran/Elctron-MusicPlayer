@@ -32,7 +32,13 @@ import { PreferenceStore } from '../electron/main/services/preferences'
 import { prepareCover } from '../electron/main/services/images'
 import sharp from 'sharp'
 import { prepareManagedLibrary } from '../electron/main/services/managed-library'
-import { prepareAudioImport } from '../electron/main/services/importer'
+import {
+  prepareAudioImport,
+  copyAndHash,
+  hashFile,
+} from '../electron/main/services/importer'
+import { ImportTask } from '../electron/main/services/import-task'
+import type { ImportProgress, ImportPhase } from '../shared/import'
 import { LibraryRepository } from '../electron/main/repositories/library'
 import { openDatabase } from '../electron/main/database'
 import { nextTrackAfterEnd, PLAYBACK_MODES } from '../shared/playback'
@@ -49,6 +55,7 @@ import {
   adjacentQueueEntry,
   MAX_QUEUE_LENGTH,
   moveQueueEntry,
+  reorderQueueEntry,
   nextQueueEntry,
   resolveQueue,
 } from '../shared/queue'
@@ -403,6 +410,52 @@ test('queue navigation keeps duplicate occurrences distinct, skips missing audio
     })),
   ])
     assert.equal(queueSchema.safeParse(invalid).success, false)
+})
+
+test('drag reordering preserves duplicate occurrences and supports insertion above or below a target without mutation', () => {
+  const entries = [
+    { id: 'a', trackId: 1 },
+    { id: 'b', trackId: 2 },
+    { id: 'c', trackId: 1 },
+    { id: 'd', trackId: 3 },
+  ]
+  const ids = (result: typeof entries) => result.map((entry) => entry.id)
+  assert.deepEqual(ids(reorderQueueEntry(entries, 'a', 'd', 'after')), [
+    'b',
+    'c',
+    'd',
+    'a',
+  ])
+  assert.deepEqual(ids(reorderQueueEntry(entries, 'd', 'a', 'before')), [
+    'd',
+    'a',
+    'b',
+    'c',
+  ])
+  assert.deepEqual(ids(reorderQueueEntry(entries, 'c', 'a', 'after')), [
+    'a',
+    'c',
+    'b',
+    'd',
+  ])
+  assert.deepEqual(ids(reorderQueueEntry(entries, 'b', 'c', 'after')), [
+    'a',
+    'c',
+    'b',
+    'd',
+  ])
+  for (const [source, target] of [
+    ['a', 'a'],
+    ['missing', 'b'],
+    ['a', 'missing'],
+    ['b', 'c'],
+  ])
+    assert.deepEqual(
+      reorderQueueEntry(entries, source, target, 'before'),
+      entries,
+    )
+  assert.deepEqual(ids(entries), ['a', 'b', 'c', 'd'])
+  assert.equal(reorderQueueEntry(entries, 'c', 'a', 'before')[0], entries[2])
 })
 
 test('queue migration, persistence, rollback, missing files, metadata changes and deletion preserve library data', async () => {
@@ -1032,6 +1085,208 @@ async function existsForTest(file: string): Promise<boolean> {
     throw error
   }
 }
+
+test('import progress counts files, bytes and duplicates and cancellation rolls back discovery, copies and metadata without changing existing data', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-import-progress-'))
+  const root = path.join(workspace, 'Library')
+  const original = path.join(workspace, 'Original')
+  const extra = path.join(workspace, 'Extra')
+  const service = new LibraryService()
+  try {
+    await mkdir(original)
+    await mkdir(extra)
+    await writeFile(path.join(original, '01.wav'), tone())
+    const changed = tone()
+    changed[44] = 10
+    await writeFile(path.join(extra, '01.wav'), changed)
+    changed[44] = 20
+    await writeFile(path.join(extra, '02.wav'), changed)
+    await prepareManagedLibrary(root, null)
+    await service.open(root)
+    const initial = await service.importAudio([original])
+    const album = initial.albums[0]
+    const entries = [{ id: randomUUID(), trackId: album.tracks[0].id }]
+    await service.updateAlbum(album.id, {
+      title: 'Keep',
+      artist: '',
+      memo: 'keep',
+      tags: ['デモ'],
+    })
+    await service.saveQueue(entries)
+    await service.savePlaylist(null, { name: 'Keep', entries })
+    const before = service.snapshot()
+    for (const [phase, target] of [
+      ['discovering', undefined],
+      ['copying', undefined],
+      ['analyzing', undefined],
+      ['analyzing', album.id],
+    ] as [ImportPhase, number | undefined][]) {
+      const events: (ImportProgress | null)[] = []
+      let cancelled = false
+      const off = service.onImportProgress((progress) => {
+        events.push(progress)
+        if (progress && progress.phase === phase && !cancelled) {
+          cancelled = true
+          assert.equal(service.cancelImport(randomUUID()), false)
+          assert.equal(service.cancelImport(progress.id), true)
+          assert.equal(service.cancelImport(progress.id), true)
+        }
+      })
+      try {
+        const stopped = await service.importAudio([extra], target)
+        assert.equal(cancelled, true)
+        assert.equal(stopped.importSummary?.cancelled, true)
+        assert.deepEqual(service.snapshot(), before)
+        assert.equal(service.getImportProgress(), null)
+        assert.equal(events.at(-1), null)
+        assert.ok(
+          events.some(
+            (event) => event?.phase === 'cancelling' && !event.canCancel,
+          ),
+        )
+        if (await existsForTest(path.join(root, '.dance-imports')))
+          assert.deepEqual(await readdir(path.join(root, '.dance-imports')), [])
+        assert.deepEqual(
+          await readFile(path.join(root, album.tracks[0].filePath)),
+          tone(),
+        )
+        assert.deepEqual(await readFile(path.join(original, '01.wav')), tone())
+        assert.equal((await service.rescan()).albums.length, 1)
+      } finally {
+        off()
+      }
+    }
+    let lateId = ''
+    const events: (ImportProgress | null)[] = []
+    const off = service.onImportProgress((progress) => {
+      events.push(progress)
+      if (progress?.phase === 'committing') {
+        lateId = progress.id
+        assert.equal(progress.canCancel, false)
+        assert.equal(service.cancelImport(progress.id), false)
+      }
+    })
+    try {
+      const saved = await service.importAudio([
+        extra,
+        path.join(extra, '01.wav'),
+      ])
+      assert.deepEqual(saved.importSummary, { imported: 2, skipped: 0 })
+      const copied = events.findLast(
+        (progress) => progress?.phase === 'copying',
+      )!
+      assert.equal(copied.totalFiles, 2)
+      assert.equal(copied.processedFiles, 2)
+      assert.equal(copied.copiedBytes, tone().length * 2)
+      assert.equal(copied.totalBytes, tone().length * 2)
+      assert.ok(events.some((progress) => progress?.phase === 'analyzing'))
+      assert.equal(service.cancelImport(lateId), false)
+      assert.equal(events.at(-1), null)
+      events.length = 0
+      const repeated = await service.importAudio([extra])
+      assert.deepEqual(repeated.importSummary, { imported: 0, skipped: 2 })
+      const skipped = events.findLast(
+        (progress) => progress?.phase === 'copying',
+      )!
+      assert.equal(skipped.skipped, 2)
+      assert.equal(skipped.processedFiles, 2)
+      assert.equal(skipped.copiedBytes, skipped.totalBytes)
+      assert.deepEqual(repeated.queue, entries)
+      assert.deepEqual(repeated.playlists, before.playlists)
+    } finally {
+      off()
+    }
+    let stopping: Promise<void> | undefined
+    const offStop = service.onImportProgress((progress) => {
+      if (progress?.phase === 'copying' && !stopping)
+        stopping = service.stopImport()
+    })
+    try {
+      const stopped = await service.importAudio([extra])
+      await stopping
+      assert.equal(stopped.importSummary?.cancelled, true)
+      assert.equal(service.getImportProgress(), null)
+      assert.equal((await service.rescan()).albums.length, 2)
+    } finally {
+      offStop()
+    }
+  } finally {
+    await service.stopImport()
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('copy cancellation aborts a large file stream without touching the source', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-copy-abort-'))
+  try {
+    const source = path.join(workspace, 'source.wav')
+    const stage = path.join(workspace, 'stage')
+    const content = Buffer.alloc(2 * 1024 * 1024, 7)
+    await writeFile(source, content)
+    const controller = new AbortController()
+    let copied = 0
+    await assert.rejects(
+      copyAndHash(source, stage, controller.signal, (bytes) => {
+        copied += bytes
+        controller.abort()
+      }),
+      { name: 'AbortError' },
+    )
+    assert.ok(copied > 0 && copied < content.length)
+    assert.deepEqual(await readFile(source), content)
+    await assert.rejects(hashFile(source, controller.signal), {
+      name: 'AbortError',
+    })
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('cancelling publication removes only this batch after an earlier file was published', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-publish-abort-'))
+  const root = path.join(workspace, 'Library')
+  const source = path.join(workspace, 'Source')
+  await mkdir(source)
+  await writeFile(path.join(source, '01.wav'), tone())
+  await writeFile(path.join(source, '02.wav'), tone())
+  await prepareManagedLibrary(root, null)
+  const db = openDatabase(path.join(root, 'library.sqlite'))
+  try {
+    const task = new ImportTask(() => {})
+    const plan = await prepareAudioImport(
+      root,
+      [source],
+      new LibraryRepository(db),
+      undefined,
+      task,
+    )
+    let checks = 0
+    task.check = () => {
+      if (++checks === 3) task.cancel()
+      task.signal.throwIfAborted()
+    }
+    try {
+      await assert.rejects(plan.publish(), { name: 'AbortError' })
+      assert.equal(
+        await existsForTest(path.join(root, plan.files[0].filePath)),
+        true,
+      )
+      await plan.rollback()
+      assert.equal(
+        await existsForTest(path.join(root, plan.files[0].filePath)),
+        false,
+      )
+      assert.deepEqual(await readFile(path.join(source, '01.wav')), tone())
+      assert.deepEqual(new LibraryRepository(db).list(), [])
+    } finally {
+      await plan.cleanup()
+    }
+  } finally {
+    db.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
 
 test('an interrupted publication rolls back owned copies without overwriting a collision', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-import-rollback-'))

@@ -24,6 +24,7 @@ import type {
 } from '../repositories/library'
 import { audioExtensions, coverNames } from './scanner'
 import { relativePath, safePath } from './paths'
+import type { ImportTask } from './import-task'
 
 export function sourceKey(folder: string): string {
   return createHash('sha256').update(folder).digest('hex')
@@ -57,14 +58,24 @@ export async function exists(file: string): Promise<boolean> {
   }
 }
 
-export async function hashFile(file: string): Promise<string> {
+export async function hashFile(
+  file: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted()
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     if (!(await handle.stat()).isFile())
       throw new Error('通常ファイルではありません。')
     const hash = createHash('sha256')
-    for await (const chunk of handle.createReadStream({ autoClose: false }))
+    for await (const chunk of handle.createReadStream({
+      autoClose: false,
+      signal,
+    })) {
+      signal?.throwIfAborted()
       hash.update(chunk)
+    }
+    signal?.throwIfAborted()
     return hash.digest('hex')
   } finally {
     await handle.close()
@@ -75,7 +86,10 @@ export async function hashFile(file: string): Promise<string> {
 export async function copyAndHash(
   source: string,
   target: string,
+  signal?: AbortSignal,
+  onBytes?: (bytes: number) => void,
 ): Promise<string> {
+  signal?.throwIfAborted()
   const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     const before = await handle.stat()
@@ -84,6 +98,7 @@ export async function copyAndHash(
     const digest = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         hash.update(chunk)
+        onBytes?.(chunk.length)
         callback(null, chunk)
       },
     })
@@ -91,7 +106,9 @@ export async function copyAndHash(
       handle.createReadStream({ autoClose: false }),
       digest,
       createWriteStream(target, { flags: 'wx', mode: 0o600 }),
+      { signal },
     )
+    signal?.throwIfAborted()
     const after = await handle.stat()
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs)
       throw new Error(
@@ -130,7 +147,9 @@ export async function prepareAudioImport(
   selectedPaths: string[],
   repository: LibraryRepository,
   target?: ImportTarget,
+  task?: ImportTask,
 ): Promise<PreparedImport> {
+  task?.check()
   root = await realpath(root)
   if (!selectedPaths.length)
     throw new Error('音源またはCDフォルダを選択してください。')
@@ -146,10 +165,21 @@ export async function prepareAudioImport(
       group = { folder, audio: new Set(), cover: cover?.name ?? null }
       groups.set(folder, group)
     }
-    group.audio.add(file)
+    task?.check()
+    if (!group.audio.has(file)) {
+      const bytes = (await stat(await safePath(folder, file))).size
+      group.audio.add(file)
+      task?.update({
+        totalFiles: task.progress.totalFiles + 1,
+        totalBytes: task.progress.totalBytes + bytes,
+        currentFile: file,
+      })
+    }
   }
   const visit = async (folder: string, boundary: string): Promise<void> => {
+    task?.check()
     for (const entry of await readdir(folder, { withFileTypes: true })) {
+      task?.check()
       if (entry.isSymbolicLink()) {
         warnings.push(`${entry.name}: シンボリックリンクは取り込みません。`)
         continue
@@ -174,6 +204,7 @@ export async function prepareAudioImport(
     }
   }
   for (const selected of selectedPaths) {
+    task?.check()
     if ((await lstat(selected)).isSymbolicLink())
       throw new Error('シンボリックリンクは取り込めません。')
     const actual = await realpath(selected)
@@ -193,8 +224,11 @@ export async function prepareAudioImport(
         'MP3・WAV・M4A、または音源の入ったフォルダを選択してください。',
       )
   }
+  task?.check()
   if (!groups.size) throw new NoAudioFilesError()
 
+  task?.update({ phase: 'copying', currentFile: null }, true)
+  task?.check()
   await mkdir(path.join(root, '.dance-imports'), { recursive: true })
   const temporaryRoot = await safePath(root, '.dance-imports')
   const work = await mkdtemp(path.join(temporaryRoot, 'batch-'))
@@ -215,7 +249,9 @@ export async function prepareAudioImport(
     hash: string,
   ): Promise<boolean> => {
     if (!(await exists(path.join(root, relative)))) return false
-    return (await hashFile(await safePath(root, relative))) === hash
+    return (
+      (await hashFile(await safePath(root, relative), task?.signal)) === hash
+    )
   }
   const targetDirectory = async (relative: string): Promise<string> => {
     let current = root
@@ -259,6 +295,7 @@ export async function prepareAudioImport(
   }
   try {
     for (const group of groups.values()) {
+      task?.check()
       const key = sourceKey(
         target ? `${group.folder}\0album:${target.id}` : group.folder,
       )
@@ -285,12 +322,18 @@ export async function prepareAudioImport(
       for (const name of Array.from(group.audio).sort((a, b) =>
         a.localeCompare(b, 'ja', { numeric: true }),
       )) {
+        task?.check()
+        task?.update({ currentFile: name })
         const source = await safePath(group.folder, name)
         const stage = path.join(work, randomUUID())
-        const hash = await copyAndHash(source, stage)
+        const hash = await copyAndHash(source, stage, task?.signal, (bytes) => {
+          task?.update({ copiedBytes: task.progress.copiedBytes + bytes })
+        })
+        task?.check()
         const inBatch = target ? plannedHashes.get(hash) : undefined
         if (inBatch) {
           skipped++
+          task?.update({ skipped, processedFiles: imported + skipped })
           files.push({
             sourceKey: key,
             sourceName: name,
@@ -306,6 +349,7 @@ export async function prepareAudioImport(
         let relative = previous ?? path.posix.join(folderPath, name)
         if (await sameContent(relative, hash)) {
           skipped++
+          task?.update({ skipped, processedFiles: imported + skipped })
           files.push({
             sourceKey: key,
             sourceName: name,
@@ -346,6 +390,7 @@ export async function prepareAudioImport(
           filePath: relative,
         })
         imported++
+        task?.update({ imported, processedFiles: imported + skipped })
       }
       if (group.cover && !target) {
         const relative = path.posix.join(folderPath, group.cover)
@@ -354,12 +399,19 @@ export async function prepareAudioImport(
           !planned.has(relative)
         ) {
           const stage = path.join(work, randomUUID())
-          await copyAndHash(await safePath(group.folder, group.cover), stage)
+          task?.update({ currentFile: group.cover })
+          await copyAndHash(
+            await safePath(group.folder, group.cover),
+            stage,
+            task?.signal,
+          )
           planned.add(relative)
           staged.push({ stage, destination: path.join(root, relative) })
         }
       }
     }
+    task?.check()
+    task?.update({ currentFile: null }, true)
     return {
       sources,
       files,
@@ -370,6 +422,7 @@ export async function prepareAudioImport(
       warnings,
       async publish() {
         for (const file of staged) {
+          task?.check()
           const directory = await targetDirectory(
             relativePath(root, path.dirname(file.destination)),
           )
@@ -379,6 +432,7 @@ export async function prepareAudioImport(
           )
           await link(file.stage, destination) // Atomic publication that never overwrites.
           published.push({ ...file, destination })
+          task?.check()
         }
       },
       rollback,

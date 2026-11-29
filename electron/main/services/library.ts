@@ -8,7 +8,9 @@ import { LibraryRepository } from '../repositories/library'
 import { safePath, validateDatabaseFiles } from './paths'
 import { scanLibrary } from './scanner'
 import type { LibrarySnapshot } from '../../../shared/types'
-import { prepareAudioImport } from './importer'
+import { prepareAudioImport, type PreparedImport } from './importer'
+import { ImportTask, isImportAborted } from './import-task'
+import type { ImportProgress } from '../../../shared/import'
 import {
   albumDetailsSchema,
   idSchema,
@@ -33,6 +35,38 @@ export class LibraryService {
   private token = ''
   private busy = false
   private warnings: string[] = []
+  private importTask: ImportTask | null = null
+  private importFinished: Promise<void> | null = null
+  private importListeners = new Set<(progress: ImportProgress | null) => void>()
+
+  getImportProgress(): ImportProgress | null {
+    return this.importTask ? { ...this.importTask.progress } : null
+  }
+
+  onImportProgress(
+    listener: (progress: ImportProgress | null) => void,
+  ): () => void {
+    this.importListeners.add(listener)
+    return () => {
+      this.importListeners.delete(listener)
+    }
+  }
+
+  private reportImport(progress: ImportProgress | null): void {
+    for (const listener of this.importListeners)
+      listener(progress ? { ...progress } : null)
+  }
+
+  cancelImport(id: string): boolean {
+    return this.importTask?.progress.id === id
+      ? this.importTask.cancel()
+      : false
+  }
+
+  async stopImport(): Promise<void> {
+    this.importTask?.cancel()
+    await this.importFinished
+  }
 
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     if (this.busy) throw new Error('読み込み中です。完了までお待ちください。')
@@ -184,14 +218,24 @@ export class LibraryService {
           : repository.importTarget(idSchema.parse(albumId))
       if (albumId !== undefined && !target)
         throw new Error('曲を追加するアルバムが見つかりません。')
-      const prepared = await prepareAudioImport(
-        this.root,
-        selectedPaths,
-        repository,
-        target ?? undefined,
-      )
+      const task = new ImportTask((progress) => this.reportImport(progress))
+      this.importTask = task
+      let finish!: () => void
+      this.importFinished = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      let prepared: PreparedImport | undefined
       let committed = false
       try {
+        task.update({}, true)
+        task.check()
+        prepared = await prepareAudioImport(
+          this.root,
+          selectedPaths,
+          repository,
+          target ?? undefined,
+          task,
+        )
         await prepared.publish()
         const existingPaths = new Set(repository.allFilePaths())
         const previousAlbum = target
@@ -204,7 +248,28 @@ export class LibraryService {
             ...(previousAlbum?.deletedTracks ?? []),
           ].map((track) => track.trackNumber),
         )
-        const result = await scanLibrary(this.root, existingPaths)
+        const totalToAnalyze = new Set(
+          prepared.files
+            .map((file) => file.filePath)
+            .filter((file) => !existingPaths.has(file)),
+        ).size
+        task.update(
+          { phase: 'analyzing', currentFile: null, totalToAnalyze },
+          true,
+        )
+        task.check()
+        const result = await scanLibrary(this.root, existingPaths, {
+          signal: task.signal,
+          onMetadata: (file, done) =>
+            task.update({
+              currentFile: file,
+              analyzedFiles: task.progress.analyzedFiles + (done ? 1 : 0),
+              totalToAnalyze: Math.max(
+                task.progress.totalToAnalyze,
+                task.progress.analyzedFiles + 1,
+              ),
+            }),
+        })
         for (const album of result.albums) {
           album.title = prepared.titles.get(album.folderPath) ?? album.title
           for (const track of album.tracks) {
@@ -223,6 +288,11 @@ export class LibraryService {
             }
           }
         }
+        task.check()
+        task.update(
+          { phase: 'committing', currentFile: null, canCancel: false },
+          true,
+        )
         repository.commitImport(result.albums, prepared.sources, prepared.files)
         committed = true
         this.warnings = [...prepared.warnings, ...result.warnings]
@@ -233,10 +303,23 @@ export class LibraryService {
         }
         return snapshot
       } catch (error) {
-        if (!committed) await prepared.rollback()
+        task.update({ canCancel: false }, true)
+        if (prepared && !committed) await prepared.rollback()
+        if (isImportAborted(error, task.signal)) {
+          const snapshot = this.snapshot()
+          snapshot.importSummary = { imported: 0, skipped: 0, cancelled: true }
+          return snapshot
+        }
         throw error
       } finally {
-        await prepared.cleanup()
+        try {
+          await prepared?.cleanup()
+        } finally {
+          this.importTask = null
+          this.importFinished = null
+          finish()
+          this.reportImport(null)
+        }
       }
     })
   }

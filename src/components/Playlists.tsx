@@ -33,6 +33,7 @@ import { errorMessage } from '../utils/errors'
 import { TrackMenu, type TrackMenuItem } from './TrackMenu'
 import { Cover } from './Cover'
 import { formatTime } from './Player'
+import { ReorderGrip, useTrackReorder } from './useTrackReorder'
 
 function Modal({
   title,
@@ -156,6 +157,13 @@ export function PlaylistView({
   const [message, setMessage] = useState<string | null>(null)
   const selected = library.playlists.find((item) => item.id === selectedId)
   const resolved = selected ? resolvePlaylist(library, selected) : []
+  const reorder = useTrackReorder({
+    entries: selected?.entries ?? [],
+    disabled: busy,
+    onSave: async (entries) => {
+      if (selected) await onSave(selected.id, { name: selected.name, entries })
+    },
+  })
   const playable = resolved.some(
     (entry) => !entry.track.missing && !entry.track.deletedAt,
   )
@@ -172,6 +180,14 @@ export function PlaylistView({
   }
   return (
     <section className="playlist-page" aria-label="プレイリスト">
+      {reorder.error && (
+        <div className="notice" role="alert">
+          {reorder.error}
+        </div>
+      )}
+      <p className="sr-only" aria-live="polite">
+        {reorder.message}
+      </p>
       {error && (
         <div className="notice" role="alert">
           {error}
@@ -338,6 +354,9 @@ export function PlaylistView({
           >
             <thead>
               <tr>
+                <th className="reorder-column">
+                  <span className="sr-only">並べ替え</span>
+                </th>
                 <th className="number-column">#</th>
                 <th>曲名 / アルバム</th>
                 <th className="time-column">時間</th>
@@ -346,12 +365,22 @@ export function PlaylistView({
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={reorder.containerRef}>
               {resolved.map((entry, index) => {
                 const unavailable =
                   entry.track.missing || !!entry.track.deletedAt
                 return (
-                  <tr key={entry.id} className={unavailable ? 'missing' : ''}>
+                  <tr
+                    key={entry.id}
+                    className={unavailable ? 'missing' : ''}
+                    {...reorder.rowProps(entry.id)}
+                  >
+                    <td className="reorder-column">
+                      <ReorderGrip
+                        label={`プレイリストの${index + 1}番目の曲をドラッグして並べ替え`}
+                        {...reorder.handleProps(entry.id)}
+                      />
+                    </td>
                     <td className="number-column">
                       {String(index + 1).padStart(2, '0')}
                     </td>
@@ -463,7 +492,7 @@ export function PlaylistView({
             </p>
           )}
           <p className="queue-help">
-            並べ替え・曲の追加と解除は自動保存します。プレイリストを編集しても、音源と現在のキューは残ります。曲名や再生ボタンではキューを置き換え、その曲から連続再生します。
+            左端の持ち手をドラッグして並べ替えます。画面の端では自動スクロールします。順番は自動保存し、プレイリストを編集しても音源と現在のキューは残ります。曲名や再生ボタンではキューを置き換え、その曲から連続再生します。
           </p>
         </>
       )}
