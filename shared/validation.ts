@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { normalizeSpeed, PLAYBACK_MODES, SPEED_STEP } from './playback'
 import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
+import { MAX_QUEUE_LENGTH } from './queue'
 
 export const tagsSchema = z
   .array(
@@ -22,6 +23,21 @@ export const tagsSchema = z
   .transform(uniqueTags)
 
 export const idSchema = z.number().int().positive().safe()
+export const queueSchema = z
+  .array(
+    z
+      .object({
+        id: z.uuid(),
+        trackId: idSchema,
+      })
+      .strict(),
+  )
+  .max(MAX_QUEUE_LENGTH, `再生キューは${MAX_QUEUE_LENGTH}曲まで登録できます。`)
+  .refine(
+    (entries) =>
+      new Set(entries.map((entry) => entry.id)).size === entries.length,
+    'キュー内の項目IDが重複しています。',
+  )
 export const coverAdjustmentSchema = z
   .object({
     x: z.number().min(0).max(100),

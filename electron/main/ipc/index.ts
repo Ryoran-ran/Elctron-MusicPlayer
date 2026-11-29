@@ -12,6 +12,7 @@ import {
   idSchema,
   trackDetailsSchema,
   coverAdjustmentSchema,
+  queueSchema,
 } from '../../../shared/validation'
 import type { LibraryService } from '../services/library'
 import type { PreferenceStore } from '../services/preferences'
@@ -128,6 +129,9 @@ export function registerIpc(
     return library.importAudio(result.filePaths)
   })
   handle('library:rescan', () => library.rescan())
+  handle('queue:save', (entries) =>
+    library.saveQueue(queueSchema.parse(entries)),
+  )
   handle('album:update', (id, details) => {
     const parsed = albumDetailsSchema.safeParse(details)
     if (!parsed.success) throw new Error(parsed.error.issues[0].message)

@@ -5,7 +5,7 @@ export function openDatabase(file: string): Database.Database {
   try {
     db.pragma('foreign_keys = ON')
     const version = db.pragma('user_version', { simple: true }) as number
-    if (version > 5)
+    if (version > 6)
       throw new Error(
         'このライブラリは新しいバージョンのアプリで作成されています。',
       )
@@ -118,6 +118,17 @@ export function openDatabase(file: string): Database.Database {
             )
         }
         db.pragma('user_version = 5')
+      })()
+    }
+    if (version < 6) {
+      db.transaction(() => {
+        db.exec(`CREATE TABLE IF NOT EXISTS playback_queue (
+          id TEXT PRIMARY KEY,
+          track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL UNIQUE CHECK (position >= 0)
+        );
+        CREATE INDEX IF NOT EXISTS playback_queue_track ON playback_queue(track_id);
+        PRAGMA user_version = 6;`)
       })()
     }
     db.pragma('journal_mode = WAL')

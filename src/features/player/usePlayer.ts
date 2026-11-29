@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Album,
   LibrarySnapshot,
@@ -8,11 +8,18 @@ import type {
 import { mediaUrl } from '../../../shared/types'
 import { nextTrackAfterEnd, normalizeSpeed } from '../../../shared/playback'
 import type { PlaybackMode } from '../../../shared/playback'
+import {
+  adjacentQueueEntry,
+  nextQueueEntry,
+  resolveQueue,
+} from '../../../shared/queue'
+import type { ResolvedQueueEntry } from '../../../shared/queue'
 
 export interface PlayingSelection {
   album: Album
   track: Track
   token: string
+  queueEntryId: string | null
 }
 
 export function usePlayer(
@@ -31,6 +38,11 @@ export function usePlayer(
   const [volume, setVolume] = useState(0.8)
   const [muted, setMuted] = useState(false)
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('single')
+  const queue = useMemo(() => resolveQueue(library), [library])
+  const queueRef = useRef<ResolvedQueueEntry[]>([])
+  useEffect(() => {
+    queueRef.current = queue
+  }, [queue])
 
   useEffect(() => {
     const audio = new Audio()
@@ -99,8 +111,13 @@ export function usePlayer(
     [onError],
   )
 
-  const playTrack = useCallback(
-    (album: Album, track: Track, token: string) => {
+  const loadTrack = useCallback(
+    (
+      album: Album,
+      track: Track,
+      token: string,
+      queueEntryId: string | null,
+    ) => {
       const audio = audioRef.current
       if (!audio) return
       if (track.missing) {
@@ -110,7 +127,7 @@ export function usePlayer(
         return
       }
       const version = ++playbackVersion.current
-      const next = { album, track, token }
+      const next = { album, track, token, queueEntryId }
       audio.pause()
       selectionRef.current = next
       setSelection(next)
@@ -125,6 +142,32 @@ export function usePlayer(
         .catch((error: unknown) => reportPlayError(error, version))
     },
     [onError, reportPlayError],
+  )
+
+  const playTrack = useCallback(
+    (album: Album, track: Track, token: string) => {
+      loadTrack(album, track, token, null)
+    },
+    [loadTrack],
+  )
+
+  const playQueue = useCallback(
+    (entryId?: string) => {
+      const entry = entryId
+        ? queueRef.current.find((item) => item.id === entryId)
+        : queueRef.current.find((item) => !item.track.missing)
+      if (!entry) {
+        onError('再生できる曲がキューにありません。')
+        return
+      }
+      if (entry.track.missing) {
+        onError('この音源ファイルが見つかりません。')
+        return
+      }
+      setPlaybackMode('continuous')
+      loadTrack(entry.album, entry.track, entry.token, entry.id)
+    },
+    [loadTrack, onError],
   )
 
   const toggle = useCallback(() => {
@@ -169,6 +212,15 @@ export function usePlayer(
       const current = selectionRef.current
       stop()
       if (!current) return
+      if (current.queueEntryId) {
+        const next = nextQueueEntry(
+          queueRef.current,
+          current.queueEntryId,
+          playbackMode,
+        )
+        if (next) loadTrack(next.album, next.track, next.token, next.id)
+        return
+      }
       const next = nextTrackAfterEnd(
         current.album.tracks,
         current.track.id,
@@ -176,29 +228,70 @@ export function usePlayer(
       )
       if (next) playTrack(current.album, next, current.token)
     }
-  }, [playbackMode, playTrack, stop])
+  }, [playbackMode, playTrack, loadTrack, stop])
 
   useEffect(() => {
     const current = selectionRef.current
-    if (!current || current.token !== library?.token) return
+    if (!current) return
+    if (current.token !== library?.token) {
+      clear()
+      return
+    }
     const album = library.albums.find((item) => item.id === current.album.id)
     const track = album?.tracks.find((item) => item.id === current.track.id)
-    if (!album || !track) {
+    if (
+      !album ||
+      !track ||
+      (current.queueEntryId &&
+        !queue.some((entry) => entry.id === current.queueEntryId))
+    ) {
       clear()
       return
     }
     const updated = { ...current, album, track }
     selectionRef.current = updated
     setSelection(updated)
-  }, [library, clear])
+  }, [library, queue, clear])
+
+  function albumStep(direction: -1 | 1): Track | null {
+    if (!selection) return null
+    const index = selection.album.tracks.findIndex(
+      (track) => track.id === selection.track.id,
+    )
+    for (
+      let next = index + direction;
+      next >= 0 && next < selection.album.tracks.length;
+      next += direction
+    )
+      if (!selection.album.tracks[next].missing)
+        return selection.album.tracks[next]
+    return null
+  }
+
+  const canPrevious = Boolean(
+    selection?.queueEntryId
+      ? adjacentQueueEntry(queue, selection.queueEntryId, -1)
+      : albumStep(-1),
+  )
+  const canNext = Boolean(
+    selection?.queueEntryId
+      ? adjacentQueueEntry(queue, selection.queueEntryId, 1)
+      : albumStep(1),
+  )
 
   function step(direction: -1 | 1) {
     const current = selectionRef.current
     if (!current) return
-    const index = current.album.tracks.findIndex(
-      (t) => t.id === current.track.id,
-    )
-    const next = current.album.tracks[index + direction]
+    if (current.queueEntryId) {
+      const next = adjacentQueueEntry(
+        queueRef.current,
+        current.queueEntryId,
+        direction,
+      )
+      if (next) loadTrack(next.album, next.track, next.token, next.id)
+      return
+    }
+    const next = albumStep(direction)
     if (next) playTrack(current.album, next, current.token)
   }
 
@@ -228,6 +321,10 @@ export function usePlayer(
     muted,
     playbackMode,
     setPlaybackMode,
+    queue,
+    playQueue,
+    canPrevious,
+    canNext,
     playTrack,
     toggle,
     stop,

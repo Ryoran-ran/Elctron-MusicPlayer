@@ -1,5 +1,6 @@
 import type { PlaybackMode } from './playback'
 import type { CoverAdjustment } from './cover'
+import type { QueueEntry } from './queue'
 
 export interface Track {
   id: number
@@ -47,6 +48,7 @@ export interface LibrarySnapshot {
   root: string
   token: string
   albums: Album[]
+  queue: QueueEntry[]
   warnings: string[]
   importSummary?: { imported: number; skipped: number }
 }
@@ -84,6 +86,7 @@ export interface LibraryApi {
     adjustment: CoverAdjustment,
     expectedCoverPath: string,
   ): Promise<LibrarySnapshot>
+  saveQueue(entries: QueueEntry[]): Promise<LibrarySnapshot>
   savePreferences(
     values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'>,
   ): Promise<void>

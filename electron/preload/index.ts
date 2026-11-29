@@ -12,6 +12,7 @@ const api: LibraryApi = {
   showTrackInFolder: (id) => ipcRenderer.invoke('track:show-in-folder', id),
   openAlbumFolder: (id) => ipcRenderer.invoke('album:open-folder', id),
   rescan: () => ipcRenderer.invoke('library:rescan'),
+  saveQueue: (entries) => ipcRenderer.invoke('queue:save', entries),
   chooseCover: (id) => ipcRenderer.invoke('cover:choose', id),
   importCover: (id, bytes) => ipcRenderer.invoke('cover:import', id, bytes),
   adjustCover: (id, adjustment, expectedCoverPath) =>

@@ -19,6 +19,8 @@ import {
   Trash2,
   RotateCcw,
   Move,
+  ListMusic,
+  ListPlus,
 } from 'lucide-react'
 import type {
   Album,
@@ -33,6 +35,8 @@ import { Player, formatTime } from './components/Player'
 import { usePlayer } from './features/player/usePlayer'
 import { AlbumEditor } from './components/AlbumEditor'
 import { CoverEditor } from './components/CoverEditor'
+import { QueuePanel } from './components/QueuePanel'
+import { MAX_QUEUE_LENGTH, type QueueEntry } from '../shared/queue'
 import type { CoverAdjustment } from '../shared/cover'
 import {
   TrackEditor,
@@ -57,6 +61,7 @@ export default function App() {
   const [editingTrack, setEditingTrack] = useState<Track | null>(null)
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
+  const [showQueue, setShowQueue] = useState(false)
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
@@ -124,6 +129,7 @@ export default function App() {
       'chooseCover',
       'importCover',
       'adjustCover',
+      'saveQueue',
       'savePreferences',
     ]
     if (
@@ -238,6 +244,37 @@ export default function App() {
     }
   }
 
+  async function saveQueue(entries: QueueEntry[]): Promise<void> {
+    if (busy || !ready) return
+    try {
+      await commitChange(() => window.libraryApi.saveQueue(entries))
+    } catch (error) {
+      setNotice(errorMessage(error))
+    }
+  }
+
+  async function enqueue(tracks: Track[]): Promise<void> {
+    if (!library || busy || !ready) return
+    const playable = tracks.filter((track) => !track.missing)
+    if (!playable.length) {
+      setNotice('キューに追加できる曲がありません。')
+      return
+    }
+    if (library.queue.length + playable.length > MAX_QUEUE_LENGTH) {
+      setNotice(
+        `再生キューは${MAX_QUEUE_LENGTH}曲まで登録できます。曲を減らしてから追加してください。`,
+      )
+      return
+    }
+    await saveQueue([
+      ...library.queue,
+      ...playable.map((track) => ({
+        id: crypto.randomUUID(),
+        trackId: track.id,
+      })),
+    ])
+  }
+
   async function saveAlbum(details: AlbumDetails): Promise<void> {
     const album = editingAlbum
     if (!album) throw new Error('編集するアルバムが見つかりません。')
@@ -349,9 +386,20 @@ export default function App() {
             <span>/</span>
             <strong>{selected ? selected.title : 'CD棚'}</strong>
           </div>
-          <span className="local-badge">
-            <span className="status-dot" /> ローカル保存
-          </span>
+          <div className="topbar-actions">
+            <button
+              className="queue-open"
+              disabled={!ready || !library}
+              onClick={() => setShowQueue(true)}
+              aria-label={`再生キューを開く（${player.queue.length}曲）`}
+            >
+              <ListMusic size={17} /> 再生キュー{' '}
+              <span>{player.queue.length}</span>
+            </button>
+            <span className="local-badge">
+              <span className="status-dot" /> ローカル保存
+            </span>
+          </div>
         </header>
         <main ref={scrollRef} className="main-content" aria-busy={busy}>
           {importSummary && (
@@ -498,6 +546,19 @@ export default function App() {
                   <span className="track-hint">曲を選ぶと再生します</span>
                   <button
                     className="button secondary"
+                    disabled={
+                      busy ||
+                      !ready ||
+                      !filteredTracks.some((track) => !track.missing)
+                    }
+                    title="表示中の再生できる曲を、表示順にキューの末尾へ追加"
+                    aria-label="表示中の曲をキューに追加"
+                    onClick={() => void enqueue(filteredTracks)}
+                  >
+                    <ListPlus size={15} /> キューに追加
+                  </button>
+                  <button
+                    className="button secondary"
                     aria-label="削除した曲を表示"
                     disabled={busy || !ready || !selected.deletedTracks.length}
                     onClick={() => setShowDeleted(true)}
@@ -594,6 +655,15 @@ export default function App() {
                               onClick={() => setEditingTrack(track)}
                             >
                               <Pencil size={15} />
+                            </button>
+                            <button
+                              className="icon-button"
+                              aria-label={`${track.title}をキューに追加`}
+                              title="再生キューの末尾に追加"
+                              disabled={busy || !ready || track.missing}
+                              onClick={() => void enqueue([track])}
+                            >
+                              <ListPlus size={16} />
                             </button>
                             <button
                               className="icon-button"
@@ -790,6 +860,15 @@ export default function App() {
                         <ArrowUpRight size={14} />
                       </button>
                       <span>{formatTime(track.duration)}</span>
+                      <button
+                        className="icon-button"
+                        aria-label={`${track.title}をキューに追加`}
+                        title="再生キューの末尾に追加"
+                        disabled={busy || !ready || track.missing}
+                        onClick={() => void enqueue([track])}
+                      >
+                        <ListPlus size={16} />
+                      </button>
                     </div>
                   ))}
                 </section>
@@ -810,6 +889,15 @@ export default function App() {
         </main>
       </div>
       <Player player={player} onOpenAlbum={openPlayingAlbum} />
+      {showQueue && (
+        <QueuePanel
+          player={player}
+          busy={busy}
+          error={notice}
+          onSave={(entries) => void saveQueue(entries)}
+          onClose={() => setShowQueue(false)}
+        />
+      )}
       {editingTrack && (
         <TrackEditor
           key={editingTrack.id}

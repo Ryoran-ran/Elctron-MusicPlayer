@@ -14,9 +14,11 @@ import {
   idSchema,
   trackDetailsSchema,
   coverAdjustmentSchema,
+  queueSchema,
 } from '../../../shared/validation'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
+import type { QueueEntry } from '../../../shared/queue'
 
 export class LibraryService {
   private db: Database.Database | null = null
@@ -92,6 +94,13 @@ export class LibraryService {
         idSchema.parse(id),
         trackDetailsSchema.parse(details),
       )
+      return this.snapshot()
+    })
+  }
+
+  saveQueue(entries: QueueEntry[]): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().saveQueue(queueSchema.parse(entries))
       return this.snapshot()
     })
   }
@@ -205,6 +214,7 @@ export class LibraryService {
       root: this.root,
       token: this.token,
       albums,
+      queue: this.requireRepository().queue(),
       warnings: [
         ...this.warnings,
         ...(missing

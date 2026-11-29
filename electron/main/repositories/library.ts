@@ -8,6 +8,7 @@ import type {
 import type { ScannedAlbum } from '../services/scanner'
 import { tagKey } from '../../../shared/tags'
 import type { CoverAdjustment } from '../../../shared/cover'
+import type { QueueEntry } from '../../../shared/queue'
 
 export interface ImportSource {
   key: string
@@ -68,6 +69,38 @@ function mapTrack(t: TrackRow, tags: string[] = []): Track {
 
 export class LibraryRepository {
   constructor(private readonly db: Database.Database) {}
+
+  queue(): QueueEntry[] {
+    return this.db
+      .prepare(
+        `SELECT q.id, q.track_id AS trackId FROM playback_queue q
+      JOIN tracks t ON t.id = q.track_id WHERE t.deleted_at IS NULL ORDER BY q.position`,
+      )
+      .all() as QueueEntry[]
+  }
+
+  saveQueue(entries: QueueEntry[]): void {
+    this.db.transaction(() => {
+      const active = new Set(
+        (
+          this.db
+            .prepare('SELECT id FROM tracks WHERE deleted_at IS NULL')
+            .all() as { id: number }[]
+        ).map((track) => track.id),
+      )
+      if (entries.some((entry) => !active.has(entry.trackId)))
+        throw new Error(
+          '削除済み、または見つからない曲がキューに含まれています。',
+        )
+      this.db.prepare('DELETE FROM playback_queue').run()
+      const insert = this.db.prepare(
+        'INSERT INTO playback_queue (id, track_id, position) VALUES (?, ?, ?)',
+      )
+      entries.forEach((entry, index) =>
+        insert.run(entry.id, entry.trackId, index),
+      )
+    })()
+  }
 
   private tagMap(kind: 'album' | 'track'): Map<number, string[]> {
     const tags = new Map<number, string[]>()
@@ -275,13 +308,16 @@ export class LibraryRepository {
   }
 
   deleteTrack(id: number): void {
-    const result = this.db
-      .prepare(
-        `UPDATE tracks SET deleted_at = datetime('now'),
+    this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE tracks SET deleted_at = datetime('now'),
       updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`,
-      )
-      .run(id)
-    if (!result.changes) throw new Error('削除する曲が見つかりません。')
+        )
+        .run(id)
+      if (!result.changes) throw new Error('削除する曲が見つかりません。')
+      this.db.prepare('DELETE FROM playback_queue WHERE track_id = ?').run(id)
+    })()
   }
 
   restoreTrack(id: number, missing: boolean): void {

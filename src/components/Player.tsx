@@ -33,8 +33,6 @@ export function Player({
   const [speedDraft, setSpeedDraft] = useState<string | null>(null)
   const { selection, playing, position, duration, speed, volume, muted } =
     player
-  const index =
-    selection?.album.tracks.findIndex((t) => t.id === selection.track.id) ?? -1
   return (
     <footer className="player" aria-label="音楽プレーヤー">
       <button
@@ -68,7 +66,7 @@ export function Player({
             className="icon-button"
             title="前の曲"
             aria-label="前の曲"
-            disabled={!selection || index <= 0}
+            disabled={!player.canPrevious}
             onClick={() => player.step(-1)}
           >
             <SkipBack size={19} />
@@ -99,7 +97,7 @@ export function Player({
             className="icon-button"
             title="次の曲"
             aria-label="次の曲"
-            disabled={!selection || index >= selection.album.tracks.length - 1}
+            disabled={!player.canNext}
             onClick={() => player.step(1)}
           >
             <SkipForward size={19} />
@@ -108,7 +106,11 @@ export function Player({
             <Music2 size={13} aria-hidden="true" />
             <select
               aria-label="再生モード"
-              title="連続再生・アルバムループは、再生中のアルバム内で再生します"
+              title={
+                selection?.queueEntryId
+                  ? 'キューの順番で再生します'
+                  : '再生中のアルバム内で再生します'
+              }
               value={player.playbackMode}
               onChange={(event) =>
                 player.setPlaybackMode(event.target.value as PlaybackMode)
@@ -117,7 +119,9 @@ export function Player({
               <option value="single">1曲で停止</option>
               <option value="continuous">連続再生</option>
               <option value="repeat-track">1曲ループ</option>
-              <option value="repeat-album">アルバムループ</option>
+              <option value="repeat-album">
+                {selection?.queueEntryId ? 'キューループ' : 'アルバムループ'}
+              </option>
             </select>
           </label>
         </div>
