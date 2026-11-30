@@ -128,12 +128,14 @@ export function Player({
           </button>
           <button
             className="play-button"
+            data-playback-shortcut
+            aria-keyshortcuts="Space"
             title={
               player.waiting
                 ? '開始待ちを取り消す'
                 : playing
-                  ? '一時停止'
-                  : '再生'
+                  ? '一時停止（Space）'
+                  : '再生（Space）'
             }
             aria-label={
               player.waiting
@@ -155,7 +157,8 @@ export function Player({
           </button>
           <button
             className="icon-button"
-            title="停止"
+            title="停止して先頭に戻す（Shift＋Space）"
+            aria-keyshortcuts="Shift+Space"
             aria-label="停止"
             disabled={!selection}
             onClick={player.stop}

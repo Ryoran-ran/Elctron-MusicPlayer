@@ -182,6 +182,8 @@ export function QueuePanel({
                 <Cover album={entry.album} token={entry.token} />
                 <button
                   className="queue-track"
+                  data-playback-shortcut
+                  aria-keyshortcuts="Space"
                   disabled={entry.track.missing}
                   aria-label={`${entry.track.title}をキューの${index + 1}番目から${player.selectOnly ? '選択' : '再生'}`}
                   onClick={() => player.playQueue(entry.id, !player.selectOnly)}
@@ -211,6 +213,8 @@ export function QueuePanel({
                     <button
                       className="icon-button"
                       aria-label={`キューの${index + 1}番目の曲を再生`}
+                      data-playback-shortcut
+                      aria-keyshortcuts="Space"
                       disabled={busy || entry.track.missing}
                       onClick={() => player.playQueue(entry.id)}
                     >

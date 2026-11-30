@@ -116,6 +116,11 @@ export function PlaybackSettingsDialog({
             <X size={20} />
           </button>
         </div>
+        <p className="editor-description playback-keyboard-help">
+          <kbd>Space</kbd>
+          ：再生・一時停止。<kbd>Shift＋Space</kbd>
+          ：停止して先頭に戻す。開始待ち中はどちらでも待機を中止します。文字入力・設定画面・メニューの操作中はショートカットを無効にします。
+        </p>
         <section className="timing-field selection-mode" aria-label="曲の選択">
           <div className="timing-field-heading">
             <strong>曲名のクリックは選択だけ</strong>

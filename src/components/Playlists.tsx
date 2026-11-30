@@ -390,6 +390,8 @@ export function PlaylistView({
                     <td>
                       <button
                         className="track-title"
+                        data-playback-shortcut
+                        aria-keyshortcuts="Space"
                         aria-label={
                           selectOnly ? `${index + 1}番目の曲を選択` : undefined
                         }
@@ -423,6 +425,8 @@ export function PlaylistView({
                       <div className="track-actions">
                         <button
                           className="track-play"
+                          data-playback-shortcut
+                          aria-keyshortcuts="Space"
                           aria-label={`${index + 1}番目の曲を再生`}
                           title="キューを置き換えて、この曲から再生"
                           disabled={busy || unavailable}

@@ -39,6 +39,7 @@ import { ImportProgressPanel } from './components/ImportProgress'
 import type { ImportProgress } from '../shared/import'
 import { Player, formatTime } from './components/Player'
 import { usePlayer } from './features/player/usePlayer'
+import { usePlaybackShortcuts } from './features/player/usePlaybackShortcuts'
 import { AlbumEditor } from './components/AlbumEditor'
 import { CoverEditor } from './components/CoverEditor'
 import { QueuePanel } from './components/QueuePanel'
@@ -120,6 +121,11 @@ export default function App() {
   const shelfScroll = useRef(0)
   const reportError = useCallback((message: string) => setNotice(message), [])
   const player = usePlayer(reportError, library)
+  usePlaybackShortcuts(
+    ready && player.selection !== null,
+    player.toggle,
+    player.stop,
+  )
   const { restore, clear, playQueue } = player
   const selected =
     library?.albums.find((album) => album.id === selectedId) ?? null
@@ -1057,6 +1063,8 @@ export default function App() {
                         <td>
                           <button
                             className="track-title"
+                            data-playback-shortcut
+                            aria-keyshortcuts="Space"
                             aria-label={
                               player.selectOnly
                                 ? `${track.title}を選択`
@@ -1087,6 +1095,8 @@ export default function App() {
                           <div className="track-actions">
                             <button
                               className="track-play"
+                              data-playback-shortcut
+                              aria-keyshortcuts="Space"
                               aria-label={`${track.title}を再生`}
                               onClick={() =>
                                 player.playTrack(selected, track, library.token)
@@ -1249,6 +1259,8 @@ export default function App() {
                     <div className="tag-result" key={track.id}>
                       <button
                         className="track-title"
+                        data-playback-shortcut
+                        aria-keyshortcuts="Space"
                         aria-label={`${track.title}を${player.selectOnly ? '選択' : '再生'}`}
                         onClick={() =>
                           player.selectTrack(album, track, library.token)
@@ -1273,6 +1285,8 @@ export default function App() {
                         {player.selectOnly && (
                           <button
                             className="track-play"
+                            data-playback-shortcut
+                            aria-keyshortcuts="Space"
                             aria-label={`${track.title}を再生`}
                             disabled={track.missing}
                             onClick={() =>

@@ -977,3 +977,315 @@ test('select-only is shared by tag results, duplicate queue entries and playlist
     await rm(root, { recursive: true, force: true })
   }
 })
+
+async function focusPlaybackBackground(page: Page) {
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur()
+  })
+}
+
+test('Space pauses and resumes, Shift+Space stops and resets position, both cancel waits and key repeat never causes a native double click', async () => {
+  const { root, app, page } = await setup()
+  try {
+    await focusPlaybackBackground(page)
+    await page.keyboard.press('Space')
+    expect(await page.locator('audio').getAttribute('src')).toBeNull()
+    await selectionMode(page, true)
+    await timing(page, 2, 2)
+    await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await page
+      .getByRole('button', { name: '01 Firstを選択', exact: true })
+      .click()
+    await page.keyboard.press('Space')
+    await expect(countdown(page)).toBeVisible()
+    expect(await paused(page)).toBe(true)
+    await page.keyboard.press('Space')
+    await expect(countdown(page)).toHaveCount(0)
+    await page.waitForTimeout(2200)
+    expect(await paused(page)).toBe(true)
+    await timing(page, 0, 2)
+    await page
+      .getByRole('button', { name: '01 Firstを選択', exact: true })
+      .click()
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.getByRole('slider', { name: '再生位置', exact: true }).fill('3')
+    await page.getByRole('button', { name: '一時停止', exact: true }).focus()
+    await page.keyboard.down('Space')
+    await expect.poll(() => paused(page)).toBe(true)
+    const position = await page
+      .locator('audio')
+      .evaluate((audio) => (audio as HTMLAudioElement).currentTime)
+    expect(position).toBeGreaterThanOrEqual(3)
+    await page.keyboard.down('Space')
+    await page.keyboard.down('Space')
+    expect(await paused(page)).toBe(true)
+    await page.keyboard.up('Space')
+    expect(await paused(page)).toBe(true)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBe(position)
+    await page.getByRole('button', { name: '再生', exact: true }).focus()
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(false)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBeGreaterThanOrEqual(position)
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(true)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBeGreaterThanOrEqual(position)
+    await page.keyboard.press('Shift+Space')
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBe(0)
+    await timing(page, 2, 2)
+    await focusPlaybackBackground(page)
+    await page.keyboard.press('Space')
+    await expect(countdown(page)).toBeVisible()
+    await countdown(page)
+      .getByRole('button', { name: '今すぐ再生', exact: true })
+      .click()
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.getByRole('slider', { name: '再生位置', exact: true }).fill('4')
+    await page.getByRole('button', { name: '一時停止', exact: true }).click()
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBeGreaterThanOrEqual(4)
+    await page.keyboard.press('Space')
+    await expect(countdown(page)).toHaveCount(0)
+    await expect.poll(() => paused(page)).toBe(false)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBeGreaterThanOrEqual(4)
+    await page.keyboard.down('Shift')
+    await page.keyboard.down('Space')
+    await page.keyboard.down('Space')
+    await page.keyboard.up('Space')
+    await page.keyboard.up('Shift')
+    expect(await paused(page)).toBe(true)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBe(0)
+    await page.keyboard.press('Space')
+    await expect(countdown(page)).toBeVisible()
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBe(0)
+    await focusPlaybackBackground(page)
+    await page.keyboard.press('Shift+Space')
+    await expect(countdown(page)).toHaveCount(0)
+    expect(await paused(page)).toBe(true)
+    await timing(page, 0, 2)
+    await page
+      .getByRole('combobox', { name: '再生モード', exact: true })
+      .selectOption('continuous')
+    await focusPlaybackBackground(page)
+    const scroll = await page
+      .locator('.main-content')
+      .evaluate((element) => element.scrollTop)
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(false)
+    expect(
+      await page
+        .locator('.main-content')
+        .evaluate((element) => element.scrollTop),
+    ).toBe(scroll)
+    await finish(page)
+    await expect(countdown(page)).toContainText('02 Second')
+    await page.keyboard.press('Space')
+    await expect(countdown(page)).toHaveCount(0)
+    await page.waitForTimeout(2200)
+    expect(await paused(page)).toBe(true)
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(false)
+    await expect(page.locator('.now-playing strong')).toHaveText('02 Second')
+    await expect(page.locator('audio')).toHaveCount(1)
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Space and Shift+Space preserve typing, IME, other modifiers, settings, menus and native focused controls, then work after closing them and reloading', async () => {
+  const { root, app, page } = await setup()
+  try {
+    await selectionMode(page, true)
+    await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await page
+      .getByRole('button', { name: '01 Firstを選択', exact: true })
+      .click()
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(false)
+    await page
+      .getByRole('button', { name: '再生設定を開く', exact: true })
+      .focus()
+    await page.keyboard.press('Space')
+    const settings = page.getByRole('dialog', { name: '再生設定', exact: true })
+    await expect(settings).toBeVisible()
+    await settings
+      .getByRole('switch', { name: '開始タイマー', exact: true })
+      .focus()
+    await page.keyboard.press('Space')
+    await expect(
+      settings.getByRole('switch', { name: '開始タイマー', exact: true }),
+    ).toBeChecked()
+    expect(await paused(page)).toBe(false)
+    await settings
+      .getByRole('spinbutton', {
+        name: '再生開始までの待ち時間（秒）',
+        exact: true,
+      })
+      .focus()
+    await page.keyboard.press('Space')
+    expect(await paused(page)).toBe(false)
+    await settings
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: '02 Secondのその他の操作', exact: true })
+      .focus()
+    await page.keyboard.press('Space')
+    await expect(page.getByRole('menu')).toBeVisible()
+    expect(await paused(page)).toBe(false)
+    await page.keyboard.press('Space')
+    const editor = page.getByRole('dialog', {
+      name: '曲の情報を編集',
+      exact: true,
+    })
+    await expect(editor).toBeVisible()
+    const title = editor.getByRole('textbox', { name: /^曲名/ })
+    await title.focus()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Space')
+    await expect(title).toHaveValue('02 Second ')
+    const memo = editor.getByRole('textbox', { name: 'メモ', exact: true })
+    await memo.fill('memo')
+    await memo.press('Space')
+    await expect(memo).toHaveValue('memo ')
+    expect(await paused(page)).toBe(false)
+    await editor
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await page.getByRole('slider', { name: '音量', exact: true }).focus()
+    await page.keyboard.press('Space')
+    expect(await paused(page)).toBe(false)
+    await page.getByRole('button', { name: 'ミュート', exact: true }).focus()
+    await page.keyboard.press('Space')
+    await expect(
+      page.getByRole('button', { name: 'ミュート解除', exact: true }),
+    ).toBeVisible()
+    expect(await paused(page)).toBe(false)
+    await page.getByRole('button', { name: '曲を選択', exact: true }).click()
+    const checkbox = page.getByRole('checkbox', {
+      name: '01 Firstを選択',
+      exact: true,
+    })
+    await checkbox.focus()
+    await page.keyboard.press('Space')
+    await expect(checkbox).toBeChecked()
+    expect(await paused(page)).toBe(false)
+    await page.evaluate(() => {
+      const element = document.createElement('div')
+      element.id = 'keyboard-editing-fixture'
+      element.innerHTML =
+        '<input aria-label="Keyboard typing"><div contenteditable="true" aria-label="Keyboard rich text"><span tabindex="0">text</span></div><div role="textbox" tabindex="0" aria-label="Keyboard custom field"></div>'
+      element.style.position = 'fixed'
+      element.style.top = '0'
+      element.style.left = '0'
+      document.body.append(element)
+    })
+    const typing = page.getByRole('textbox', {
+      name: 'Keyboard typing',
+      exact: true,
+    })
+    await typing.focus()
+    await page.keyboard.press('Space')
+    await expect(typing).toHaveValue(' ')
+    await page.keyboard.press('Shift+Space')
+    await expect(typing).toHaveValue('  ')
+    expect(await paused(page)).toBe(false)
+    await page
+      .locator('#keyboard-editing-fixture [contenteditable] span')
+      .focus()
+    await page.keyboard.press('Space')
+    expect(await paused(page)).toBe(false)
+    await page
+      .getByRole('textbox', { name: 'Keyboard custom field', exact: true })
+      .focus()
+    await page.keyboard.press('Space')
+    expect(await paused(page)).toBe(false)
+    await page.evaluate(() =>
+      document.querySelector('#keyboard-editing-fixture')!.remove(),
+    )
+    await focusPlaybackBackground(page)
+    await page.evaluate(() => {
+      for (const values of [
+        { isComposing: true },
+        { keyCode: 229 },
+        { ctrlKey: true },
+        { altKey: true },
+        { metaKey: true },
+        { shiftKey: true, ctrlKey: true },
+        { shiftKey: true, altKey: true },
+        { shiftKey: true, metaKey: true },
+      ]) {
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: ' ',
+            code: 'Space',
+            bubbles: true,
+            cancelable: true,
+            ...values,
+          }),
+        )
+      }
+      document.body.addEventListener(
+        'keydown',
+        (event) => event.preventDefault(),
+        { once: true },
+      )
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: ' ',
+          code: 'Space',
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    expect(await paused(page)).toBe(false)
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(true)
+    await page.reload()
+    await expect(page.locator('.album-card')).toHaveCount(2)
+    await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await page
+      .getByRole('button', { name: '02 Secondを選択', exact: true })
+      .click()
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(false)
+    await expect(page.locator('audio')).toHaveCount(1)
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
