@@ -6,8 +6,13 @@ import type {
   Track,
 } from '../../../shared/types'
 import { mediaUrl } from '../../../shared/types'
-import { nextTrackAfterEnd, normalizeSpeed } from '../../../shared/playback'
-import type { PlaybackMode } from '../../../shared/playback'
+import {
+  nextTrackAfterEnd,
+  normalizeSpeed,
+  normalizePlaybackDelay,
+} from '../../../shared/playback'
+import { PlaybackCountdown, type CountdownState } from './countdown'
+import type { PlaybackMode, PlaybackSettings } from '../../../shared/playback'
 import {
   adjacentQueueEntry,
   nextQueueEntry,
@@ -50,6 +55,18 @@ export function usePlayer(
   const [volume, setVolume] = useState(0.8)
   const [muted, setMuted] = useState(false)
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('single')
+  const [startDelay, setStartDelay] = useState(0)
+  const [trackGap, setTrackGap] = useState(0)
+  const [startDelayEnabled, setStartDelayEnabled] = useState(false)
+  const [trackGapEnabled, setTrackGapEnabled] = useState(false)
+  const [selectOnly, setSelectOnly] = useState(false)
+  const [waiting, setWaiting] = useState<CountdownState | null>(null)
+  const [countdown] = useState(() => new PlaybackCountdown(setWaiting))
+  const restartDelay = useRef(true)
+  const invalidatePlayback = useCallback(() => {
+    ++playbackVersion.current
+    countdown.cancel()
+  }, [countdown])
   const [reservation, setReservationState] =
     useState<PlaybackReservation | null>(null)
   const reservationRef = useRef<PlaybackReservation | null>(null)
@@ -82,6 +99,7 @@ export function usePlayer(
     const ended = () => onEndedRef.current()
     const error = () => {
       if (!selectionRef.current) return
+      invalidatePlayback()
       setPlaying(false)
       onError(
         '音源を再生できません。ファイルの保存先・形式を確認し、ライブラリを再読み込みしてください。',
@@ -94,6 +112,7 @@ export function usePlayer(
     audio.addEventListener('ended', ended)
     audio.addEventListener('error', error)
     return () => {
+      invalidatePlayback()
       audio.pause()
       audio.removeAttribute('src')
       audio.removeEventListener('timeupdate', updateTime)
@@ -106,7 +125,7 @@ export function usePlayer(
       audio.remove()
       audioRef.current = null
     }
-  }, [onError])
+  }, [onError, invalidatePlayback])
 
   useEffect(() => {
     if (audioRef.current) {
@@ -130,6 +149,39 @@ export function usePlayer(
     [onError],
   )
 
+  const beginPlayback = useCallback(
+    (delay: number) => {
+      countdown.cancel()
+      const audio = audioRef.current
+      if (!audio || !selectionRef.current) return
+      const version = ++playbackVersion.current
+      countdown.start(delay, () => {
+        const current = selectionRef.current
+        if (
+          version !== playbackVersion.current ||
+          audio !== audioRef.current ||
+          !current
+        )
+          return
+        if (current.track.missing) {
+          onError(
+            'この音源ファイルが見つからないため、開始待ちを中止しました。',
+          )
+          return
+        }
+        restartDelay.current = false
+        void audio
+          .play()
+          .catch((error: unknown) => reportPlayError(error, version))
+      })
+    },
+    [countdown, onError, reportPlayError],
+  )
+
+  const startNow = useCallback(() => {
+    if (countdown.pending) beginPlayback(0)
+  }, [beginPlayback, countdown])
+
   const loadTrack = useCallback(
     (
       album: Album,
@@ -137,6 +189,8 @@ export function usePlayer(
       token: string,
       queueEntryId: string | null,
       reserved?: { kind: ReservationKind; resumeAfter: PlaybackAnchor },
+      delay = startDelayEnabled ? startDelay : 0,
+      autoplay = true,
     ) => {
       const audio = audioRef.current
       if (!audio) return
@@ -146,7 +200,8 @@ export function usePlayer(
         )
         return
       }
-      const version = ++playbackVersion.current
+      countdown.cancel()
+      ++playbackVersion.current
       const next = {
         album,
         track,
@@ -156,6 +211,8 @@ export function usePlayer(
         resumeAfter: reserved?.resumeAfter ?? null,
       }
       audio.pause()
+      setPlaying(false)
+      restartDelay.current = true
       selectionRef.current = next
       setSelection(next)
       setPosition(0)
@@ -164,11 +221,9 @@ export function usePlayer(
       audio.currentTime = 0
       audio.playbackRate = audio.defaultPlaybackRate
       audio.preservesPitch = true
-      void audio
-        .play()
-        .catch((error: unknown) => reportPlayError(error, version))
+      if (autoplay) beginPlayback(delay)
     },
-    [onError, reportPlayError],
+    [onError, beginPlayback, startDelay, startDelayEnabled, countdown],
   )
 
   const playTrack = useCallback(
@@ -184,7 +239,7 @@ export function usePlayer(
   )
 
   const playQueue = useCallback(
-    (entryId?: string) => {
+    (entryId?: string, autoplay = true) => {
       const entry = entryId
         ? queueRef.current.find((item) => item.id === entryId)
         : queueRef.current.find((item) => !item.track.missing)
@@ -198,9 +253,33 @@ export function usePlayer(
       }
       setPlaybackMode('continuous')
       setReservation(null)
-      loadTrack(entry.album, entry.track, entry.token, entry.id)
+      loadTrack(
+        entry.album,
+        entry.track,
+        entry.token,
+        entry.id,
+        undefined,
+        undefined,
+        autoplay,
+      )
     },
     [loadTrack, onError, setReservation],
+  )
+
+  const selectTrack = useCallback(
+    (album: Album, track: Track, token: string) => {
+      if (!selectOnly) {
+        playTrack(album, track, token)
+        return
+      }
+      if (track.missing) {
+        onError('この音源ファイルが見つかりません。')
+        return
+      }
+      setReservation(null)
+      loadTrack(album, track, token, null, undefined, undefined, false)
+    },
+    [selectOnly, playTrack, onError, setReservation, loadTrack],
   )
 
   const reserveTrack = useCallback(
@@ -247,19 +326,23 @@ export function usePlayer(
   const toggle = useCallback(() => {
     const audio = audioRef.current
     if (!audio || !selectionRef.current) return
+    if (countdown.pending) {
+      ++playbackVersion.current
+      countdown.cancel()
+      return
+    }
     if (audio.paused) {
-      const version = ++playbackVersion.current
-      void audio
-        .play()
-        .catch((error: unknown) => reportPlayError(error, version))
+      beginPlayback(restartDelay.current && startDelayEnabled ? startDelay : 0)
     } else {
       ++playbackVersion.current
       audio.pause()
     }
-  }, [reportPlayError])
+  }, [beginPlayback, startDelay, startDelayEnabled, countdown])
 
   const stop = useCallback(() => {
     ++playbackVersion.current
+    countdown.cancel()
+    restartDelay.current = true
     const audio = audioRef.current
     if (audio) {
       audio.pause()
@@ -267,7 +350,7 @@ export function usePlayer(
     }
     setPosition(0)
     setPlaying(false)
-  }, [])
+  }, [countdown])
 
   const clear = useCallback(() => {
     stop()
@@ -283,7 +366,10 @@ export function usePlayer(
   }, [stop, setReservation])
 
   const playReserved = useCallback(
-    (current: PlayingSelection): boolean => {
+    (
+      current: PlayingSelection,
+      delay = startDelayEnabled ? startDelay : 0,
+    ): boolean => {
       const pending = reservationRef.current
       if (!pending) return false
       setReservation(null)
@@ -294,32 +380,51 @@ export function usePlayer(
         )
         return true
       }
-      loadTrack(target.album, target.track, target.token, null, {
-        kind: target.kind,
-        resumeAfter: current.resumeAfter ?? {
-          albumId: current.album.id,
-          trackId: current.track.id,
-          queueEntryId: current.queueEntryId,
+      loadTrack(
+        target.album,
+        target.track,
+        target.token,
+        null,
+        {
+          kind: target.kind,
+          resumeAfter: current.resumeAfter ?? {
+            albumId: current.album.id,
+            trackId: current.track.id,
+            queueEntryId: current.queueEntryId,
+          },
         },
-      })
+        delay,
+      )
       return true
     },
-    [library, loadTrack, onError, setReservation],
+    [
+      library,
+      loadTrack,
+      onError,
+      setReservation,
+      startDelay,
+      startDelayEnabled,
+    ],
   )
 
   useEffect(() => {
     onEndedRef.current = () => {
+      const gap = trackGapEnabled ? trackGap : 0
       const current = selectionRef.current
       stop()
       if (!current) return
-      if (playReserved(current)) return
+      if (playReserved(current, gap)) return
       if (current.reservationKind === 'final') return
       if (current.reservationKind === 'next' && current.resumeAfter) {
         if (playbackMode === 'repeat-track') {
-          loadTrack(current.album, current.track, current.token, null, {
-            kind: 'next',
-            resumeAfter: current.resumeAfter,
-          })
+          loadTrack(
+            current.album,
+            current.track,
+            current.token,
+            null,
+            { kind: 'next', resumeAfter: current.resumeAfter },
+            gap,
+          )
           return
         }
         const next = nextAfterReservation(
@@ -328,7 +433,14 @@ export function usePlayer(
           playbackMode,
         )
         if (next)
-          loadTrack(next.album, next.track, next.token, next.queueEntryId)
+          loadTrack(
+            next.album,
+            next.track,
+            next.token,
+            next.queueEntryId,
+            undefined,
+            gap,
+          )
         return
       }
       if (current.queueEntryId) {
@@ -337,7 +449,8 @@ export function usePlayer(
           current.queueEntryId,
           playbackMode,
         )
-        if (next) loadTrack(next.album, next.track, next.token, next.id)
+        if (next)
+          loadTrack(next.album, next.track, next.token, next.id, undefined, gap)
         return
       }
       const next = nextTrackAfterEnd(
@@ -345,9 +458,18 @@ export function usePlayer(
         current.track.id,
         playbackMode,
       )
-      if (next) playTrack(current.album, next, current.token)
+      if (next)
+        loadTrack(current.album, next, current.token, null, undefined, gap)
     }
-  }, [playbackMode, playTrack, loadTrack, stop, playReserved, library])
+  }, [
+    playbackMode,
+    loadTrack,
+    stop,
+    playReserved,
+    library,
+    trackGap,
+    trackGapEnabled,
+  ])
 
   useEffect(() => {
     const pending = reservationRef.current
@@ -375,7 +497,11 @@ export function usePlayer(
     const updated = { ...current, album, track }
     selectionRef.current = updated
     setSelection(updated)
-  }, [library, queue, clear])
+    if (track.missing && countdown.pending) {
+      stop()
+      onError('この音源ファイルが見つからないため、開始待ちを中止しました。')
+    }
+  }, [library, queue, clear, countdown, stop, onError])
 
   function albumStep(direction: -1 | 1): Track | null {
     if (!selection) return null
@@ -459,6 +585,11 @@ export function usePlayer(
     setSpeedState(normalizeSpeed(preferences.speed))
     setVolume(preferences.volume)
     setPlaybackMode(preferences.playbackMode)
+    setStartDelay(normalizePlaybackDelay(preferences.startDelay))
+    setTrackGap(normalizePlaybackDelay(preferences.trackGap))
+    setStartDelayEnabled(preferences.startDelayEnabled)
+    setTrackGapEnabled(preferences.trackGapEnabled)
+    setSelectOnly(preferences.selectOnly)
   }, [])
 
   return {
@@ -470,6 +601,20 @@ export function usePlayer(
     volume,
     muted,
     playbackMode,
+    startDelay,
+    trackGap,
+    startDelayEnabled,
+    trackGapEnabled,
+    selectOnly,
+    waiting,
+    startNow,
+    setSettings: (settings: PlaybackSettings) => {
+      setStartDelay(normalizePlaybackDelay(settings.startDelay))
+      setTrackGap(normalizePlaybackDelay(settings.trackGap))
+      setStartDelayEnabled(settings.startDelayEnabled)
+      setTrackGapEnabled(settings.trackGapEnabled)
+      setSelectOnly(settings.selectOnly)
+    },
     setPlaybackMode,
     queue,
     playQueue,
@@ -480,6 +625,7 @@ export function usePlayer(
     canPrevious,
     canNext,
     playTrack,
+    selectTrack,
     toggle,
     stop,
     clear,

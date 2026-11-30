@@ -110,7 +110,10 @@ export default function App() {
   )
   const [selectingTracks, setSelectingTracks] = useState(false)
   const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([])
-  const [pendingQueuePlay, setPendingQueuePlay] = useState<string | null>(null)
+  const [pendingQueuePlay, setPendingQueuePlay] = useState<{
+    id: string
+    autoplay: boolean
+  } | null>(null)
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
@@ -261,9 +264,24 @@ export default function App() {
         speed: player.speed,
         volume: player.volume,
         playbackMode: player.playbackMode,
+        startDelay: player.startDelay,
+        trackGap: player.trackGap,
+        startDelayEnabled: player.startDelayEnabled,
+        trackGapEnabled: player.trackGapEnabled,
+        selectOnly: player.selectOnly,
       })
       .catch(() => setNotice('再生設定を保存できませんでした。'))
-  }, [player.speed, player.volume, player.playbackMode, ready])
+  }, [
+    player.speed,
+    player.volume,
+    player.playbackMode,
+    player.startDelay,
+    player.trackGap,
+    player.startDelayEnabled,
+    player.trackGapEnabled,
+    player.selectOnly,
+    ready,
+  ])
 
   useEffect(() => {
     if (!selectedId && scrollRef.current)
@@ -273,10 +291,10 @@ export default function App() {
   useEffect(() => {
     if (
       !pendingQueuePlay ||
-      !library?.queue.some((entry) => entry.id === pendingQueuePlay)
+      !library?.queue.some((entry) => entry.id === pendingQueuePlay.id)
     )
       return
-    playQueue(pendingQueuePlay)
+    playQueue(pendingQueuePlay.id, pendingQueuePlay.autoplay)
     setPendingQueuePlay(null)
   }, [library, pendingQueuePlay, playQueue])
 
@@ -477,6 +495,7 @@ export default function App() {
     id: number,
     mode: PlaylistQueueMode,
     entryId?: string,
+    autoplay = true,
   ): Promise<void> {
     const playlist = library?.playlists.find((item) => item.id === id)
     const playable =
@@ -493,7 +512,10 @@ export default function App() {
       : 0
     await commitChange(async () => {
       const next = await window.libraryApi.queuePlaylist(id, mode)
-      if (mode === 'replace') setPendingQueuePlay(next.queue[start]?.id ?? null)
+      if (mode === 'replace') {
+        const id = next.queue[start]?.id
+        setPendingQueuePlay(id ? { id, autoplay } : null)
+      }
       return next
     })
   }
@@ -774,6 +796,7 @@ export default function App() {
               onDelete={setDeletingPlaylist}
               onSave={savePlaylist}
               onQueue={queuePlaylist}
+              selectOnly={player.selectOnly}
               trackMenuItems={trackMenuItems}
             />
           ) : selected && library ? (
@@ -878,7 +901,11 @@ export default function App() {
               <div className="track-heading">
                 <h2>収録曲</h2>
                 <div className="track-tools">
-                  <span className="track-hint">曲を選ぶと再生します</span>
+                  <span className="track-hint">
+                    {player.selectOnly
+                      ? '曲名で選択し、▶で再生します'
+                      : '曲を選ぶと再生します'}
+                  </span>
                   <button
                     className="button secondary"
                     disabled={busy || !ready || !selected.tracks.length}
@@ -1030,8 +1057,13 @@ export default function App() {
                         <td>
                           <button
                             className="track-title"
+                            aria-label={
+                              player.selectOnly
+                                ? `${track.title}を選択`
+                                : undefined
+                            }
                             onClick={() =>
-                              player.playTrack(selected, track, library.token)
+                              player.selectTrack(selected, track, library.token)
                             }
                           >
                             <strong>{track.title}</strong>
@@ -1217,9 +1249,9 @@ export default function App() {
                     <div className="tag-result" key={track.id}>
                       <button
                         className="track-title"
-                        aria-label={`${track.title}を再生`}
+                        aria-label={`${track.title}を${player.selectOnly ? '選択' : '再生'}`}
                         onClick={() =>
-                          player.playTrack(album, track, library.token)
+                          player.selectTrack(album, track, library.token)
                         }
                       >
                         <strong>{track.title}</strong>
@@ -1237,7 +1269,21 @@ export default function App() {
                         <ArrowUpRight size={14} />
                       </button>
                       <span>{formatTime(track.duration)}</span>
-                      {renderTrackMenu(track)}
+                      <div className="track-actions">
+                        {player.selectOnly && (
+                          <button
+                            className="track-play"
+                            aria-label={`${track.title}を再生`}
+                            disabled={track.missing}
+                            onClick={() =>
+                              player.playTrack(album, track, library.token)
+                            }
+                          >
+                            <Play size={17} fill="currentColor" />
+                          </button>
+                        )}
+                        {renderTrackMenu(track)}
+                      </div>
                     </div>
                   ))}
                 </section>

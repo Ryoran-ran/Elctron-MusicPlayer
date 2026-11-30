@@ -1,4 +1,4 @@
-import type { PlaybackMode } from './playback'
+import type { PlaybackMode, PlaybackSettings } from './playback'
 import type { CoverAdjustment } from './cover'
 import type { QueueEntry } from './queue'
 import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
@@ -57,7 +57,7 @@ export interface LibrarySnapshot {
   importSummary?: { imported: number; skipped: number; cancelled?: boolean }
 }
 
-export interface Preferences {
+export interface Preferences extends PlaybackSettings {
   libraryRoot: string | null
   volume: number
   speed: number
@@ -112,7 +112,8 @@ export interface LibraryApi {
   deletePlaylist(id: number): Promise<LibrarySnapshot>
   queuePlaylist(id: number, mode: PlaylistQueueMode): Promise<LibrarySnapshot>
   savePreferences(
-    values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'>,
+    values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'> &
+      Partial<PlaybackSettings>,
   ): Promise<void>
 }
 

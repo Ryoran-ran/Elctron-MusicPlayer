@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { normalizeSpeed, PLAYBACK_MODES, SPEED_STEP } from './playback'
+import {
+  normalizeSpeed,
+  PLAYBACK_MODES,
+  SPEED_STEP,
+  MAX_PLAYBACK_DELAY,
+} from './playback'
 import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
 import { MAX_QUEUE_LENGTH } from './queue'
 import { normalizePlaylistName } from './playlists'
@@ -114,23 +119,43 @@ export const playbackPreferencesSchema = z
     volume: z.number().min(0).max(1),
     speed: z.number().int().min(50).max(150).multipleOf(SPEED_STEP),
     playbackMode: z.enum(PLAYBACK_MODES),
+    startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).optional(),
+    trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).optional(),
+    startDelayEnabled: z.boolean().optional(),
+    trackGapEnabled: z.boolean().optional(),
+    selectOnly: z.boolean().optional(),
   })
   .strict()
 
-export const preferencesSchema = playbackPreferencesSchema.extend({
-  playbackMode: z.enum(PLAYBACK_MODES).default('single'),
-  // Preserve other saved preferences when upgrading from 1% increments.
-  speed: z.number().int().min(50).max(150).transform(normalizeSpeed),
-  libraryRoot: z.string().nullable(),
-  width: z.number().int().min(920).max(7680),
-  height: z.number().int().min(640).max(4320),
-})
+export const preferencesSchema = playbackPreferencesSchema
+  .extend({
+    playbackMode: z.enum(PLAYBACK_MODES).default('single'),
+    startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
+    trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
+    selectOnly: z.boolean().default(false),
+    // Preserve other saved preferences when upgrading from 1% increments.
+    speed: z.number().int().min(50).max(150).transform(normalizeSpeed),
+    libraryRoot: z.string().nullable(),
+    width: z.number().int().min(920).max(7680),
+    height: z.number().int().min(640).max(4320),
+  })
+  .transform((values) => ({
+    ...values,
+    // Preserve the behavior of profiles saved before the explicit switches.
+    startDelayEnabled: values.startDelayEnabled ?? values.startDelay > 0,
+    trackGapEnabled: values.trackGapEnabled ?? values.trackGap > 0,
+  }))
 
 export const defaultPreferences = {
   libraryRoot: null,
   volume: 0.8,
   speed: 100,
   playbackMode: 'single' as const,
+  startDelay: 0,
+  trackGap: 0,
+  startDelayEnabled: false,
+  trackGapEnabled: false,
+  selectOnly: false,
   width: 1280,
   height: 860,
 }

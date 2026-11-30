@@ -133,6 +133,7 @@ export function PlaylistView({
   onDelete,
   onSave,
   onQueue,
+  selectOnly,
   onBack,
   trackMenuItems,
 }: {
@@ -149,7 +150,9 @@ export function PlaylistView({
     id: number,
     mode: PlaylistQueueMode,
     entryId?: string,
+    autoplay?: boolean,
   ) => Promise<void>
+  selectOnly: boolean
   onBack: () => void
   trackMenuItems: (track: Track) => TrackMenuItem[]
 }) {
@@ -387,10 +390,18 @@ export function PlaylistView({
                     <td>
                       <button
                         className="track-title"
+                        aria-label={
+                          selectOnly ? `${index + 1}番目の曲を選択` : undefined
+                        }
                         disabled={busy || unavailable}
                         onClick={() =>
                           void run(() =>
-                            onQueue(selected.id, 'replace', entry.id),
+                            onQueue(
+                              selected.id,
+                              'replace',
+                              entry.id,
+                              !selectOnly,
+                            ),
                           )
                         }
                       >
@@ -492,7 +503,10 @@ export function PlaylistView({
             </p>
           )}
           <p className="queue-help">
-            左端の持ち手をドラッグして並べ替えます。画面の端では自動スクロールします。順番は自動保存し、プレイリストを編集しても音源と現在のキューは残ります。曲名や再生ボタンではキューを置き換え、その曲から連続再生します。
+            左端の持ち手をドラッグして並べ替えます。画面の端では自動スクロールします。順番は自動保存し、プレイリストを編集しても音源と現在のキューは残ります。
+            {selectOnly
+              ? '曲名を押すとキューを置き換えてその曲を選択し、▶で連続再生を開始します。'
+              : '曲名や再生ボタンではキューを置き換え、その曲から連続再生します。'}
           </p>
         </>
       )}

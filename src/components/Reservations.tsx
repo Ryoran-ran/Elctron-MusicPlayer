@@ -35,12 +35,16 @@ export function ReservationStatus({
               ? '最後の曲として予約'
               : '次に再生'
             : final
-              ? player.playing
-                ? '最後の曲を再生中・終了後に停止'
-                : '最後の曲・停止／一時停止中'
-              : player.playing
-                ? '予約した曲を再生中'
-                : '予約した曲・停止／一時停止中'}
+              ? player.waiting
+                ? '最後の曲・再生開始待ち'
+                : player.playing
+                  ? '最後の曲を再生中・終了後に停止'
+                  : '最後の曲・停止／一時停止中'
+              : player.waiting
+                ? '予約した曲・再生開始待ち'
+                : player.playing
+                  ? '予約した曲を再生中'
+                  : '予約した曲・停止／一時停止中'}
         </span>
         <strong title={`${target.track.title} / ${target.album.title}`}>
           {target.track.title}

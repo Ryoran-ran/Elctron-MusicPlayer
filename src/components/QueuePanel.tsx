@@ -113,8 +113,18 @@ export function QueuePanel({
         {active && (
           <>
             <button className="button secondary" onClick={player.toggle}>
-              {player.playing ? <Pause size={15} /> : <Play size={15} />}
-              {player.playing ? 'キューを一時停止' : 'キューの再生を再開'}
+              {player.waiting ? (
+                <Square size={15} />
+              ) : player.playing ? (
+                <Pause size={15} />
+              ) : (
+                <Play size={15} />
+              )}
+              {player.waiting
+                ? '開始待ちを中止'
+                : player.playing
+                  ? 'キューを一時停止'
+                  : 'キューの再生を再開'}
             </button>
             <button
               className="icon-button"
@@ -173,14 +183,18 @@ export function QueuePanel({
                 <button
                   className="queue-track"
                   disabled={entry.track.missing}
-                  aria-label={`${entry.track.title}をキューの${index + 1}番目から再生`}
-                  onClick={() => player.playQueue(entry.id)}
+                  aria-label={`${entry.track.title}をキューの${index + 1}番目から${player.selectOnly ? '選択' : '再生'}`}
+                  onClick={() => player.playQueue(entry.id, !player.selectOnly)}
                 >
                   <strong>{entry.track.title}</strong>
                   <span>{entry.album.title}</span>
                   {current && (
                     <span className="queue-current">
-                      {player.playing ? '再生中' : '選択中'}
+                      {player.waiting
+                        ? '開始待ち'
+                        : player.playing
+                          ? '再生中'
+                          : '選択中'}
                     </span>
                   )}
                   {entry.track.missing && (
@@ -193,6 +207,16 @@ export function QueuePanel({
                   {formatTime(entry.track.duration)}
                 </span>
                 <div className="queue-actions">
+                  {player.selectOnly && (
+                    <button
+                      className="icon-button"
+                      aria-label={`キューの${index + 1}番目の曲を再生`}
+                      disabled={busy || entry.track.missing}
+                      onClick={() => player.playQueue(entry.id)}
+                    >
+                      <Play size={16} />
+                    </button>
+                  )}
                   <button
                     className="icon-button"
                     disabled={busy || entry.track.missing || !player.selection}

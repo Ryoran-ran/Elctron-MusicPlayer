@@ -1,4 +1,22 @@
 export const SPEED_STEP = 5
+export const MAX_PLAYBACK_DELAY = 120
+
+export interface PlaybackTimingSettings {
+  startDelay: number
+  trackGap: number
+  startDelayEnabled: boolean
+  trackGapEnabled: boolean
+}
+
+export interface PlaybackSettings extends PlaybackTimingSettings {
+  selectOnly: boolean
+}
+
+export function normalizePlaybackDelay(value: number): number {
+  return Number.isFinite(value)
+    ? Math.max(0, Math.min(MAX_PLAYBACK_DELAY, Math.round(value)))
+    : 0
+}
 
 export const PLAYBACK_MODES = [
   'single',
