@@ -275,6 +275,8 @@ export default function App() {
         startDelayEnabled: player.startDelayEnabled,
         trackGapEnabled: player.trackGapEnabled,
         selectOnly: player.selectOnly,
+        fadeOutEnabled: player.fadeOutEnabled,
+        fadeOutAfter: player.fadeOutAfter,
       })
       .catch(() => setNotice('再生設定を保存できませんでした。'))
   }, [
@@ -286,6 +288,8 @@ export default function App() {
     player.startDelayEnabled,
     player.trackGapEnabled,
     player.selectOnly,
+    player.fadeOutEnabled,
+    player.fadeOutAfter,
     ready,
   ])
 

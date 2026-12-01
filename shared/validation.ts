@@ -4,6 +4,8 @@ import {
   PLAYBACK_MODES,
   SPEED_STEP,
   MAX_PLAYBACK_DELAY,
+  MAX_FADE_OUT_AFTER,
+  DEFAULT_FADE_OUT_AFTER,
 } from './playback'
 import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
 import { MAX_QUEUE_LENGTH } from './queue'
@@ -124,6 +126,8 @@ export const playbackPreferencesSchema = z
     startDelayEnabled: z.boolean().optional(),
     trackGapEnabled: z.boolean().optional(),
     selectOnly: z.boolean().optional(),
+    fadeOutEnabled: z.boolean().optional(),
+    fadeOutAfter: z.number().int().min(1).max(MAX_FADE_OUT_AFTER).optional(),
   })
   .strict()
 
@@ -133,6 +137,13 @@ export const preferencesSchema = playbackPreferencesSchema
     startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
     trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
     selectOnly: z.boolean().default(false),
+    fadeOutEnabled: z.boolean().default(false),
+    fadeOutAfter: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_FADE_OUT_AFTER)
+      .default(DEFAULT_FADE_OUT_AFTER),
     // Preserve other saved preferences when upgrading from 1% increments.
     speed: z.number().int().min(50).max(150).transform(normalizeSpeed),
     libraryRoot: z.string().nullable(),
@@ -156,6 +167,8 @@ export const defaultPreferences = {
   startDelayEnabled: false,
   trackGapEnabled: false,
   selectOnly: false,
+  fadeOutEnabled: false,
+  fadeOutAfter: DEFAULT_FADE_OUT_AFTER,
   width: 1280,
   height: 860,
 }

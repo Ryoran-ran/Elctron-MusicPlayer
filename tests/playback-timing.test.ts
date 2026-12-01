@@ -14,6 +14,10 @@ import {
   defaultPreferences,
 } from '../shared/validation'
 import { PreferenceStore } from '../electron/main/services/preferences'
+import {
+  TimedFade,
+  type TimedFadeState,
+} from '../src/features/player/timedFade'
 
 function clock() {
   let now = 0
@@ -243,6 +247,180 @@ test('select-only preference defaults to immediate title playback and persists i
     await reopened.load()
     assert.equal(reopened.values.selectOnly, false)
     assert.equal(reopened.values.startDelay, 3)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('timed fade counts only active playback, freezes the wait and gain on pause, then fades over three seconds and completes once', () => {
+  const time = clock()
+  const gains: number[] = []
+  const states: (TimedFadeState | null)[] = []
+  let finished = 0
+  const fade = new TimedFade(
+    (gain) => gains.push(gain),
+    (state) => states.push(state),
+    () => {
+      finished++
+    },
+    time,
+  )
+  fade.arm(2)
+  time.advance(5000)
+  assert.deepEqual(states.at(-1), { phase: 'waiting', remaining: 2 })
+  fade.resume()
+  time.advance(500)
+  assert.equal(fade.pause(), false)
+  time.advance(10000)
+  assert.equal(finished, 0)
+  assert.equal(fade.gain, 1)
+  fade.resume()
+  time.advance(1500)
+  assert.deepEqual(states.at(-1), { phase: 'fading', remaining: 3 })
+  time.advance(1500)
+  assert.equal(fade.gain, 0.5)
+  assert.equal(fade.pause(), true)
+  time.advance(9000)
+  assert.equal(fade.gain, 0.5)
+  assert.equal(finished, 0)
+  fade.resume()
+  time.advance(1499)
+  assert.equal(finished, 0)
+  time.advance(1)
+  assert.equal(finished, 1)
+  assert.equal(fade.gain, 0)
+  assert.equal(states.at(-1), null)
+  time.advance(5000)
+  assert.equal(finished, 1)
+  fade.cancel()
+  assert.equal(gains.at(-1), 1)
+})
+
+test('timed fade cancels stale ticks across pause/resume, track changes and cancellation without attenuating or stopping a newer track', () => {
+  const time = clock()
+  let finished = 0
+  const fade = new TimedFade(
+    () => {},
+    () => {},
+    () => {
+      finished++
+    },
+    time,
+  )
+  fade.arm(1)
+  fade.resume()
+  const pausedTick = [...time.pending][0]
+  time.advance(500)
+  fade.pause()
+  fade.resume()
+  pausedTick()
+  assert.equal(time.pending.size, 1)
+  const replacedTick = [...time.pending][0]
+  fade.arm(10)
+  fade.resume()
+  replacedTick()
+  time.advance(4000)
+  assert.equal(fade.gain, 1)
+  assert.equal(finished, 0)
+  const cancelledTick = [...time.pending][0]
+  fade.cancel()
+  cancelledTick()
+  time.advance(20000)
+  assert.equal(time.pending.size, 0)
+  assert.equal(fade.gain, 1)
+  assert.equal(finished, 0)
+})
+
+test('ending during fade preserves the terminal condition even when completion synchronously resets the controller and restores gain', () => {
+  let now = 0
+  let finished = 0
+  const fade = new TimedFade(
+    () => {},
+    () => {},
+    () => {
+      finished++
+      fade.cancel()
+    },
+    {
+      now: () => now,
+      schedule: () => () => {},
+    },
+  )
+  fade.arm(1)
+  fade.resume()
+  now = 4200
+  assert.equal(fade.pause(), true)
+  assert.equal(finished, 1)
+  assert.equal(fade.gain, 1)
+  fade.resume()
+  assert.equal(finished, 1)
+})
+
+test('fade settings validate, retain other old preferences, persist independently and keep the seconds when disabled', async () => {
+  for (const fadeOutAfter of [0, -1, 7201, 1.5, NaN, Infinity, '90'])
+    assert.equal(
+      playbackPreferencesSchema.safeParse({
+        volume: 0.5,
+        speed: 100,
+        playbackMode: 'single',
+        fadeOutAfter,
+      }).success,
+      false,
+    )
+  for (const fadeOutAfter of [1, 90, 7200])
+    assert.equal(
+      playbackPreferencesSchema.safeParse({
+        volume: 0.5,
+        speed: 100,
+        playbackMode: 'single',
+        fadeOutAfter,
+      }).success,
+      true,
+    )
+  for (const fadeOutEnabled of [0, 1, 'true', null])
+    assert.equal(
+      playbackPreferencesSchema.safeParse({
+        volume: 0.5,
+        speed: 100,
+        playbackMode: 'single',
+        fadeOutEnabled,
+      }).success,
+      false,
+    )
+  const { fadeOutEnabled, fadeOutAfter, ...old } = defaultPreferences
+  assert.equal(fadeOutEnabled, false)
+  assert.equal(fadeOutAfter, 120)
+  assert.deepEqual(preferencesSchema.parse(old), defaultPreferences)
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-fade-prefs-'))
+  try {
+    const store = new PreferenceStore(root)
+    await store.load()
+    await store.updatePlayback({
+      volume: 0.6,
+      speed: 110,
+      playbackMode: 'continuous',
+      fadeOutEnabled: true,
+      fadeOutAfter: 93,
+    })
+    await store.updatePlayback({
+      volume: 0.4,
+      speed: 100,
+      playbackMode: 'single',
+    })
+    const reopened = new PreferenceStore(root)
+    await reopened.load()
+    assert.equal(reopened.values.fadeOutEnabled, true)
+    assert.equal(reopened.values.fadeOutAfter, 93)
+    await reopened.updatePlayback({
+      volume: 0.4,
+      speed: 100,
+      playbackMode: 'single',
+      fadeOutEnabled: false,
+    })
+    await reopened.load()
+    assert.equal(reopened.values.fadeOutEnabled, false)
+    assert.equal(reopened.values.fadeOutAfter, 93)
+    assert.equal(reopened.values.volume, 0.4)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

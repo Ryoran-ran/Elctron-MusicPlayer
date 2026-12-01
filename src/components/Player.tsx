@@ -52,15 +52,21 @@ export function Player({
           <span className="eyebrow">
             {player.waiting
               ? '再生開始待ち'
-              : playing
-                ? selection?.reservationKind === 'final'
-                  ? '最後の曲・終了後に停止'
-                  : '再生中'
-                : selection
-                  ? player.selectOnly && position === 0
-                    ? '選択中・再生待ち'
-                    : '停止・一時停止中'
-                  : 'READY TO DANCE'}
+              : player.fadeCompleted
+                ? 'フェードアウト完了・停止中'
+                : playing
+                  ? player.fadeState
+                    ? player.fadeState.phase === 'fading'
+                      ? `フェードアウト中・あと${player.fadeState.remaining}秒`
+                      : `再生中・${formatTime(player.fadeState.remaining)}後にフェード`
+                    : selection?.reservationKind === 'final'
+                      ? '最後の曲・終了後に停止'
+                      : '再生中'
+                  : selection
+                    ? player.selectOnly && position === 0
+                      ? '選択中・再生待ち'
+                      : '停止・一時停止中'
+                    : 'READY TO DANCE'}
           </span>
           <strong>
             {selection?.track.title ?? '音楽を選んではじめましょう'}
@@ -199,7 +205,7 @@ export function Player({
             </select>
           </label>
           <button
-            className={`icon-button timing-open ${player.selectOnly || (player.startDelayEnabled && player.startDelay) || (player.trackGapEnabled && player.trackGap) ? 'active' : ''}`}
+            className={`icon-button timing-open ${player.fadeOutEnabled || player.selectOnly || (player.startDelayEnabled && player.startDelay) || (player.trackGapEnabled && player.trackGap) ? 'active' : ''}`}
             aria-label="再生設定を開く"
             title={`曲名のクリック：${player.selectOnly ? '選択だけ' : '再生'}・開始 ${player.startDelayEnabled ? 'オン' : 'オフ'}（${player.startDelay}秒）・曲間 ${player.trackGapEnabled ? 'オン' : 'オフ'}（${player.trackGap}秒）`}
             onClick={() => setShowTiming(true)}
@@ -325,6 +331,8 @@ export function Player({
           startDelayEnabled={player.startDelayEnabled}
           trackGapEnabled={player.trackGapEnabled}
           selectOnly={player.selectOnly}
+          fadeOutEnabled={player.fadeOutEnabled}
+          fadeOutAfter={player.fadeOutAfter}
           onSave={player.setSettings}
           onClose={() => setShowTiming(false)}
         />

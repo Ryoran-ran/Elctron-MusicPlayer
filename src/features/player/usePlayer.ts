@@ -10,8 +10,11 @@ import {
   nextTrackAfterEnd,
   normalizeSpeed,
   normalizePlaybackDelay,
+  normalizeFadeOutAfter,
+  DEFAULT_FADE_OUT_AFTER,
 } from '../../../shared/playback'
 import { PlaybackCountdown, type CountdownState } from './countdown'
+import { TimedFade, type TimedFadeState } from './timedFade'
 import type { PlaybackMode, PlaybackSettings } from '../../../shared/playback'
 import {
   adjacentQueueEntry,
@@ -60,6 +63,27 @@ export function usePlayer(
   const [startDelayEnabled, setStartDelayEnabled] = useState(false)
   const [trackGapEnabled, setTrackGapEnabled] = useState(false)
   const [selectOnly, setSelectOnly] = useState(false)
+  const [fadeOutEnabled, setFadeOutEnabled] = useState(false)
+  const [fadeOutAfter, setFadeOutAfter] = useState(DEFAULT_FADE_OUT_AFTER)
+  const [fadeState, setFadeState] = useState<TimedFadeState | null>(null)
+  const [fadeCompleted, setFadeCompleted] = useState(false)
+  const fadeSettings = useRef({ enabled: false, after: DEFAULT_FADE_OUT_AFTER })
+  const volumeRef = useRef(0.8)
+  const finishFadeRef = useRef<() => void>(() => {})
+  const [fade] = useState(
+    () =>
+      new TimedFade(
+        (gain) => {
+          if (audioRef.current)
+            audioRef.current.volume = Math.max(
+              0,
+              Math.min(1, volumeRef.current * gain),
+            )
+        },
+        setFadeState,
+        () => finishFadeRef.current(),
+      ),
+  )
   const [waiting, setWaiting] = useState<CountdownState | null>(null)
   const [countdown] = useState(() => new PlaybackCountdown(setWaiting))
   const restartDelay = useRef(true)
@@ -92,14 +116,27 @@ export function usePlayer(
     const updateDuration = () =>
       setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
     const play = () => setPlaying(true)
+    const audible = () => {
+      if (!audio.paused && audio.readyState >= 2) fade.resume()
+    }
+    const buffering = () => {
+      fade.pause()
+    }
     const pause = () => {
+      fade.pause()
       setPlaying(false)
       setPosition(audio.currentTime)
     }
-    const ended = () => onEndedRef.current()
+    const ended = () => {
+      if (!audio.ended) return
+      if (fade.pause()) finishFadeRef.current()
+      else onEndedRef.current()
+    }
     const error = () => {
       if (!selectionRef.current) return
       invalidatePlayback()
+      audio.pause()
+      fade.cancel()
       setPlaying(false)
       onError(
         '音源を再生できません。ファイルの保存先・形式を確認し、ライブラリを再読み込みしてください。',
@@ -108,16 +145,25 @@ export function usePlayer(
     audio.addEventListener('timeupdate', updateTime)
     audio.addEventListener('durationchange', updateDuration)
     audio.addEventListener('play', play)
+    audio.addEventListener('playing', audible)
+    audio.addEventListener('waiting', buffering)
+    audio.addEventListener('seeking', buffering)
+    audio.addEventListener('seeked', audible)
     audio.addEventListener('pause', pause)
     audio.addEventListener('ended', ended)
     audio.addEventListener('error', error)
     return () => {
       invalidatePlayback()
       audio.pause()
+      fade.cancel()
       audio.removeAttribute('src')
       audio.removeEventListener('timeupdate', updateTime)
       audio.removeEventListener('durationchange', updateDuration)
       audio.removeEventListener('play', play)
+      audio.removeEventListener('playing', audible)
+      audio.removeEventListener('waiting', buffering)
+      audio.removeEventListener('seeking', buffering)
+      audio.removeEventListener('seeked', audible)
       audio.removeEventListener('pause', pause)
       audio.removeEventListener('ended', ended)
       audio.removeEventListener('error', error)
@@ -125,7 +171,7 @@ export function usePlayer(
       audio.remove()
       audioRef.current = null
     }
-  }, [onError, invalidatePlayback])
+  }, [onError, invalidatePlayback, fade])
 
   useEffect(() => {
     if (audioRef.current) {
@@ -134,8 +180,9 @@ export function usePlayer(
     }
   }, [speed])
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = volume
-  }, [volume])
+    volumeRef.current = volume
+    if (audioRef.current) audioRef.current.volume = volume * fade.gain
+  }, [volume, fade])
   useEffect(() => {
     if (audioRef.current) audioRef.current.muted = muted
   }, [muted])
@@ -144,9 +191,11 @@ export function usePlayer(
     (error: unknown, version: number) => {
       if (version !== playbackVersion.current) return
       if (error instanceof DOMException && error.name === 'AbortError') return
+      audioRef.current?.pause()
+      fade.cancel()
       onError('再生を開始できませんでした。音源ファイルを確認してください。')
     },
-    [onError],
+    [onError, fade],
   )
 
   const beginPlayback = useCallback(
@@ -169,13 +218,18 @@ export function usePlayer(
           )
           return
         }
+        if (restartDelay.current) {
+          setFadeCompleted(false)
+          if (fadeSettings.current.enabled) fade.arm(fadeSettings.current.after)
+          else fade.cancel()
+        }
         restartDelay.current = false
         void audio
           .play()
           .catch((error: unknown) => reportPlayError(error, version))
       })
     },
-    [countdown, onError, reportPlayError],
+    [countdown, onError, reportPlayError, fade],
   )
 
   const startNow = useCallback(() => {
@@ -211,6 +265,8 @@ export function usePlayer(
         resumeAfter: reserved?.resumeAfter ?? null,
       }
       audio.pause()
+      fade.cancel()
+      setFadeCompleted(false)
       setPlaying(false)
       restartDelay.current = true
       selectionRef.current = next
@@ -223,7 +279,7 @@ export function usePlayer(
       audio.preservesPitch = true
       if (autoplay) beginPlayback(delay)
     },
-    [onError, beginPlayback, startDelay, startDelayEnabled, countdown],
+    [onError, beginPlayback, startDelay, startDelayEnabled, countdown, fade],
   )
 
   const playTrack = useCallback(
@@ -335,9 +391,10 @@ export function usePlayer(
       beginPlayback(restartDelay.current && startDelayEnabled ? startDelay : 0)
     } else {
       ++playbackVersion.current
+      fade.pause()
       audio.pause()
     }
-  }, [beginPlayback, startDelay, startDelayEnabled, countdown])
+  }, [beginPlayback, startDelay, startDelayEnabled, countdown, fade])
 
   const stop = useCallback(() => {
     ++playbackVersion.current
@@ -348,9 +405,19 @@ export function usePlayer(
       audio.pause()
       audio.currentTime = 0
     }
+    fade.cancel()
+    setFadeCompleted(false)
     setPosition(0)
     setPlaying(false)
-  }, [countdown])
+  }, [countdown, fade])
+
+  useEffect(() => {
+    finishFadeRef.current = () => {
+      stop()
+      setReservation(null)
+      setFadeCompleted(true)
+    }
+  }, [stop, setReservation])
 
   const clear = useCallback(() => {
     stop()
@@ -590,6 +657,12 @@ export function usePlayer(
     setStartDelayEnabled(preferences.startDelayEnabled)
     setTrackGapEnabled(preferences.trackGapEnabled)
     setSelectOnly(preferences.selectOnly)
+    setFadeOutEnabled(preferences.fadeOutEnabled)
+    setFadeOutAfter(normalizeFadeOutAfter(preferences.fadeOutAfter))
+    fadeSettings.current = {
+      enabled: preferences.fadeOutEnabled,
+      after: normalizeFadeOutAfter(preferences.fadeOutAfter),
+    }
   }, [])
 
   return {
@@ -606,6 +679,10 @@ export function usePlayer(
     startDelayEnabled,
     trackGapEnabled,
     selectOnly,
+    fadeOutEnabled,
+    fadeOutAfter,
+    fadeState,
+    fadeCompleted,
     waiting,
     startNow,
     setSettings: (settings: PlaybackSettings) => {
@@ -614,6 +691,11 @@ export function usePlayer(
       setStartDelayEnabled(settings.startDelayEnabled)
       setTrackGapEnabled(settings.trackGapEnabled)
       setSelectOnly(settings.selectOnly)
+      const after = normalizeFadeOutAfter(settings.fadeOutAfter)
+      setFadeOutEnabled(settings.fadeOutEnabled)
+      setFadeOutAfter(after)
+      fadeSettings.current = { enabled: settings.fadeOutEnabled, after }
+      if (!settings.fadeOutEnabled) fade.cancel()
     },
     setPlaybackMode,
     queue,

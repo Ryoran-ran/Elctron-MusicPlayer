@@ -1893,7 +1893,51 @@ svg {
   background: #eee8fa;
 }
 .timing-dialog {
-  width: min(490px, calc(100vw - 48px));
+  width: min(840px, calc(100vw - 48px));
+  padding: 24px;
+}
+.playback-keyboard-help {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin: 16px 0 20px;
+  color: #777186;
+  font-size: 11px;
+}
+.playback-keyboard-help > span {
+  white-space: nowrap;
+}
+.playback-keyboard-help kbd {
+  padding: 3px 6px;
+  border: 1px solid #e2ddec;
+  border-radius: 4px;
+  background: #f8f6fc;
+  font: inherit;
+  color: #655383;
+}
+.playback-keyboard-help small {
+  margin-left: auto;
+  font-size: 10px;
+}
+.playback-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.playback-settings-note {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 14px 0 18px;
+}
+.playback-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.playback-settings-footer .editor-actions {
+  margin: 0;
 }
 .timing-field {
   display: block;
@@ -1902,11 +1946,12 @@ svg {
   font-weight: 600;
 }
 .timing-dialog .timing-field {
-  margin: 14px 0;
-}
-.timing-dialog .editor-description {
-  font-size: 11px;
-  margin: 8px 0 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 16px;
+  background: #faf9fd;
+  border: 1px solid #e5dff2;
+  border-radius: 8px;
 }
 .timing-dialog .timing-field input {
   margin-bottom: 0;
@@ -1914,11 +1959,27 @@ svg {
 .timing-dialog .timing-switch {
   margin: 0;
 }
-.selection-mode {
-  padding: 12px;
-  border: 1px solid #e5dff2;
-  border-radius: 8px;
-  background: #f7f5fb;
+.timing-dialog .timing-duration > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+}
+.timing-dialog .timing-field-heading {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+.timing-dialog .timing-field-heading strong {
+  font-size: 12px;
+}
+.timing-dialog .timing-field small {
+  line-height: 1.6;
+}
+.timing-dialog .timing-duration input {
+  width: 76px;
+  flex-shrink: 0;
 }
 .timing-field > div {
   margin: 8px 0;

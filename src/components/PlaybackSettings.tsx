@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { RotateCcw, X } from 'lucide-react'
 import {
   MAX_PLAYBACK_DELAY,
+  MAX_FADE_OUT_AFTER,
+  FADE_OUT_SECONDS,
   type PlaybackSettings,
 } from '../../shared/playback'
 
@@ -65,6 +67,8 @@ export function PlaybackSettingsDialog({
   startDelayEnabled,
   trackGapEnabled,
   selectOnly,
+  fadeOutEnabled,
+  fadeOutAfter,
   onSave,
   onClose,
 }: PlaybackSettings & {
@@ -77,6 +81,8 @@ export function PlaybackSettingsDialog({
   const [initialEnabled, setInitialEnabled] = useState(startDelayEnabled)
   const [gapEnabled, setGapEnabled] = useState(trackGapEnabled)
   const [selectionMode, setSelectionMode] = useState(selectOnly)
+  const [fadeEnabled, setFadeEnabled] = useState(fadeOutEnabled)
+  const [fadeAfter, setFadeAfter] = useState(String(fadeOutAfter))
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
@@ -101,6 +107,8 @@ export function PlaybackSettingsDialog({
             startDelayEnabled: initialEnabled,
             trackGapEnabled: gapEnabled,
             selectOnly: selectionMode,
+            fadeOutEnabled: fadeEnabled,
+            fadeOutAfter: Number(fadeAfter),
           })
           onClose()
         }}
@@ -116,73 +124,119 @@ export function PlaybackSettingsDialog({
             <X size={20} />
           </button>
         </div>
-        <p className="editor-description playback-keyboard-help">
-          <kbd>Space</kbd>
-          ：再生・一時停止。<kbd>Shift＋Space</kbd>
-          ：停止して先頭に戻す。開始待ち中はどちらでも待機を中止します。文字入力・設定画面・メニューの操作中はショートカットを無効にします。
+        <div className="playback-keyboard-help" aria-label="キーボード操作">
+          <span>
+            <kbd>Space</kbd> 再生・一時停止
+          </span>
+          <span>
+            <kbd>Shift＋Space</kbd> 停止・先頭へ
+          </span>
+          <small>入力中は無効</small>
+        </div>
+        <div className="playback-settings-grid">
+          <section
+            className="timing-field selection-mode"
+            aria-label="曲の選択"
+          >
+            <div className="timing-field-heading">
+              <strong>曲名のクリックは選択だけ</strong>
+              <label className="timing-switch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="曲名のクリックは選択だけ"
+                  checked={selectionMode}
+                  onChange={(event) => setSelectionMode(event.target.checked)}
+                />
+                <span aria-hidden="true">
+                  {selectionMode ? 'オン' : 'オフ'}
+                </span>
+              </label>
+            </div>
+            <small>曲名で選択し、▶で再生。再生中の曲は停止します。</small>
+          </section>
+          <section
+            className="timing-field fade-setting"
+            aria-label="指定時間でフェードアウト"
+          >
+            <div className="timing-field-heading">
+              <strong>指定時間でフェードアウト</strong>
+              <label className="timing-switch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="指定時間でフェードアウト"
+                  checked={fadeEnabled}
+                  onChange={(event) => setFadeEnabled(event.target.checked)}
+                />
+                <span aria-hidden="true">{fadeEnabled ? 'オン' : 'オフ'}</span>
+              </label>
+            </div>
+            <div className="timing-duration">
+              <label>
+                <input
+                  aria-label="フェードアウトまでの再生時間（秒）"
+                  type="number"
+                  min="1"
+                  max={MAX_FADE_OUT_AFTER}
+                  step="1"
+                  required
+                  value={fadeAfter}
+                  onChange={(event) => setFadeAfter(event.target.value)}
+                />
+                <span>秒再生後、約{FADE_OUT_SECONDS}秒で停止</span>
+              </label>
+            </div>
+            <small>一時停止・開始待ちは除外し、次の曲へ進まず停止。</small>
+            <small>変更は次の再生から。オフは実行中も解除。</small>
+          </section>
+          <TimingField
+            title="再生開始までの待ち時間"
+            switchLabel="開始タイマー"
+            inputLabel="再生開始までの待ち時間（秒）"
+            value={initial}
+            enabled={initialEnabled}
+            onValue={setInitial}
+            onEnabled={setInitialEnabled}
+            description="再生ボタンを押してから開始するまで。"
+          />
+          <TimingField
+            title="曲間の待ち時間"
+            switchLabel="曲間タイマー"
+            inputLabel="曲間の待ち時間（秒）"
+            value={gap}
+            enabled={gapEnabled}
+            onValue={setGap}
+            onEnabled={setGapEnabled}
+            description="曲が終わってから、次の曲を始めるまで。"
+          />
+        </div>
+        <p className="playback-settings-note">
+          開始・曲間は0秒で即時再生。オフでも秒数は保持します。
         </p>
-        <section className="timing-field selection-mode" aria-label="曲の選択">
-          <div className="timing-field-heading">
-            <strong>曲名のクリックは選択だけ</strong>
-            <label className="timing-switch">
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label="曲名のクリックは選択だけ"
-                checked={selectionMode}
-                onChange={(event) => setSelectionMode(event.target.checked)}
-              />
-              <span aria-hidden="true">{selectionMode ? 'オン' : 'オフ'}</span>
-            </label>
+        <div className="playback-settings-footer">
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              setInitial('0')
+              setGap('0')
+            }}
+          >
+            <RotateCcw size={15} /> 待ち時間を0秒に戻す
+          </button>
+          <div className="editor-actions">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={onClose}
+            >
+              キャンセル
+            </button>
+            <button type="submit" className="button primary">
+              保存する
+            </button>
           </div>
-          <small>
-            オンにすると、曲名を押したときは現在の再生を止めて選択した曲を待機状態にします。各曲の▶か下部の再生ボタンで開始します。
-          </small>
-        </section>
-        <p className="editor-description">
-          秒数を残したまま、それぞれオン・オフできます。オフ、または0秒ならすぐに再生します。
-        </p>
-        <TimingField
-          title="再生開始までの待ち時間"
-          switchLabel="開始タイマー"
-          inputLabel="再生開始までの待ち時間（秒）"
-          value={initial}
-          enabled={initialEnabled}
-          onValue={setInitial}
-          onEnabled={setInitialEnabled}
-          description="曲・キュー・プレイリストの再生開始、停止後の再生、前後の曲への移動に適用します。"
-        />
-        <TimingField
-          title="曲間の待ち時間"
-          switchLabel="曲間タイマー"
-          inputLabel="曲間の待ち時間（秒）"
-          value={gap}
-          enabled={gapEnabled}
-          onValue={setGap}
-          onEnabled={setGapEnabled}
-          description="曲の終了後、次の曲や予約した曲、ループ再生の開始前に適用します。"
-        />
-        <p className="editor-description">
-          0〜{MAX_PLAYBACK_DELAY}
-          秒、1秒刻み。一時停止からの再開はすぐに再生します。変更は次の待機から反映し、設定は次回起動時も保持します。
-        </p>
-        <button
-          type="button"
-          className="button secondary"
-          onClick={() => {
-            setInitial('0')
-            setGap('0')
-          }}
-        >
-          <RotateCcw size={15} /> 両方を0秒に戻す
-        </button>
-        <div className="editor-actions">
-          <button type="button" className="button secondary" onClick={onClose}>
-            キャンセル
-          </button>
-          <button type="submit" className="button primary">
-            保存する
-          </button>
         </div>
       </form>
     </dialog>
