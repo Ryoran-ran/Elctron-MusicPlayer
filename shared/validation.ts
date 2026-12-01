@@ -31,6 +31,15 @@ export const tagsSchema = z
   .transform(uniqueTags)
 
 export const idSchema = z.number().int().positive().safe()
+export const importAlbumNamesSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1, 'アルバム名を入力してください。')
+      .max(200, 'アルバム名は200文字以内にしてください。'),
+  )
+  .min(1)
 export const playlistDetailsSchema = z
   .object({
     name: z

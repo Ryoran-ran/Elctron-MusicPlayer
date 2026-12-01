@@ -15,3 +15,9 @@ export interface ImportProgress {
   currentFile: string | null
   canCancel: boolean
 }
+
+export interface AudioImportDraft {
+  id: string
+  albumId?: number
+  albums: { title: string; source: string; fileCount: number }[]
+}

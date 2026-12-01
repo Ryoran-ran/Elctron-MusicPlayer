@@ -120,10 +120,11 @@ export async function copyAndHash(
   }
 }
 
-interface Group {
+export interface AudioImportGroup {
   folder: string
   audio: Set<string>
   cover: string | null
+  fromDirectory: boolean
 }
 interface StagedFile {
   stage: string
@@ -142,29 +143,37 @@ export interface PreparedImport {
   cleanup(): Promise<void>
 }
 
-export async function prepareAudioImport(
+export async function discoverAudioImport(
   root: string,
   selectedPaths: string[],
-  repository: LibraryRepository,
-  target?: ImportTarget,
   task?: ImportTask,
-): Promise<PreparedImport> {
+): Promise<{ groups: Map<string, AudioImportGroup>; warnings: string[] }> {
   task?.check()
   root = await realpath(root)
   if (!selectedPaths.length)
     throw new Error('音源またはCDフォルダを選択してください。')
-  const groups = new Map<string, Group>()
+  const groups = new Map<string, AudioImportGroup>()
   const warnings: string[] = []
-  const addFile = async (folder: string, file: string) => {
+  const addFile = async (
+    folder: string,
+    file: string,
+    fromDirectory: boolean,
+  ) => {
     let group = groups.get(folder)
     if (!group) {
       const entries = await readdir(folder, { withFileTypes: true })
       const cover = entries
         .filter((e) => e.isFile() && coverNames.test(e.name))
         .sort((a, b) => a.name.localeCompare(b.name))[0]
-      group = { folder, audio: new Set(), cover: cover?.name ?? null }
+      group = {
+        folder,
+        audio: new Set(),
+        cover: cover?.name ?? null,
+        fromDirectory,
+      }
       groups.set(folder, group)
     }
+    group.fromDirectory ||= fromDirectory
     task?.check()
     if (!group.audio.has(file)) {
       const bytes = (await stat(await safePath(folder, file))).size
@@ -199,7 +208,7 @@ export async function prepareAudioImport(
         entry.isFile() &&
         audioExtensions.has(path.extname(entry.name).toLowerCase())
       ) {
-        await addFile(folder, entry.name)
+        await addFile(folder, entry.name, true)
       }
     }
   }
@@ -218,7 +227,7 @@ export async function prepareAudioImport(
       info.isFile() &&
       audioExtensions.has(path.extname(actual).toLowerCase())
     )
-      await addFile(path.dirname(actual), path.basename(actual))
+      await addFile(path.dirname(actual), path.basename(actual), false)
     else
       throw new Error(
         'MP3・WAV・M4A、または音源の入ったフォルダを選択してください。',
@@ -226,6 +235,33 @@ export async function prepareAudioImport(
   }
   task?.check()
   if (!groups.size) throw new NoAudioFilesError()
+
+  return { groups, warnings }
+}
+
+export async function prepareAudioImport(
+  root: string,
+  selectedPaths: string[],
+  repository: LibraryRepository,
+  target?: ImportTarget,
+  task?: ImportTask,
+  albumNames?: Map<string, string>,
+): Promise<PreparedImport> {
+  task?.check()
+  root = await realpath(root)
+  const { groups, warnings } = await discoverAudioImport(
+    root,
+    selectedPaths,
+    task,
+  )
+  if (
+    albumNames &&
+    (albumNames.size !== groups.size ||
+      [...groups.keys()].some((folder) => !albumNames.has(folder)))
+  )
+    throw new Error(
+      '取り込み元の内容が変わりました。もう一度選択してください。',
+    )
 
   task?.update({ phase: 'copying', currentFile: null }, true)
   task?.check()
@@ -297,9 +333,17 @@ export async function prepareAudioImport(
     for (const group of groups.values()) {
       task?.check()
       const key = sourceKey(
-        target ? `${group.folder}\0album:${target.id}` : group.folder,
+        target
+          ? `${group.folder}\0album:${target.id}`
+          : albumNames &&
+              albumNames.get(group.folder) !== path.basename(group.folder)
+            ? `${group.folder}\0name:${albumNames.get(group.folder)}`
+            : group.folder,
       )
-      const title = target?.title ?? path.basename(group.folder)
+      const title =
+        target?.title ??
+        albumNames?.get(group.folder) ??
+        path.basename(group.folder)
       const safeName =
         Array.from(title)
           .slice(0, 50)

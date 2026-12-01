@@ -8,9 +8,13 @@ import { LibraryRepository } from '../repositories/library'
 import { safePath, validateDatabaseFiles } from './paths'
 import { scanLibrary } from './scanner'
 import type { LibrarySnapshot } from '../../../shared/types'
-import { prepareAudioImport, type PreparedImport } from './importer'
+import {
+  discoverAudioImport,
+  prepareAudioImport,
+  type PreparedImport,
+} from './importer'
 import { ImportTask, isImportAborted } from './import-task'
-import type { ImportProgress } from '../../../shared/import'
+import type { AudioImportDraft, ImportProgress } from '../../../shared/import'
 import type {
   BackupInfo,
   BackupProgress,
@@ -36,6 +40,7 @@ import {
   queueSchema,
   playlistDetailsSchema,
   playlistQueueModeSchema,
+  importAlbumNamesSchema,
 } from '../../../shared/validation'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
@@ -55,6 +60,12 @@ export class LibraryService {
   private importTask: ImportTask | null = null
   private importFinished: Promise<void> | null = null
   private importListeners = new Set<(progress: ImportProgress | null) => void>()
+  private audioImportDraft: {
+    draft: AudioImportDraft
+    token: string
+    paths: string[]
+    folders: string[]
+  } | null = null
 
   private backupTask: BackupTask | null = null
   private backupFinished: Promise<void> | null = null
@@ -388,9 +399,103 @@ export class LibraryService {
     })
   }
 
+  async prepareAudioImportDraft(
+    paths: string[],
+    albumId?: number,
+  ): Promise<AudioImportDraft | null> {
+    return this.exclusive(async () => {
+      const repository = this.requireRepository()
+      const target =
+        albumId === undefined
+          ? null
+          : repository.importTarget(idSchema.parse(albumId))
+      if (albumId !== undefined && !target)
+        throw new Error('曲を追加するアルバムが見つかりません。')
+      this.audioImportDraft = null
+      const task = new ImportTask((progress) => this.reportImport(progress))
+      this.importTask = task
+      let finish!: () => void
+      this.importFinished = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      try {
+        task.update({}, true)
+        const { groups } = await discoverAudioImport(this.root, paths, task)
+        task.check()
+        const draft: AudioImportDraft = {
+          id: randomUUID(),
+          albumId,
+          albums: [...groups.values()].map((group) => {
+            const first = [...group.audio].sort((a, b) =>
+              a.localeCompare(b, 'ja', { numeric: true }),
+            )[0]
+            return {
+              title: (
+                target?.title ??
+                (group.fromDirectory
+                  ? path.basename(group.folder)
+                  : path.basename(first, path.extname(first)))
+              ).slice(0, 200),
+              source: group.fromDirectory ? path.basename(group.folder) : first,
+              fileCount: group.audio.size,
+            }
+          }),
+        }
+        this.audioImportDraft = {
+          draft,
+          token: this.token,
+          paths: [...paths],
+          folders: [...groups.keys()],
+        }
+        return draft
+      } catch (error) {
+        if (isImportAborted(error, task.signal)) return null
+        throw error
+      } finally {
+        this.importTask = null
+        this.importFinished = null
+        this.reportImport(null)
+        finish()
+      }
+    })
+  }
+
+  discardAudioImport(id: string): void {
+    if (this.audioImportDraft?.draft.id === id) this.audioImportDraft = null
+  }
+
+  async confirmAudioImport(
+    id: string,
+    names: string[],
+  ): Promise<LibrarySnapshot> {
+    const selected = this.audioImportDraft
+    if (!selected || selected.draft.id !== id || selected.token !== this.token)
+      throw new Error(
+        '取り込みの選択が無効になりました。もう一度選択してください。',
+      )
+    const parsed = importAlbumNamesSchema.safeParse(names)
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+    if (parsed.data.length !== selected.folders.length)
+      throw new Error('アルバム名の数が一致しません。')
+    this.audioImportDraft = null
+    return this.importAudio(
+      selected.paths,
+      selected.draft.albumId,
+      selected.draft.albumId === undefined
+        ? new Map(
+            selected.folders.map((folder, index) => [
+              folder,
+              parsed.data[index],
+            ]),
+          )
+        : undefined,
+    )
+  }
+
   async importAudio(
     selectedPaths: string[],
     albumId?: number,
+    albumNames?: Map<string, string>,
   ): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       const repository = this.requireRepository()
@@ -417,6 +522,7 @@ export class LibraryService {
           repository,
           target ?? undefined,
           task,
+          albumNames,
         )
         await prepared.publish()
         const existingPaths = new Set(repository.allFilePaths())

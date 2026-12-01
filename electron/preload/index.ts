@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BackupProgress } from '../../shared/backup'
 import type { ImportProgress } from '../../shared/import'
 import type { LibraryApi } from '../../shared/types'
@@ -6,6 +6,21 @@ import type { LibraryApi } from '../../shared/types'
 const api: LibraryApi = {
   initialize: () => ipcRenderer.invoke('library:initialize'),
   importAudio: () => ipcRenderer.invoke('library:import-audio'),
+  chooseAudioImport: () => ipcRenderer.invoke('library:choose-audio-import'),
+  prepareDroppedAudio: (files, albumId) => {
+    const paths = files.map((file) => webUtils.getPathForFile(file))
+    if (!paths.length || paths.some((file) => !file))
+      return Promise.reject(
+        new Error(
+          'Finderから音源ファイルまたはフォルダをドロップしてください。',
+        ),
+      )
+    return ipcRenderer.invoke('library:prepare-audio-import', paths, albumId)
+  },
+  confirmAudioImport: (id, names) =>
+    ipcRenderer.invoke('library:confirm-audio-import', id, names),
+  discardAudioImport: (id) =>
+    ipcRenderer.invoke('library:discard-audio-import', id),
   getImportProgress: () => ipcRenderer.invoke('library:import-progress'),
   cancelImport: (id) => ipcRenderer.invoke('library:cancel-import', id),
   onImportProgress: (listener) => {

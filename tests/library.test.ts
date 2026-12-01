@@ -77,6 +77,139 @@ function tone(): Buffer {
   return result
 }
 
+test('named import previews filenames without copying, persists names, separates albums and deduplicates repeats', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-named-import-'))
+  const source = path.join(workspace, 'source')
+  const service = new LibraryService()
+  try {
+    await mkdir(source)
+    const first = path.join(source, '01 Demo.wav')
+    const second = path.join(source, '02 Waltz.wav')
+    await writeFile(first, tone())
+    await writeFile(second, tone())
+    await mkdir(path.join(workspace, 'Library'))
+    await service.open(path.join(workspace, 'Library'))
+    let draft = (await service.prepareAudioImportDraft([second, first]))!
+    assert.deepEqual(draft.albums, [
+      { title: '01 Demo', source: '01 Demo.wav', fileCount: 2 },
+    ])
+    assert.equal(service.snapshot().albums.length, 0)
+    assert.equal(
+      (await readdir(service.snapshot().root)).some(
+        (name) =>
+          name !== 'library.sqlite' &&
+          name !== 'library.sqlite-shm' &&
+          name !== 'library.sqlite-wal',
+      ),
+      false,
+    )
+    await assert.rejects(
+      service.confirmAudioImport(draft.id, ['   ']),
+      /アルバム名/,
+    )
+    await assert.rejects(
+      service.confirmAudioImport(draft.id, ['one', 'two']),
+      /数が一致/,
+    )
+    let saved = await service.confirmAudioImport(draft.id, [
+      '  パーティ / デモ  ',
+    ])
+    assert.equal(saved.albums[0].title, 'パーティ / デモ')
+    assert.equal(saved.albums[0].tracks.length, 2)
+    assert.equal(saved.albums[0].tracks[0].title, '01 Demo')
+    await assert.rejects(
+      service.confirmAudioImport(draft.id, ['reuse']),
+      /無効/,
+    )
+    draft = (await service.prepareAudioImportDraft([second, first]))!
+    saved = await service.confirmAudioImport(draft.id, ['パーティ / デモ'])
+    assert.deepEqual(saved.importSummary, { imported: 0, skipped: 2 })
+    assert.equal(saved.albums.length, 1)
+    draft = (await service.prepareAudioImportDraft([first]))!
+    saved = await service.confirmAudioImport(draft.id, ['別のアルバム'])
+    assert.equal(saved.albums.length, 2)
+    const album = saved.albums.find((item) => item.title === '別のアルバム')!
+    draft = (await service.prepareAudioImportDraft([second], album.id))!
+    saved = await service.confirmAudioImport(
+      draft.id,
+      draft.albums.map((item) => item.title),
+    )
+    // Identical content is skipped when adding to an existing album.
+    assert.deepEqual(saved.importSummary, { imported: 0, skipped: 1 })
+    assert.equal(
+      saved.albums.find((item) => item.id === album.id)!.title,
+      '別のアルバム',
+    )
+    service.close()
+    saved = await service.open(path.join(workspace, 'Library'))
+    assert.equal(saved.albums.length, 2)
+    assert.deepEqual(await readFile(first), tone())
+    assert.deepEqual(await readFile(second), tone())
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('folder import naming, discarded/cancelled drafts, stale library tokens and unsupported sources', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-import-draft-'))
+  const source = path.join(workspace, 'source')
+  const service = new LibraryService()
+  try {
+    await mkdir(path.join(source, 'Waltz'), { recursive: true })
+    await mkdir(path.join(source, 'Rumba'))
+    await writeFile(path.join(source, 'Waltz', 'one.wav'), tone())
+    await writeFile(path.join(source, 'Rumba', 'two.wav'), tone())
+    const text = path.join(workspace, 'notes.txt')
+    await writeFile(text, 'keep this')
+    await mkdir(path.join(workspace, 'Library'))
+    await service.open(path.join(workspace, 'Library'))
+    let draft = (await service.prepareAudioImportDraft([source]))!
+    assert.deepEqual(draft.albums.map((item) => item.title).sort(), [
+      'Rumba',
+      'Waltz',
+    ])
+    service.discardAudioImport(draft.id)
+    await assert.rejects(
+      service.confirmAudioImport(draft.id, ['one', 'two']),
+      /無効/,
+    )
+    assert.equal(service.snapshot().albums.length, 0)
+    const unsubscribe = service.onImportProgress((progress) => {
+      if (progress?.canCancel) service.cancelImport(progress.id)
+    })
+    assert.equal(await service.prepareAudioImportDraft([source]), null)
+    unsubscribe()
+    assert.equal(service.getImportProgress(), null)
+    await assert.rejects(service.prepareAudioImportDraft([text]), /MP3/)
+    await assert.rejects(
+      service.prepareAudioImportDraft([service.snapshot().root]),
+      /保存先自身/,
+    )
+    draft = (await service.prepareAudioImportDraft([source]))!
+    const result = await service.confirmAudioImport(
+      draft.id,
+      draft.albums.map((item) => `${item.title} 練習`),
+    )
+    assert.deepEqual(result.albums.map((item) => item.title).sort(), [
+      'Rumba 練習',
+      'Waltz 練習',
+    ])
+    draft = (await service.prepareAudioImportDraft([source]))!
+    service.close()
+    await mkdir(path.join(workspace, 'OtherLibrary'))
+    await service.open(path.join(workspace, 'OtherLibrary'))
+    await assert.rejects(
+      service.confirmAudioImport(draft.id, ['one', 'two']),
+      /無効/,
+    )
+    assert.equal(await readFile(text, 'utf8'), 'keep this')
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('nested import, natural order, duplicate prevention, persistence, missing/recovery, relocation, preservation', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-library-'))
   const root = path.join(workspace, 'original')

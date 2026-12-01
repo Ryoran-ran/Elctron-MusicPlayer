@@ -68,6 +68,10 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
     ).toBeVisible()
     await chooseDirectory(app, source)
     await page.getByRole('button', { name: '音源を追加', exact: true }).click()
+    await page
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
     await expect(page.locator('.main-content')).toHaveAttribute(
       'aria-busy',
       'false',

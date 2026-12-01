@@ -190,6 +190,38 @@ export function registerIpc(
     return library.importAudio(result.filePaths)
   })
   handle('library:rescan', () => library.rescan())
+  handle('library:choose-audio-import', async () => {
+    await initialState
+    const result = await dialog.showOpenDialog(window, {
+      title: '音源ファイルまたはCDフォルダを取り込む',
+      properties: ['openFile', 'openDirectory', 'multiSelections'],
+      filters: [{ name: '音源', extensions: ['mp3', 'wav', 'm4a'] }],
+      buttonLabel: '選択する',
+    })
+    if (result.canceled || !result.filePaths.length) return null
+    return library.prepareAudioImportDraft(result.filePaths)
+  })
+  handle('library:prepare-audio-import', async (input, albumId) => {
+    await initialState
+    const paths = z
+      .array(z.string().min(1).max(32768))
+      .min(1)
+      .max(20000)
+      .parse(input)
+    return library.prepareAudioImportDraft(
+      paths,
+      albumId === undefined ? undefined : idSchema.parse(albumId),
+    )
+  })
+  handle('library:confirm-audio-import', (id, names) =>
+    library.confirmAudioImport(
+      z.uuid().parse(id),
+      z.array(z.string()).parse(names),
+    ),
+  )
+  handle('library:discard-audio-import', (id) =>
+    library.discardAudioImport(z.uuid().parse(id)),
+  )
   handle('playlist:save', (id, details) =>
     library.savePlaylist(
       id === null ? null : idSchema.parse(id),

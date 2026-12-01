@@ -35,6 +35,7 @@ async function chooseImport(
   app: ElectronApplication,
   page: Page,
   paths: string[],
+  confirm = true,
 ) {
   await app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = (async () => ({
@@ -43,6 +44,11 @@ async function chooseImport(
     })) as typeof dialog.showOpenDialog
   }, paths)
   await page.getByRole('button', { name: '音源を追加', exact: true }).click()
+  if (confirm)
+    await page
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
   await expect(page.locator('.main-content')).toHaveAttribute(
     'aria-busy',
     'false',
@@ -3451,6 +3457,10 @@ test('audio import reports byte and file progress, cancels atomically during cop
       .locator('.sidebar')
       .getByRole('button', { name: '音源を追加', exact: true })
       .click()
+    await page
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
     const panel = page.getByRole('region', {
       name: '音源の取り込み',
       exact: true,
@@ -3655,6 +3665,10 @@ test('audio import, automatic cover, image import/drop, validation, duplicate im
     await page
       .getByRole('button', { name: '音源を取り込む', exact: true })
       .click()
+    await page
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
     await expect(page.locator('.album-card')).toHaveCount(3)
     await expect(page.locator('.album-card img')).toHaveCount(1)
     expect(
@@ -3836,7 +3850,7 @@ test('audio import, automatic cover, image import/drop, validation, duplicate im
     await expect(
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
-    await chooseImport(app, page, [other])
+    await chooseImport(app, page, [other], false)
     await expect(page.getByRole('alert')).toContainText(
       '取り込める音源がありません',
     )
@@ -3919,7 +3933,7 @@ test('MP3 and M4A decode and seek in Electron', async () => {
       path.join(album, '01 tone.mp3'),
       path.join(album, '01 tone.m4a'),
     ])
-    await page.getByRole('button', { name: 'Format Check' }).click()
+    await page.getByRole('button', { name: '01 tone', exact: true }).click()
     for (const extension of ['mp3', 'm4a']) {
       await page
         .getByRole('button', {
@@ -3993,6 +4007,10 @@ test('development renderer loads with CSP and validated IPC', async () => {
     }, library)
     await page
       .getByRole('button', { name: '音源を取り込む', exact: true })
+      .click()
+    await page
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
       .click()
     await expect(page.locator('.album-card')).toHaveCount(3)
     await expect(page.getByRole('alert')).toHaveCount(0)
