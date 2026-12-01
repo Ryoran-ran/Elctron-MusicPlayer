@@ -15,6 +15,7 @@ import {
   queueSchema,
   playlistDetailsSchema,
   playlistQueueModeSchema,
+  groupDetailsSchema,
 } from '../../../shared/validation'
 import type { LibraryService } from '../services/library'
 import type { PreferenceStore } from '../services/preferences'
@@ -229,6 +230,15 @@ export function registerIpc(
     ),
   )
   handle('playlist:delete', (id) => library.deletePlaylist(idSchema.parse(id)))
+  handle('group:save', (id, details) => {
+    const parsed = groupDetailsSchema.safeParse(details)
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+    return library.saveGroup(
+      id === null ? null : idSchema.parse(id),
+      parsed.data,
+    )
+  })
+  handle('group:delete', (id) => library.deleteGroup(idSchema.parse(id)))
   handle('playlist:queue', (id, mode) =>
     library.queuePlaylist(
       idSchema.parse(id),

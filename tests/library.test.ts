@@ -27,6 +27,7 @@ import {
   coverAdjustmentSchema,
   queueSchema,
   playlistDetailsSchema,
+  groupDetailsSchema,
 } from '../shared/validation'
 import { PreferenceStore } from '../electron/main/services/preferences'
 import { prepareCover } from '../electron/main/services/images'
@@ -76,6 +77,176 @@ function tone(): Buffer {
   result.writeUInt32LE(44100, 40)
   return result
 }
+
+test('album groups share references, validate atomically, persist and leave albums, tags, playlists, queue and audio intact', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-groups-'))
+  const source = path.join(workspace, 'source')
+  const root = path.join(workspace, 'Library')
+  const service = new LibraryService()
+  try {
+    for (const folder of ['Waltz', 'Rumba']) {
+      await mkdir(path.join(source, folder), { recursive: true })
+      await writeFile(path.join(source, folder, '01.wav'), tone())
+    }
+    await prepareManagedLibrary(root, null)
+    await service.open(root)
+    let snapshot = await service.importAudio([source])
+    const [a, b] = snapshot.albums
+    await service.updateAlbum(a.id, {
+      title: a.title,
+      artist: '',
+      memo: 'keep',
+      tags: ['デモ'],
+    })
+    const queue = [{ id: randomUUID(), trackId: a.tracks[0].id }]
+    await service.saveQueue(queue)
+    snapshot = await service.savePlaylist(null, {
+      name: 'Playlist',
+      entries: queue,
+    })
+    const originalAlbums = snapshot.albums
+    const playlists = snapshot.playlists
+    snapshot = await service.saveGroup(null, {
+      name: ' ＰＡＲＴＹ　 ',
+      albumIds: [b.id, a.id],
+    })
+    const party = snapshot.groups[0]
+    assert.equal(party.name, 'PARTY')
+    assert.deepEqual(
+      party.albumIds,
+      [a.id, b.id].sort((x, y) => x - y),
+    )
+    snapshot = await service.saveGroup(null, {
+      name: 'レッスン',
+      albumIds: [a.id],
+    })
+    const lesson = snapshot.groups.find((group) => group.name === 'レッスン')!
+    const before = snapshot.groups
+    for (const [id, details] of [
+      [null, { name: 'party', albumIds: [] }],
+      [lesson.id, { name: 'party', albumIds: [] }],
+      [party.id, { name: 'invalid', albumIds: [a.id, 999999] }],
+      [party.id, { name: 'invalid', albumIds: [a.id, a.id] }],
+      [999999, { name: 'unknown', albumIds: [] }],
+    ] as const) {
+      await assert.rejects(
+        service.saveGroup(id, {
+          name: details.name,
+          albumIds: [...details.albumIds],
+        }),
+      )
+      assert.deepEqual(service.snapshot().groups, before)
+    }
+    for (const name of ['', '  ', 'a'.repeat(101), 'bad\0name'])
+      assert.equal(
+        groupDetailsSchema.safeParse({ name, albumIds: [] }).success,
+        false,
+      )
+    const db = new Database(path.join(root, 'library.sqlite'))
+    try {
+      db.exec(
+        `CREATE TRIGGER fail_group BEFORE INSERT ON album_group_members WHEN NEW.album_id = ${b.id} BEGIN SELECT RAISE(ABORT, 'group failure'); END`,
+      )
+      await assert.rejects(
+        service.saveGroup(party.id, {
+          name: 'Failed rename',
+          albumIds: [a.id, b.id],
+        }),
+        /group failure/,
+      )
+      assert.deepEqual(service.snapshot().groups, before)
+      db.exec('DROP TRIGGER fail_group')
+    } finally {
+      db.close()
+    }
+    snapshot = await service.saveGroup(party.id, {
+      name: 'パーティ',
+      albumIds: [b.id],
+    })
+    assert.deepEqual(
+      snapshot.groups.find((group) => group.id === lesson.id)!.albumIds,
+      [a.id],
+    )
+    assert.deepEqual(snapshot.albums, originalAlbums)
+    assert.deepEqual(snapshot.playlists, playlists)
+    assert.deepEqual(snapshot.queue, queue)
+    const savedGroups = snapshot.groups
+    service.close()
+    snapshot = await service.open(root)
+    assert.deepEqual(snapshot.groups, savedGroups)
+    snapshot = await service.importAudio([source])
+    assert.deepEqual(snapshot.groups, savedGroups)
+    snapshot = await service.deleteGroup(party.id)
+    assert.deepEqual(snapshot.groups, [lesson])
+    assert.deepEqual(snapshot.albums, originalAlbums)
+    assert.deepEqual(snapshot.playlists, playlists)
+    assert.deepEqual(snapshot.queue, queue)
+    await assert.rejects(service.deleteGroup(party.id), /見つかりません/)
+    assert.deepEqual(
+      await readFile(path.join(root, a.tracks[0].filePath)),
+      tone(),
+    )
+    assert.deepEqual(
+      await readFile(path.join(source, 'Waltz', '01.wav')),
+      tone(),
+    )
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('v8 to v9 migration adds empty groups while preserving library data and managed migration carries groups', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-groups-migration-'),
+  )
+  const root = path.join(workspace, 'legacy')
+  const service = new LibraryService()
+  try {
+    await mkdir(path.join(root, 'Album'), { recursive: true })
+    await writeFile(path.join(root, 'Album', '01.wav'), tone())
+    let snapshot = await service.open(root)
+    const album = snapshot.albums[0]
+    await service.updateAlbum(album.id, {
+      title: 'Saved album',
+      artist: 'Artist',
+      memo: 'Memo',
+      tags: ['デモ'],
+    })
+    const entries = [{ id: randomUUID(), trackId: album.tracks[0].id }]
+    await service.saveQueue(entries)
+    const before = await service.savePlaylist(null, {
+      name: 'Saved playlist',
+      entries,
+    })
+    service.close()
+    const db = new Database(path.join(root, 'library.sqlite'))
+    db.exec(
+      'DROP TABLE album_group_members; DROP TABLE album_groups; PRAGMA user_version = 8;',
+    )
+    db.close()
+    snapshot = await service.open(root)
+    assert.deepEqual(snapshot.groups, [])
+    assert.deepEqual(snapshot.albums, before.albums)
+    assert.deepEqual(snapshot.queue, before.queue)
+    assert.deepEqual(snapshot.playlists, before.playlists)
+    snapshot = await service.saveGroup(null, {
+      name: 'Saved group',
+      albumIds: [album.id],
+    })
+    service.close()
+    const managed = path.join(workspace, 'Managed')
+    await prepareManagedLibrary(managed, root)
+    const migrated = await service.open(managed)
+    assert.deepEqual(migrated.groups, snapshot.groups)
+    assert.deepEqual(migrated.albums, snapshot.albums)
+    assert.deepEqual(migrated.playlists, snapshot.playlists)
+    assert.deepEqual(migrated.queue, snapshot.queue)
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
 
 test('named import previews filenames without copying, persists names, separates albums and deduplicates repeats', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-named-import-'))
@@ -641,7 +812,7 @@ test('queue migration, persistence, rollback, missing files, metadata changes an
     assert.deepEqual(service.snapshot().queue, entries)
     const db = new Database(path.join(root, 'library.sqlite'))
     try {
-      assert.equal(db.pragma('user_version', { simple: true }), 8)
+      assert.equal(db.pragma('user_version', { simple: true }), 9)
       db.exec(
         "CREATE TRIGGER fail_queue BEFORE INSERT ON playback_queue WHEN NEW.position = 1 BEGIN SELECT RAISE(ABORT, 'queue failure'); END",
       )
@@ -976,7 +1147,7 @@ test('v6 playlist migration preserves queue and tags and rejects queue overflow 
     saved = await service.queuePlaylist(playlist.id, 'replace')
     assert.equal(saved.queue.length, MAX_QUEUE_LENGTH)
     const checked = new Database(path.join(root, 'library.sqlite'))
-    assert.equal(checked.pragma('user_version', { simple: true }), 8)
+    assert.equal(checked.pragma('user_version', { simple: true }), 9)
     assert.deepEqual(checked.pragma('foreign_key_check'), [])
     checked.close()
   } finally {
@@ -2279,7 +2450,7 @@ test('v7 cover rotation migration retains existing crop, tags, queue and playlis
     assert.deepEqual(await readFile(path.join(root, 'cover.png')), image)
     const db = new Database(path.join(root, 'library.sqlite'))
     try {
-      assert.equal(db.pragma('user_version', { simple: true }), 8)
+      assert.equal(db.pragma('user_version', { simple: true }), 9)
       assert.deepEqual(db.pragma('foreign_key_check'), [])
     } finally {
       db.close()
@@ -2319,7 +2490,7 @@ test('schema v3 upgrades to tags while preserving existing metadata and deleted 
     const restored = await service.restoreTrack(track.id)
     assert.equal(restored.albums[0].tracks[0].filePath, track.filePath)
     const db = new Database(path.join(workspace, 'library.sqlite'))
-    assert.equal(db.pragma('user_version', { simple: true }), 8)
+    assert.equal(db.pragma('user_version', { simple: true }), 9)
     assert.deepEqual(db.pragma('foreign_key_check'), [])
     db.close()
   } finally {

@@ -385,19 +385,22 @@ test('playlists save the queue, edit order and names, add tracks from menus, per
     await expect(rows()).toHaveCount(2)
     await panel.getByRole('button', { name: '曲を追加', exact: true }).click()
     let add = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
     await add
-      .getByRole('combobox', { name: '曲を探すアルバム', exact: true })
-      .selectOption(String(b.id))
+      .getByRole('region', { name: '曲を探すアルバム', exact: true })
+      .getByRole('button', { name: b.title, exact: true })
+      .click()
     await add
       .getByRole('checkbox', {
         name: `${b.tracks[0].title}（${b.title}）を選択`,
         exact: true,
       })
       .check()
-    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await add
+      .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
+      .click()
     await expect(rows()).toHaveCount(3)
     await expect(rows().nth(2)).toContainText(b.title)
     await panel
@@ -467,10 +470,12 @@ test('playlists save the queue, edit order and names, add tracks from menus, per
       '01 Original toneをプレイリストに追加',
     )
     add = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
-    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await add
+      .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
+      .click()
     await expect(
       panel.getByRole('heading', { name: '練習用', exact: true }),
     ).toBeVisible()
@@ -585,17 +590,19 @@ test('playlist creation from a track, playback replacement and live reservations
       '01 Original toneをプレイリストに追加',
     )
     let add = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
     await add
       .getByRole('textbox', { name: 'プレイリスト名', exact: true })
       .fill('デモ用')
-    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await add
+      .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
+      .click()
     let panel = page.getByRole('region', { name: 'プレイリスト', exact: true })
     await panel.getByRole('button', { name: '曲を追加', exact: true }).click()
     add = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
     await add
@@ -604,7 +611,9 @@ test('playlist creation from a track, playback replacement and live reservations
         exact: true,
       })
       .check()
-    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await add
+      .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
+      .click()
     await expect(panel.locator('.playlist-entries tbody > tr')).toHaveCount(2)
     await panel
       .getByRole('button', { name: '置き換えて再生', exact: true })
@@ -806,7 +815,7 @@ test('album-style playlist pages and bulk album selection preserve playback, sel
       .getByRole('button', { name: 'プレイリストに追加', exact: true })
       .click()
     let picker = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
     await expect(picker.getByRole('checkbox').first()).toBeChecked()
@@ -820,7 +829,7 @@ test('album-style playlist pages and bulk album selection preserve playback, sel
       .getByRole('button', { name: 'プレイリストに追加', exact: true })
       .click()
     picker = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
     await picker
@@ -830,7 +839,9 @@ test('album-style playlist pages and bulk album selection preserve playback, sel
       path: 'test-results/playlist-bulk-picker.png',
       fullPage: true,
     })
-    await picker.getByRole('button', { name: '追加する', exact: true }).click()
+    await picker
+      .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
+      .click()
     const panel = page.getByRole('region', {
       name: 'プレイリスト',
       exact: true,
@@ -852,26 +863,30 @@ test('album-style playlist pages and bulk album selection preserve playback, sel
     ).toHaveLength(0)
     await panel.getByRole('button', { name: '曲を追加', exact: true }).click()
     picker = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
     await expect(
-      picker.getByRole('button', { name: '追加する', exact: true }),
+      picker.getByRole('button', { name: /^\d+曲を追加$/, exact: true }),
     ).toBeDisabled()
     await picker
-      .getByRole('combobox', { name: '曲を探すアルバム', exact: true })
-      .selectOption(String(b.id))
+      .getByRole('region', { name: '曲を探すアルバム', exact: true })
+      .getByRole('button', { name: b.title, exact: true })
+      .click()
     await picker
       .getByRole('button', { name: '表示中の曲をすべて選択', exact: true })
       .click()
     await picker
-      .getByRole('combobox', { name: '曲を探すアルバム', exact: true })
-      .selectOption(String(c.id))
+      .getByRole('region', { name: '曲を探すアルバム', exact: true })
+      .getByRole('button', { name: c.title, exact: true })
+      .click()
     await picker
       .getByRole('button', { name: '表示中の曲をすべて選択', exact: true })
       .click()
     await expect(picker).toContainText('4曲を選択中')
-    await picker.getByRole('button', { name: '追加する', exact: true }).click()
+    await picker
+      .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
+      .click()
     await expect(panel.locator('.playlist-entries tbody > tr')).toHaveCount(6)
     expect((await readList()).entries.map((entry) => entry.trackId)).toEqual(
       [...a.tracks, ...b.tracks, ...c.tracks].map((track) => track.id),
@@ -1072,7 +1087,7 @@ test('playlist track menus share library actions and reservations while removal 
       .toEqual([bFile])
     await action(2, '予約曲をプレイリストに追加')
     const add = page.getByRole('dialog', {
-      name: 'プレイリストに曲を追加',
+      name: /に曲を追加$/,
       exact: true,
     })
     await add
@@ -1081,7 +1096,9 @@ test('playlist track menus share library actions and reservations while removal 
     await add
       .getByRole('textbox', { name: 'プレイリスト名', exact: true })
       .fill('予備用')
-    await add.getByRole('button', { name: '追加する', exact: true }).click()
+    await add
+      .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
+      .click()
     await expect(
       panel.getByRole('heading', { name: '予備用', exact: true }),
     ).toBeVisible()

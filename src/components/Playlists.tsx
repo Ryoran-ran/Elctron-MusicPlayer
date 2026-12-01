@@ -17,6 +17,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Search,
   Trash2,
   X,
 } from 'lucide-react'
@@ -618,12 +619,37 @@ export function PlaylistAddDialog({
   const [trackIds, setTrackIds] = useState<number[]>(initialTrackIds ?? [])
   const [albumId, setAlbumId] = useState(
     tracks.find(({ track }) => initialTrackIds?.includes(track.id))?.album.id ??
+      library.albums[0]?.id ??
       0,
   )
-  const visible = tracks.filter(({ album }) => !albumId || album.id === albumId)
-  const chosen = tracks.filter(
-    ({ track }) => trackIds.includes(track.id) && !track.missing,
+  const [query, setQuery] = useState('')
+  const terms = query
+    .normalize('NFKC')
+    .toLocaleLowerCase('ja')
+    .trim()
+    .split(/\s+/u)
+    .filter(Boolean)
+  const albums = library.albums.filter((album) => {
+    const title = album.title.normalize('NFKC').toLocaleLowerCase('ja')
+    return terms.every((term) => title.includes(term))
+  })
+  const matchingAlbumIds = new Set(albums.map((album) => album.id))
+  const visible = tracks.filter(
+    ({ album }) =>
+      matchingAlbumIds.has(album.id) && (!albumId || album.id === albumId),
   )
+  const selectedIds = new Set(trackIds)
+  const chosen = tracks.filter(
+    ({ track }) => selectedIds.has(track.id) && !track.missing,
+  )
+  const selectedCounts = new Map<number, number>()
+  for (const { album } of chosen)
+    selectedCounts.set(album.id, (selectedCounts.get(album.id) ?? 0) + 1)
+  const activeAlbum = albums.find((album) => album.id === albumId)
+  const fixedPlaylist =
+    initialTrackIds === undefined
+      ? library.playlists.find((item) => item.id === initialPlaylistId)
+      : undefined
   const [playlistId, setPlaylistId] = useState(
     initialPlaylistId ?? library.playlists[0]?.id ?? 0,
   )
@@ -661,136 +687,237 @@ export function PlaylistAddDialog({
   }
   return (
     <Modal
-      title="プレイリストに曲を追加"
+      title={
+        fixedPlaylist
+          ? `「${fixedPlaylist.name}」に曲を追加`
+          : 'プレイリストに曲を追加'
+      }
       busy={saving}
       onClose={onClose}
       className="playlist-add-dialog"
     >
-      <p className="editor-description">
-        アルバム内の曲を複数選んで、曲順にまとめて追加できます。同じ曲も複数回追加できます。
-      </p>
       {error && (
         <div className="notice" role="alert">
           {error}
         </div>
       )}
       <form onSubmit={(event) => void submit(event)}>
-        <fieldset disabled={saving}>
-          <label htmlFor="playlist-add-album">曲を探すアルバム</label>
-          <select
-            id="playlist-add-album"
-            value={albumId}
-            onChange={(event) => setAlbumId(Number(event.target.value))}
-          >
-            <option value={0}>すべてのアルバム</option>
-            {library.albums.map((album) => (
-              <option key={album.id} value={album.id}>
-                {album.title}
-              </option>
-            ))}
-          </select>
-          <div className="track-selection-tools">
-            <strong>{chosen.length}曲を選択中</strong>
-            <button
-              className="button secondary"
-              type="button"
-              onClick={() =>
-                setTrackIds((ids) => [
-                  ...new Set([
-                    ...ids,
-                    ...visible
-                      .filter(({ track }) => !track.missing)
-                      .map(({ track }) => track.id),
-                  ]),
-                ])
-              }
+        <fieldset className="playlist-picker-fields" disabled={saving}>
+          <div className="playlist-browser">
+            <section
+              className="playlist-albums-pane"
+              aria-label="曲を探すアルバム"
             >
-              表示中の曲をすべて選択
-            </button>
-            <button
-              className="button secondary"
-              type="button"
-              onClick={() => setTrackIds([])}
-            >
-              選択を解除
-            </button>
-          </div>
-          <div
-            className="playlist-track-picker"
-            role="group"
-            aria-label="追加する曲"
-          >
-            {visible.map(({ album, track }) => (
-              <label key={track.id} className="playlist-track-option">
+              <label htmlFor="playlist-album-search">アルバムを探す</label>
+              <div className="playlist-album-search">
+                <Search size={16} aria-hidden="true" />
                 <input
-                  type="checkbox"
-                  aria-label={`${track.title}（${album.title}）を選択`}
-                  checked={trackIds.includes(track.id) && !track.missing}
-                  disabled={track.missing}
-                  onChange={(event) =>
-                    setTrackIds((ids) =>
-                      event.target.checked
-                        ? [...ids, track.id]
-                        : ids.filter((id) => id !== track.id),
-                    )
-                  }
+                  id="playlist-album-search"
+                  type="search"
+                  aria-label="アルバム名を検索"
+                  placeholder="アルバム名で検索"
+                  value={query}
+                  autoComplete="off"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing)
+                      event.preventDefault()
+                  }}
+                  onChange={(event) => {
+                    setQuery(event.target.value)
+                    setAlbumId(0)
+                  }}
                 />
-                <span>
-                  <strong>{track.title}</strong>
-                  <small>
-                    {album.title}
-                    {track.missing ? ' · ファイルが見つかりません' : ''}
-                  </small>
-                </span>
-                <span>{formatTime(track.duration)}</span>
-              </label>
-            ))}
-            {!visible.length && (
-              <p className="empty-tracks">このアルバムには曲がありません。</p>
-            )}
+                {query && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="アルバム検索をクリア"
+                    onClick={() => {
+                      setQuery('')
+                      setAlbumId(0)
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <div className="playlist-album-picker">
+                <button
+                  type="button"
+                  className={`playlist-album-choice ${albumId === 0 ? 'active' : ''}`}
+                  aria-label="すべてのアルバム"
+                  aria-pressed={albumId === 0}
+                  onClick={() => setAlbumId(0)}
+                >
+                  <ListMusic size={22} />
+                  <span>
+                    <strong>すべてのアルバム</strong>
+                    <small>{albums.length}枚</small>
+                  </span>
+                </button>
+                {albums.map((album) => (
+                  <button
+                    key={album.id}
+                    type="button"
+                    className={`playlist-album-choice ${albumId === album.id ? 'active' : ''}`}
+                    aria-label={album.title}
+                    aria-pressed={albumId === album.id}
+                    onClick={() => setAlbumId(album.id)}
+                  >
+                    <Cover album={album} token={library.token} />
+                    <span>
+                      <strong title={album.title}>{album.title}</strong>
+                      <small>
+                        {album.tracks.length}曲
+                        {selectedCounts.has(album.id) && (
+                          <span className="playlist-album-selected">
+                            {' '}
+                            · {selectedCounts.get(album.id)}曲選択
+                          </span>
+                        )}
+                      </small>
+                    </span>
+                  </button>
+                ))}
+                {!albums.length && (
+                  <p className="empty-tracks">
+                    {query
+                      ? '一致するアルバムがありません。'
+                      : 'アルバムがありません。'}
+                  </p>
+                )}
+              </div>
+            </section>
+            <section className="playlist-tracks-pane" aria-label="曲を選択">
+              <h3 title={activeAlbum?.title}>
+                {activeAlbum?.title ?? (query ? '検索結果' : 'すべての曲')}
+              </h3>
+              <div className="track-selection-tools">
+                <span>{visible.length}曲</span>
+                <button
+                  className="button secondary"
+                  type="button"
+                  aria-label="表示中の曲をすべて選択"
+                  disabled={!visible.some(({ track }) => !track.missing)}
+                  onClick={() =>
+                    setTrackIds((ids) => [
+                      ...new Set([
+                        ...ids,
+                        ...visible
+                          .filter(({ track }) => !track.missing)
+                          .map(({ track }) => track.id),
+                      ]),
+                    ])
+                  }
+                >
+                  すべて選択
+                </button>
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={!chosen.length}
+                  onClick={() => setTrackIds([])}
+                >
+                  選択を解除
+                </button>
+              </div>
+              <div
+                className="playlist-track-picker"
+                role="group"
+                aria-label="追加する曲"
+              >
+                {visible.map(({ album, track }) => (
+                  <label key={track.id} className="playlist-track-option">
+                    <input
+                      type="checkbox"
+                      aria-label={`${track.title}（${album.title}）を選択`}
+                      checked={selectedIds.has(track.id) && !track.missing}
+                      disabled={track.missing}
+                      onChange={(event) =>
+                        setTrackIds((ids) =>
+                          event.target.checked
+                            ? [...new Set([...ids, track.id])]
+                            : ids.filter((id) => id !== track.id),
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>{track.title}</strong>
+                      <small>
+                        {album.title}
+                        {track.missing ? ' · ファイルが見つかりません' : ''}
+                      </small>
+                    </span>
+                    <span>{formatTime(track.duration)}</span>
+                  </label>
+                ))}
+                {!visible.length && (
+                  <p className="empty-tracks">
+                    {query && !albums.length
+                      ? 'アルバム名を変えて検索してください。'
+                      : 'このアルバムには曲がありません。'}
+                  </p>
+                )}
+              </div>
+            </section>
           </div>
-          <label htmlFor="playlist-add-target">追加先のプレイリスト</label>
-          <select
-            id="playlist-add-target"
-            value={playlistId}
-            onChange={(event) => setPlaylistId(Number(event.target.value))}
-          >
-            {library.playlists.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-            <option value={0}>新しいプレイリストを作成</option>
-          </select>
-          {!playlist && (
-            <>
-              <label htmlFor="playlist-add-name">プレイリスト名</label>
-              <input
-                id="playlist-add-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={100}
-                required
-                autoComplete="off"
-              />
-            </>
+          {!fixedPlaylist && (
+            <div className="playlist-target-fields">
+              <div>
+                <label htmlFor="playlist-add-target">
+                  追加先のプレイリスト
+                </label>
+                <select
+                  id="playlist-add-target"
+                  value={playlistId}
+                  onChange={(event) =>
+                    setPlaylistId(Number(event.target.value))
+                  }
+                >
+                  {library.playlists.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                  <option value={0}>新しいプレイリストを作成</option>
+                </select>
+              </div>
+              {!playlist && (
+                <div>
+                  <label htmlFor="playlist-add-name">プレイリスト名</label>
+                  <input
+                    id="playlist-add-name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    maxLength={100}
+                    required
+                    autoComplete="off"
+                  />
+                </div>
+              )}
+            </div>
           )}
         </fieldset>
-        <div className="editor-actions">
-          <button
-            className="button secondary"
-            type="button"
-            disabled={saving}
-            onClick={onClose}
-          >
-            キャンセル
-          </button>
-          <button
-            className="button primary"
-            disabled={saving || !chosen.length || (!playlist && !name.trim())}
-          >
-            追加する
-          </button>
+        <div className="playlist-add-footer">
+          <strong role="status" aria-live="polite">
+            {chosen.length}曲を選択中
+          </strong>
+          <div className="editor-actions">
+            <button
+              className="button secondary"
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+            >
+              キャンセル
+            </button>
+            <button
+              className="button primary"
+              disabled={saving || !chosen.length || (!playlist && !name.trim())}
+            >
+              {chosen.length}曲を追加
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

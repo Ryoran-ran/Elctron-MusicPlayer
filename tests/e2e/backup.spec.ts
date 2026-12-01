@@ -99,6 +99,10 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
         name: 'Saved playlist',
         entries,
       })
+      await window.libraryApi.saveGroup(null, {
+        name: 'Saved group',
+        albumIds: [a.id],
+      })
       library = await window.libraryApi.deleteTrack(a.tracks[1].id)
       return library
     })
@@ -115,6 +119,11 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
       .getByRole('combobox', { name: '再生モード', exact: true })
       .selectOption('repeat-track')
     const audioSource = await page.locator('audio').getAttribute('src')
+    await page
+      .locator('.sidebar')
+      .getByRole('button', { name: /^グループ/ })
+      .click()
+    await page.getByRole('button', { name: 'Saved group', exact: true }).click()
     await page
       .getByRole('button', { name: 'バックアップ', exact: true })
       .click()
@@ -206,9 +215,14 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
           tags: [],
         })
         await window.libraryApi.saveQueue([])
-        return window.libraryApi.savePlaylist(null, {
+        await window.libraryApi.savePlaylist(null, {
           name: 'New playlist',
           entries: [],
+        })
+        const snapshot = (await window.libraryApi.initialize()).library!
+        return window.libraryApi.saveGroup(snapshot.groups[0].id, {
+          name: 'Changed group',
+          albumIds: [],
         })
       },
       before.albums.find((a) => a.title === 'Saved album')!.id,
@@ -245,6 +259,7 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
     expect(recovered.albums).toEqual(before.albums)
     expect(recovered.queue).toEqual(before.queue)
     expect(recovered.playlists).toEqual(before.playlists)
+    expect(recovered.groups).toEqual(before.groups)
     expect(recovered.token).not.toBe(before.token)
     expect(
       await readFile(path.join(recovered.root, 'additional-data.bin')),
@@ -309,6 +324,10 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
       (await page.evaluate(() => window.libraryApi.initialize())).library!
         .playlists,
     ).toEqual(changed.playlists)
+    expect(
+      (await page.evaluate(() => window.libraryApi.initialize())).library!
+        .groups,
+    ).toEqual(changed.groups)
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })

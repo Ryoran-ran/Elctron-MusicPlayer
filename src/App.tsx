@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Disc3,
   FolderOpen,
+  Folder,
   Grid2X2,
   ImagePlus,
   Library,
@@ -38,6 +39,13 @@ import type { BackupProgress, RestoreResult } from '../shared/backup'
 import { ImportProgressPanel } from './components/ImportProgress'
 import { AudioDropZone } from './components/AudioDropZone'
 import { AudioImportDialog } from './components/AudioImportDialog'
+import {
+  GroupsView,
+  GroupEditor,
+  GroupDeletion,
+  type GroupEditorDraft,
+} from './components/Groups'
+import type { AlbumGroup, AlbumGroupDetails } from '../shared/groups'
 import type { AudioImportDraft, ImportProgress } from '../shared/import'
 import { Player, formatTime } from './components/Player'
 import { usePlayer } from './features/player/usePlayer'
@@ -100,6 +108,10 @@ export default function App() {
   const [showDeleted, setShowDeleted] = useState(false)
   const [showQueue, setShowQueue] = useState(false)
   const [showPlaylists, setShowPlaylists] = useState(false)
+  const [showGroups, setShowGroups] = useState(false)
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
+  const [groupDraft, setGroupDraft] = useState<GroupEditorDraft | null>(null)
+  const [deletingGroup, setDeletingGroup] = useState<AlbumGroup | null>(null)
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(
     null,
   )
@@ -136,6 +148,9 @@ export default function App() {
     library?.albums.find((album) => album.id === selectedId) ?? null
   const selectedPlaylist = library?.playlists.find(
     (item) => item.id === selectedPlaylistId,
+  )
+  const selectedGroup = library?.groups.find(
+    (group) => group.id === selectedGroupId,
   )
   const pickedTracks =
     selected?.tracks.filter(
@@ -217,6 +232,8 @@ export default function App() {
       'saveQueue',
       'savePlaylist',
       'deletePlaylist',
+      'saveGroup',
+      'deleteGroup',
       'queuePlaylist',
       'savePreferences',
     ]
@@ -303,9 +320,9 @@ export default function App() {
   ])
 
   useEffect(() => {
-    if (!selectedId && scrollRef.current)
+    if (!selectedId && !showGroups && scrollRef.current)
       scrollRef.current.scrollTop = shelfScroll.current
-  }, [selectedId, showPlaylists])
+  }, [selectedId, showPlaylists, showGroups])
 
   useEffect(() => {
     if (
@@ -323,6 +340,8 @@ export default function App() {
         clear()
         setTagFilters([])
         setSelectedId(null)
+        setSelectedGroupId(null)
+        setShowGroups(false)
         shelfScroll.current = 0
       }
       setLibrary(snapshot)
@@ -407,6 +426,10 @@ export default function App() {
     setLibrary(result.library)
     setSelectedId(null)
     setShowPlaylists(false)
+    setShowGroups(false)
+    setSelectedGroupId(null)
+    setGroupDraft(null)
+    setDeletingGroup(null)
     setSelectedPlaylistId(null)
     setTagFilters([])
     setSelectingTracks(false)
@@ -419,10 +442,12 @@ export default function App() {
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }
 
-  function openAlbum(album: Album) {
-    if (selectedId === null && !showPlaylists)
+  function openAlbum(album: Album, fromGroup = false) {
+    if (selectedId === null && !showPlaylists && !showGroups)
       shelfScroll.current = scrollRef.current?.scrollTop ?? 0
     setShowPlaylists(false)
+    setShowGroups(false)
+    if (!fromGroup) setSelectedGroupId(null)
     setSelectingTracks(false)
     setSelectedTrackIds([])
     setSelectedId(album.id)
@@ -430,9 +455,11 @@ export default function App() {
   }
 
   function openPlaylist(id: number | null) {
-    if (!showPlaylists && selectedId === null)
+    if (!showPlaylists && !showGroups && selectedId === null)
       shelfScroll.current = scrollRef.current?.scrollTop ?? 0
     setShowPlaylists(true)
+    setShowGroups(false)
+    setSelectedGroupId(null)
     setSelectedPlaylistId(id)
     setSelectingTracks(false)
     setSelectedTrackIds([])
@@ -441,9 +468,40 @@ export default function App() {
 
   function openShelf() {
     setShowPlaylists(false)
+    setShowGroups(false)
+    setSelectedGroupId(null)
     setSelectedId(null)
     setSelectingTracks(false)
     setSelectedTrackIds([])
+  }
+
+  function openGroup(id: number | null) {
+    if (selectedId === null && !showPlaylists && !showGroups)
+      shelfScroll.current = scrollRef.current?.scrollTop ?? 0
+    if (selectedGroupId !== id) setTagFilters([])
+    setShowGroups(true)
+    setShowPlaylists(false)
+    setSelectedGroupId(id)
+    setSelectedId(null)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  async function saveGroup(
+    id: number | null,
+    details: AlbumGroupDetails,
+  ): Promise<void> {
+    await commitChange(async () => {
+      const snapshot = await window.libraryApi.saveGroup(id, details)
+      if (id === null) {
+        const created = snapshot.groups.find(
+          (group) => group.name === details.name,
+        )
+        if (created) openGroup(created.id)
+      }
+      return snapshot
+    })
   }
 
   function openPlayingAlbum() {
@@ -701,8 +759,10 @@ export default function App() {
         </div>
         <div className="sidebar-section-label">マイライブラリ</div>
         <button
-          className={`nav-item ${!showPlaylists ? 'active' : ''}`}
-          aria-current={!showPlaylists ? 'page' : undefined}
+          className={`nav-item ${!showPlaylists && !showGroups && !selectedGroup ? 'active' : ''}`}
+          aria-current={
+            !showPlaylists && !showGroups && !selectedGroup ? 'page' : undefined
+          }
           onClick={openShelf}
         >
           <Library size={19} />
@@ -718,6 +778,16 @@ export default function App() {
           <ListMusic size={19} />
           <span>プレイリスト</span>
           <span className="nav-count">{library?.playlists?.length ?? 0}</span>
+        </button>
+        <button
+          className={`nav-item ${showGroups || selectedGroup ? 'active' : ''}`}
+          aria-current={showGroups || selectedGroup ? 'page' : undefined}
+          disabled={busy || !ready || !library}
+          onClick={() => openGroup(null)}
+        >
+          <Folder size={19} />
+          <span>グループ</span>
+          <span className="nav-count">{library?.groups.length ?? 0}</span>
         </button>
         <div className="sidebar-library">
           <span className="status-dot" />
@@ -763,7 +833,11 @@ export default function App() {
             <strong>
               {showPlaylists
                 ? (selectedPlaylist?.name ?? 'プレイリスト')
-                : (selected?.title ?? 'CD棚')}
+                : showGroups
+                  ? (selectedGroup?.name ?? 'グループ')
+                  : selectedGroup
+                    ? `${selectedGroup.name} / ${selected?.title ?? ''}`
+                    : (selected?.title ?? 'CD棚')}
             </strong>
           </div>
           <div className="topbar-actions">
@@ -833,7 +907,34 @@ export default function App() {
               )}
             </details>
           )}
-          {showPlaylists && library ? (
+          {showGroups && library ? (
+            <GroupsView
+              key={selectedGroupId ?? 'groups'}
+              library={library}
+              selectedId={selectedGroupId}
+              busy={busy || !ready}
+              tags={tagFilters}
+              onTags={setTagFilters}
+              onSelect={openGroup}
+              onOpenAlbum={(album) => openAlbum(album, true)}
+              onNew={() =>
+                setGroupDraft({
+                  id: null,
+                  details: { name: '', albumIds: [] },
+                  mode: 'create',
+                })
+              }
+              onEdit={(group, mode) =>
+                setGroupDraft({
+                  id: group.id,
+                  details: { name: group.name, albumIds: group.albumIds },
+                  mode,
+                })
+              }
+              onDelete={setDeletingGroup}
+              onSave={saveGroup}
+            />
+          ) : showPlaylists && library ? (
             <PlaylistView
               key={selectedPlaylistId ?? 'shelf'}
               library={library}
@@ -862,8 +963,14 @@ export default function App() {
             />
           ) : selected && library ? (
             <>
-              <button className="back-link" onClick={openShelf}>
-                <ArrowLeft size={16} /> CD棚に戻る
+              <button
+                className="back-link"
+                onClick={() =>
+                  selectedGroup ? openGroup(selectedGroup.id) : openShelf()
+                }
+              >
+                <ArrowLeft size={16} />{' '}
+                {selectedGroup ? 'グループに戻る' : 'CD棚に戻る'}
               </button>
               <section className="album-detail">
                 <div
@@ -1389,6 +1496,27 @@ export default function App() {
         </main>
       </div>
       <Player player={player} onOpenAlbum={openPlayingAlbum} />
+      {groupDraft && library && (
+        <GroupEditor
+          key={`${groupDraft.id ?? 'new'}:${groupDraft.mode}`}
+          draft={groupDraft}
+          library={library}
+          onSave={saveGroup}
+          onClose={() => setGroupDraft(null)}
+        />
+      )}
+      {deletingGroup && (
+        <GroupDeletion
+          group={deletingGroup}
+          onDelete={async () => {
+            await commitChange(() =>
+              window.libraryApi.deleteGroup(deletingGroup.id),
+            )
+            openGroup(null)
+          }}
+          onClose={() => setDeletingGroup(null)}
+        />
+      )}
       {showBackup && (
         <BackupPanel
           library={library}
@@ -1427,6 +1555,8 @@ export default function App() {
           onSave={async (id, details) => {
             await savePlaylist(id, details)
             setShowPlaylists(true)
+            setShowGroups(false)
+            setSelectedGroupId(null)
             setSelectingTracks(false)
             setSelectedTrackIds([])
             if (scrollRef.current) scrollRef.current.scrollTop = 0
@@ -1442,6 +1572,8 @@ export default function App() {
           onSave={async (id, details) => {
             await savePlaylist(id, details)
             setShowPlaylists(true)
+            setShowGroups(false)
+            setSelectedGroupId(null)
             setSelectingTracks(false)
             setSelectedTrackIds([])
             if (scrollRef.current) scrollRef.current.scrollTop = 0

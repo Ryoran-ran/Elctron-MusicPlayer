@@ -127,7 +127,9 @@ test('native file/folder drops name albums, add tracks to the chosen album, skip
     ).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await dropFiles(page, tracks, [additional])
-    await expect(page.getByRole('status')).toContainText('1曲は取り込み済み')
+    await expect(page.locator('.import-summary')).toContainText(
+      '1曲は取り込み済み',
+    )
     await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await dropFiles(

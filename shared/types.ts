@@ -4,6 +4,7 @@ import type { QueueEntry } from './queue'
 import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
 import type { AudioImportDraft, ImportProgress } from './import'
 import type { BackupInfo, BackupProgress, RestoreResult } from './backup'
+import type { AlbumGroup, AlbumGroupDetails } from './groups'
 
 export interface Track {
   id: number
@@ -53,6 +54,7 @@ export interface LibrarySnapshot {
   albums: Album[]
   queue: QueueEntry[]
   playlists: Playlist[]
+  groups: AlbumGroup[]
   warnings: string[]
   importSummary?: { imported: number; skipped: number; cancelled?: boolean }
 }
@@ -117,6 +119,11 @@ export interface LibraryApi {
     details: PlaylistDetails,
   ): Promise<LibrarySnapshot>
   deletePlaylist(id: number): Promise<LibrarySnapshot>
+  saveGroup(
+    id: number | null,
+    details: AlbumGroupDetails,
+  ): Promise<LibrarySnapshot>
+  deleteGroup(id: number): Promise<LibrarySnapshot>
   queuePlaylist(id: number, mode: PlaylistQueueMode): Promise<LibrarySnapshot>
   savePreferences(
     values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'> &

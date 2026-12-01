@@ -16,7 +16,7 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
-import { openDatabase } from '../database'
+import { DATABASE_VERSION, openDatabase } from '../database'
 import { LibraryRepository } from '../repositories/library'
 import { scanLibrary } from './scanner'
 import { copyAndHash, hashFile, exists } from './importer'
@@ -67,7 +67,7 @@ const manifestSchema = z
     version: z.literal(1),
     id: z.uuid(),
     createdAt: z.iso.datetime(),
-    schemaVersion: z.number().int().min(1).max(8),
+    schemaVersion: z.number().int().min(1).max(DATABASE_VERSION),
     albumCount: z.number().int().nonnegative(),
     trackCount: z.number().int().nonnegative(),
     deletedTrackCount: z.number().int().nonnegative(),
@@ -177,7 +177,7 @@ async function directory(input: string): Promise<string> {
 function checkDatabase(db: Database.Database): void {
   db.pragma('trusted_schema = OFF')
   const version = db.pragma('user_version', { simple: true }) as number
-  if (version < 1 || version > 8)
+  if (version < 1 || version > DATABASE_VERSION)
     throw new Error('対応していないバージョンのバックアップです。')
   if (
     db.pragma('quick_check', { simple: true }) !== 'ok' ||
@@ -596,6 +596,7 @@ export async function prepareBackupRestore(
       repository.list()
       repository.queue()
       repository.playlists()
+      repository.groups()
       db.pragma('wal_checkpoint(TRUNCATE)')
       db.close()
       db = null

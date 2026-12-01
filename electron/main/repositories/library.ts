@@ -17,6 +17,8 @@ import type {
 } from '../../../shared/playlists'
 import { normalizePlaylistName } from '../../../shared/playlists'
 import { randomUUID } from 'node:crypto'
+import type { AlbumGroup, AlbumGroupDetails } from '../../../shared/groups'
+import { normalizeGroupName } from '../../../shared/groups'
 
 export interface ImportSource {
   key: string
@@ -78,6 +80,79 @@ function mapTrack(t: TrackRow, tags: string[] = []): Track {
 
 export class LibraryRepository {
   constructor(private readonly db: Database.Database) {}
+
+  groups(): AlbumGroup[] {
+    const members = new Map<number, number[]>()
+    const rows = this.db
+      .prepare(
+        'SELECT group_id, album_id FROM album_group_members ORDER BY album_id',
+      )
+      .all() as { group_id: number; album_id: number }[]
+    for (const row of rows) {
+      const ids = members.get(row.group_id) ?? []
+      ids.push(row.album_id)
+      members.set(row.group_id, ids)
+    }
+    return (
+      this.db
+        .prepare(
+          'SELECT id, name FROM album_groups ORDER BY name COLLATE NOCASE, id',
+        )
+        .all() as { id: number; name: string }[]
+    ).map((group) => ({ ...group, albumIds: members.get(group.id) ?? [] }))
+  }
+
+  saveGroup(id: number | null, details: AlbumGroupDetails): void {
+    this.db.transaction(() => {
+      if (
+        id !== null &&
+        !this.db.prepare('SELECT id FROM album_groups WHERE id = ?').get(id)
+      )
+        throw new Error('グループが見つかりません。')
+      const key = normalizeGroupName(details.name).toLowerCase()
+      const duplicate = this.db
+        .prepare('SELECT id FROM album_groups WHERE name_key = ?')
+        .get(key) as { id: number } | undefined
+      if (duplicate && duplicate.id !== id)
+        throw new Error(
+          '同じ名前のグループがあります。別の名前を入力してください。',
+        )
+      const albums = new Set(
+        (
+          this.db.prepare('SELECT id FROM albums').all() as { id: number }[]
+        ).map((album) => album.id),
+      )
+      if (details.albumIds.some((albumId) => !albums.has(albumId)))
+        throw new Error('登録されていないアルバムは追加できません。')
+      const groupId =
+        id ??
+        Number(
+          this.db
+            .prepare('INSERT INTO album_groups (name, name_key) VALUES (?, ?)')
+            .run(details.name, key).lastInsertRowid,
+        )
+      if (id !== null)
+        this.db
+          .prepare(
+            'UPDATE album_groups SET name = ?, name_key = ? WHERE id = ?',
+          )
+          .run(details.name, key, id)
+      this.db
+        .prepare('DELETE FROM album_group_members WHERE group_id = ?')
+        .run(groupId)
+      const insert = this.db.prepare(
+        'INSERT INTO album_group_members (group_id, album_id) VALUES (?, ?)',
+      )
+      for (const albumId of details.albumIds) insert.run(groupId, albumId)
+    })()
+  }
+
+  deleteGroup(id: number): void {
+    if (
+      !this.db.prepare('DELETE FROM album_groups WHERE id = ?').run(id).changes
+    )
+      throw new Error('グループが見つかりません。')
+  }
 
   playlists(): Playlist[] {
     const entries = new Map<number, QueueEntry[]>()

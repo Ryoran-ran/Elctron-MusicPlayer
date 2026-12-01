@@ -10,6 +10,7 @@ import {
 import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
 import { MAX_QUEUE_LENGTH } from './queue'
 import { normalizePlaylistName } from './playlists'
+import { MAX_GROUP_ALBUMS, normalizeGroupName } from './groups'
 
 export const tagsSchema = z
   .array(
@@ -31,6 +32,30 @@ export const tagsSchema = z
   .transform(uniqueTags)
 
 export const idSchema = z.number().int().positive().safe()
+export const groupDetailsSchema = z
+  .object({
+    name: z
+      .string()
+      .transform(normalizeGroupName)
+      .pipe(
+        z
+          .string()
+          .min(1, 'グループ名を入力してください。')
+          .max(100, 'グループ名は100文字以内にしてください。')
+          .regex(/^[^\p{Cc}]+$/u, 'グループ名に制御文字は使えません。'),
+      ),
+    albumIds: z
+      .array(idSchema)
+      .max(
+        MAX_GROUP_ALBUMS,
+        `グループは${MAX_GROUP_ALBUMS}枚まで登録できます。`,
+      )
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        '同じアルバムを重複して登録できません。',
+      ),
+  })
+  .strict()
 export const importAlbumNamesSchema = z
   .array(
     z

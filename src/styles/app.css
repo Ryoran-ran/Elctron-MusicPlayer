@@ -425,6 +425,183 @@ svg {
   gap: 30px 23px;
   padding-bottom: 24px;
 }
+.group-heading h1 {
+  overflow-wrap: anywhere;
+}
+.group-album-card {
+  min-width: 0;
+  position: relative;
+}
+.group-album-card .album-card {
+  width: 100%;
+}
+.group-album-card > .track-menu-trigger {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: #fffffff0;
+  box-shadow: 0 2px 8px #211c3618;
+}
+.group-dialog {
+  width: min(640px, calc(100vw - 48px));
+}
+.group-dialog .editor-heading {
+  margin-bottom: 20px;
+}
+.group-picker-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.group-picker-toolbar strong {
+  margin-right: auto;
+}
+.group-picker-toolbar .button {
+  padding: 7px 10px;
+  font-size: 11px;
+}
+.group-album-picker {
+  max-height: min(38vh, 320px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.group-dialog .group-album-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.group-album-option:last-child {
+  border-bottom: 0;
+}
+.group-dialog .group-album-option input {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.group-album-option .cover {
+  width: 48px;
+  flex-shrink: 0;
+}
+.group-album-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.group-album-option strong,
+.group-album-option small {
+  display: block;
+}
+.group-album-option small {
+  color: #9394a4;
+  margin-top: 5px;
+}
+.group-album-option:has(input:checked) {
+  background: #f2eefb;
+}
+.album-editor.group-picker-dialog {
+  width: min(980px, calc(100vw - 48px));
+  height: min(700px, calc(100vh - 48px));
+  overflow: hidden;
+  padding: 24px;
+}
+.group-picker-dialog[open],
+.group-picker-dialog form,
+.album-editor .group-picker-fields,
+.group-picker-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.group-picker-dialog .editor-heading,
+.group-picker-dialog .notice {
+  flex-shrink: 0;
+}
+.group-picker-dialog .editor-heading .icon-button {
+  flex-shrink: 0;
+}
+.group-picker-dialog form,
+.album-editor .group-picker-fields {
+  flex: 1;
+}
+.group-picker-context {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.group-picker-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 22px;
+  flex: 1;
+  min-height: 0;
+}
+.group-picker-pane {
+  min-width: 0;
+}
+.group-picker-pane-heading {
+  min-height: 80px;
+  flex-shrink: 0;
+}
+.group-picker-pane-heading h3 {
+  font-size: 14px;
+  margin: 0 0 12px;
+}
+.group-picker-pane-heading p {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 0;
+}
+.group-picker-dialog .group-picker-toolbar {
+  justify-content: space-between;
+  flex-shrink: 0;
+  min-height: 32px;
+}
+.group-picker-dialog .group-album-picker {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.group-picker-dialog .group-album-option {
+  gap: 10px;
+  padding: 10px;
+  font-size: 12px;
+}
+.group-picker-dialog .group-album-option > span {
+  flex: 1;
+}
+.group-album-option > .icon-button {
+  flex-shrink: 0;
+}
+.group-selected-albums .group-album-option {
+  cursor: default;
+}
+.group-album-option .cover-placeholder {
+  padding: 0;
+  gap: 0;
+}
+.group-album-option .cover-placeholder > svg {
+  width: 26px;
+  height: 26px;
+}
+.group-album-option .cover-placeholder > span {
+  display: none;
+}
 .album-card {
   text-align: left;
   padding: 0;
@@ -1481,15 +1658,219 @@ svg {
   background: #f0ecfa;
 }
 .playlist-add-dialog {
-  width: min(620px, calc(100vw - 48px));
+  width: min(980px, calc(100vw - 48px));
+  height: min(700px, calc(100vh - 48px));
   padding: 24px;
+  overflow: hidden;
+}
+.playlist-add-dialog[open],
+.playlist-add-dialog form,
+.album-editor .playlist-picker-fields,
+.playlist-albums-pane,
+.playlist-tracks-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.playlist-add-dialog .editor-heading {
+  flex-shrink: 0;
+  margin-bottom: 20px;
+}
+.playlist-add-dialog .editor-heading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.playlist-add-dialog .editor-heading .icon-button {
+  flex-shrink: 0;
+}
+.playlist-add-dialog .notice {
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+.playlist-add-dialog form,
+.album-editor .playlist-picker-fields {
+  flex: 1;
+}
+.playlist-browser {
+  display: grid;
+  grid-template-columns: minmax(220px, 30%) minmax(0, 1fr);
+  gap: 22px;
+  flex: 1;
+  min-height: 0;
+}
+.playlist-albums-pane,
+.playlist-tracks-pane {
+  min-width: 0;
+}
+.playlist-album-search,
+.group-album-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0 10px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.playlist-album-search:focus-within,
+.group-album-search:focus-within {
+  border-color: var(--accent);
+}
+.playlist-album-search > svg,
+.group-album-search > svg {
+  flex-shrink: 0;
+}
+.album-editor .playlist-album-search input,
+.album-editor .group-album-search input {
+  min-width: 0;
+  margin: 0;
+  padding: 9px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+.playlist-album-search input::-webkit-search-cancel-button,
+.group-album-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.playlist-album-search .icon-button,
+.group-album-search .icon-button {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+}
+.playlist-album-picker {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.playlist-album-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border-radius: 6px;
+  text-align: left;
+}
+.playlist-album-choice:hover:not(:disabled),
+.playlist-album-choice.active {
+  background: #f0ecfa;
+  color: var(--accent);
+}
+.playlist-album-choice .cover {
+  width: 40px;
+  flex-shrink: 0;
+}
+.playlist-album-choice .cover-placeholder {
+  padding: 0;
+  gap: 0;
+}
+.playlist-album-choice .cover-placeholder > svg {
+  width: 24px;
+  height: 24px;
+}
+.playlist-album-choice .cover-placeholder > span {
+  display: none;
+}
+.playlist-album-choice > span {
+  min-width: 0;
+}
+.playlist-album-choice strong {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.playlist-album-choice small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 5px;
+}
+.playlist-album-selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+.playlist-tracks-pane h3 {
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.playlist-tracks-pane .track-selection-tools {
+  margin: 0 0 12px;
+  flex-shrink: 0;
+}
+.playlist-tracks-pane .track-selection-tools > span {
+  margin-right: auto;
+  color: var(--muted);
+}
+.playlist-target-fields {
+  display: flex;
+  gap: 16px;
+  flex-shrink: 0;
+  padding-top: 16px;
+}
+.playlist-target-fields > div {
+  flex: 1;
+  min-width: 0;
+}
+.playlist-target-fields label {
+  display: block;
+}
+.playlist-target-fields select {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  line-height: 1.7;
+}
+.album-editor .playlist-target-fields input {
+  margin: 0;
+}
+.playlist-add-footer,
+.group-picker-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.playlist-add-footer > strong,
+.group-picker-footer > strong {
+  font-size: 13px;
+  color: var(--accent);
+}
+.playlist-add-footer .editor-actions,
+.group-picker-footer .editor-actions {
+  margin: 0;
 }
 .playlist-track-picker {
-  max-height: 190px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 7px;
-  margin: 10px 0 18px;
 }
 .album-editor .playlist-track-option {
   display: flex;

@@ -1,11 +1,13 @@
 import Database from 'better-sqlite3'
 
+export const DATABASE_VERSION = 9
+
 export function openDatabase(file: string): Database.Database {
   const db = new Database(file)
   try {
     db.pragma('foreign_keys = ON')
     const version = db.pragma('user_version', { simple: true }) as number
-    if (version > 8)
+    if (version > DATABASE_VERSION)
       throw new Error(
         'このライブラリは新しいバージョンのアプリで作成されています。',
       )
@@ -157,6 +159,22 @@ export function openDatabase(file: string): Database.Database {
             'ALTER TABLE albums ADD COLUMN cover_rotation REAL NOT NULL DEFAULT 0 CHECK (cover_rotation BETWEEN -180 AND 180)',
           )
         db.pragma('user_version = 8')
+      })()
+    }
+    if (version < 9) {
+      db.transaction(() => {
+        db.exec(`CREATE TABLE IF NOT EXISTS album_groups (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          name_key TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS album_group_members (
+          group_id INTEGER NOT NULL REFERENCES album_groups(id) ON DELETE CASCADE,
+          album_id INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+          PRIMARY KEY (group_id, album_id)
+        );
+        CREATE INDEX IF NOT EXISTS album_group_members_album ON album_group_members(album_id);
+        PRAGMA user_version = 9;`)
       })()
     }
     db.pragma('journal_mode = WAL')

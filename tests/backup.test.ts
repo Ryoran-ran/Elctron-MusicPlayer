@@ -14,10 +14,12 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
+import Database from 'better-sqlite3'
 import { LibraryService } from '../electron/main/services/library'
 import { prepareManagedLibrary } from '../electron/main/services/managed-library'
 import {
   BACKUP_MANIFEST,
+  createLibraryBackup,
   BackupTask,
   prepareBackupRestore,
   prepareRecovery,
@@ -61,6 +63,54 @@ async function setup() {
   return { workspace, root, source, backups, service }
 }
 
+test('restoring an older v8 backup migrates groups, retains previous data and preserves the source backup', async () => {
+  const { workspace, root, backups, service } = await setup()
+  try {
+    const before = service.snapshot()
+    service.close()
+    const db = new Database(path.join(root, 'library.sqlite'))
+    let backup: Awaited<ReturnType<typeof createLibraryBackup>>
+    try {
+      db.exec(
+        'DROP TABLE album_group_members; DROP TABLE album_groups; PRAGMA user_version = 8;',
+      )
+      backup = await createLibraryBackup(
+        root,
+        db,
+        backups,
+        new BackupTask('backup', () => {}),
+      )
+    } finally {
+      db.close()
+    }
+    const savedHash = await hashFile(path.join(backup.path, 'library.sqlite'))
+    await service.open(root)
+    await service.saveGroup(null, {
+      name: 'After backup',
+      albumIds: [before.albums[0].id],
+    })
+    const preview = (await service.inspectBackup(backup.path))!
+    const restored = (await service.restoreBackup(preview.id))!
+    assert.deepEqual(restored.library.groups, [])
+    assert.deepEqual(restored.library.albums, before.albums)
+    assert.equal(
+      await hashFile(path.join(backup.path, 'library.sqlite')),
+      savedHash,
+    )
+    const savedDb = new Database(path.join(backup.path, 'library.sqlite'), {
+      readonly: true,
+    })
+    try {
+      assert.equal(savedDb.pragma('user_version', { simple: true }), 8)
+    } finally {
+      savedDb.close()
+    }
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('full backup restores audio, covers, crop, metadata, deleted/missing tracks, tags, queue, playlists and import history, retaining a usable recovery backup', async () => {
   const { workspace, root, source, backups, service } = await setup()
   try {
@@ -96,6 +146,8 @@ test('full backup restores audio, covers, crop, metadata, deleted/missing tracks
       trackId: track.id,
     }))
     await service.savePlaylist(null, { name: 'Saved playlist', entries })
+    await service.saveGroup(null, { name: 'Saved group', albumIds: [album.id] })
+    await service.saveGroup(null, { name: 'Empty group', albumIds: [] })
     await service.saveQueue([entries[0], entries[2]])
     await service.deleteTrack(deleted.id)
     await rm(path.join(root, missing.filePath))
@@ -129,6 +181,10 @@ test('full backup restores audio, covers, crop, metadata, deleted/missing tracks
       tags: [],
     })
     await service.saveQueue([])
+    await service.saveGroup(
+      before.groups.find((group) => group.name === 'Saved group')!.id,
+      { name: 'Changed group', albumIds: [] },
+    )
     await service.savePlaylist(before.playlists[0].id, {
       name: 'Changed playlist',
       entries: [],
@@ -149,6 +205,7 @@ test('full backup restores audio, covers, crop, metadata, deleted/missing tracks
     assert.deepEqual(restored.library.albums, before.albums)
     assert.deepEqual(restored.library.queue, before.queue)
     assert.deepEqual(restored.library.playlists, before.playlists)
+    assert.deepEqual(restored.library.groups, before.groups)
     assert.equal(restored.recovery.isBackup, true)
     assert.equal(
       await readFile(path.join(root, 'notes.txt'), 'utf8'),
@@ -189,6 +246,7 @@ test('full backup restores audio, covers, crop, metadata, deleted/missing tracks
     assert.deepEqual(undone.library.albums, changed.albums)
     assert.deepEqual(undone.library.queue, changed.queue)
     assert.deepEqual(undone.library.playlists, changed.playlists)
+    assert.deepEqual(undone.library.groups, changed.groups)
     assert.equal(
       await readFile(path.join(root, 'notes.txt'), 'utf8'),
       'new version',
@@ -196,6 +254,7 @@ test('full backup restores audio, covers, crop, metadata, deleted/missing tracks
     service.close()
     saved = await service.open(root)
     assert.deepEqual(saved.playlists, changed.playlists)
+    assert.deepEqual(saved.groups, changed.groups)
     const originalBackup = (await service.inspectBackup(backup.path))!
     await service.restoreBackup(originalBackup.id)
     // Re-import restores the formerly missing copy and keeps original IDs and edits.

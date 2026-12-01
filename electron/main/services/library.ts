@@ -41,6 +41,7 @@ import {
   playlistDetailsSchema,
   playlistQueueModeSchema,
   importAlbumNamesSchema,
+  groupDetailsSchema,
 } from '../../../shared/validation'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
@@ -49,6 +50,7 @@ import type {
   PlaylistDetails,
   PlaylistQueueMode,
 } from '../../../shared/playlists'
+import type { AlbumGroupDetails } from '../../../shared/groups'
 
 export class LibraryService {
   private db: Database.Database | null = null
@@ -351,6 +353,28 @@ export class LibraryService {
     })
   }
 
+  saveGroup(
+    id: number | null,
+    details: AlbumGroupDetails,
+  ): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      const parsed = groupDetailsSchema.safeParse(details)
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+      this.requireRepository().saveGroup(
+        id === null ? null : idSchema.parse(id),
+        parsed.data,
+      )
+      return this.snapshot()
+    })
+  }
+
+  deleteGroup(id: number): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().deleteGroup(idSchema.parse(id))
+      return this.snapshot()
+    })
+  }
+
   queuePlaylist(id: number, mode: PlaylistQueueMode): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       this.requireRepository().queuePlaylist(
@@ -623,6 +647,7 @@ export class LibraryService {
       albums,
       queue: this.requireRepository().queue(),
       playlists: this.requireRepository().playlists(),
+      groups: this.requireRepository().groups(),
       warnings: [
         ...this.warnings,
         ...(missing

@@ -61,6 +61,8 @@ const api: LibraryApi = {
   savePlaylist: (id, details) =>
     ipcRenderer.invoke('playlist:save', id, details),
   deletePlaylist: (id) => ipcRenderer.invoke('playlist:delete', id),
+  saveGroup: (id, details) => ipcRenderer.invoke('group:save', id, details),
+  deleteGroup: (id) => ipcRenderer.invoke('group:delete', id),
   queuePlaylist: (id, mode) => ipcRenderer.invoke('playlist:queue', id, mode),
   chooseCover: (id) => ipcRenderer.invoke('cover:choose', id),
   importCover: (id, bytes) => ipcRenderer.invoke('cover:import', id, bytes),
