@@ -15,6 +15,7 @@ import {
 import { errorMessage } from '../utils/errors'
 
 type Target = { id: string; edge: 'before' | 'after' }
+type Movement = { id: string; targetId: string; edge: 'before' | 'after' }
 interface Gesture {
   id: string
   order: string[]
@@ -37,17 +38,19 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
     )
       return parent
   }
-  return null
+  return document.scrollingElement as HTMLElement | null
 }
 
 export function useTrackReorder({
   entries,
   disabled,
   onSave,
+  holdDelay = 0,
 }: {
   entries: readonly QueueEntry[]
   disabled: boolean
-  onSave: (entries: QueueEntry[]) => Promise<void>
+  onSave: (entries: QueueEntry[], movement: Movement) => Promise<void>
+  holdDelay?: number
 }) {
   const container = useRef<HTMLElement | null>(null)
   const active = useRef<Gesture | null>(null)
@@ -56,12 +59,15 @@ export function useTrackReorder({
   const latest = useRef({ entries, disabled, onSave })
   latest.current = { entries, disabled, onSave }
   const pending = useRef(false)
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [hover, setHover] = useState<Target | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   const release = useCallback(() => {
+    if (holdTimer.current) clearTimeout(holdTimer.current)
+    holdTimer.current = null
     const gesture = active.current
     active.current = null
     if (gesture?.element.hasPointerCapture(gesture.pointerId))
@@ -99,7 +105,7 @@ export function useTrackReorder({
     target.current = next
     setHover(next)
   }, [])
-  const save = useCallback(async (next: QueueEntry[]) => {
+  const save = useCallback(async (next: QueueEntry[], movement: Movement) => {
     if (
       pending.current ||
       latest.current.disabled ||
@@ -111,7 +117,7 @@ export function useTrackReorder({
     pending.current = true
     setError(null)
     try {
-      await latest.current.onSave(next)
+      await latest.current.onSave(next, movement)
       setMessage('曲の順番を保存しました。')
     } catch (failure) {
       setError(errorMessage(failure))
@@ -121,7 +127,19 @@ export function useTrackReorder({
     }
   }, [])
 
-  useEffect(() => release, [release])
+  useEffect(() => {
+    const blur = () => {
+      if (active.current) finish(true)
+    }
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('blur', blur)
+      release()
+    }
+  }, [finish, release])
+  useEffect(() => {
+    if (disabled && active.current) finish(true)
+  }, [disabled, finish])
   useEffect(() => {
     if (!dragging) return
     let frame = 0
@@ -142,7 +160,10 @@ export function useTrackReorder({
       const element = container.current
       const scroll = element && scrollParent(element)
       if (scroll) {
-        const bounds = scroll.getBoundingClientRect()
+        const bounds =
+          scroll === document.scrollingElement
+            ? { left: 0, right: innerWidth, top: 0, bottom: innerHeight }
+            : scroll.getBoundingClientRect()
         const { x, y } = point.current
         if (
           x >= bounds.left &&
@@ -203,6 +224,17 @@ export function useTrackReorder({
             started: false,
           }
           point.current = { x: event.clientX, y: event.clientY }
+          if (holdDelay > 0) {
+            const gesture = active.current
+            holdTimer.current = setTimeout(() => {
+              holdTimer.current = null
+              if (active.current !== gesture || latest.current.disabled) return
+              gesture.started = true
+              setDragging(id)
+              setError(null)
+              setMessage('曲を移動できます。移動先で離すと順番を保存します。')
+            }, holdDelay)
+          }
         },
         onPointerMove(event: PointerEvent<HTMLButtonElement>) {
           const gesture = active.current
@@ -213,6 +245,16 @@ export function useTrackReorder({
           }
           point.current = { x: event.clientX, y: event.clientY }
           if (!gesture.started) {
+            if (holdDelay > 0) {
+              if (
+                Math.hypot(
+                  event.clientX - gesture.x,
+                  event.clientY - gesture.y,
+                ) > 8
+              )
+                finish(true)
+              return
+            }
             if (
               Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) <
               5
@@ -254,6 +296,11 @@ export function useTrackReorder({
               destination.id,
               destination.edge,
             ),
+            {
+              id: gesture.id,
+              targetId: destination.id,
+              edge: destination.edge,
+            },
           )
         },
         onPointerCancel: () => finish(true),
@@ -263,8 +310,16 @@ export function useTrackReorder({
         onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
           if (disabled || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
           event.preventDefault()
+          const index = entries.findIndex((entry) => entry.id === id)
+          const next = entries[index + (event.key === 'ArrowUp' ? -1 : 1)]
+          if (!next) return
           void save(
             moveQueueEntry(entries, id, event.key === 'ArrowUp' ? -1 : 1),
+            {
+              id,
+              targetId: next.id,
+              edge: event.key === 'ArrowUp' ? 'before' : 'after',
+            },
           )
         },
       }

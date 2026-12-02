@@ -19,7 +19,8 @@
     "postinstall": "node scripts/setup.mjs",
     "test": "node scripts/test.mjs",
     "test:e2e": "npm run build && playwright test",
-    "fixtures": "node scripts/create-fixtures.mjs"
+    "fixtures": "node scripts/create-fixtures.mjs",
+    "icons": "node scripts/create-icons.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

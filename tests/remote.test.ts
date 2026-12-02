@@ -10,11 +10,13 @@ import {
   type RemotePlayback,
 } from '../shared/remote'
 import type { LibrarySnapshot } from '../shared/types'
+import sharp from 'sharp'
 import { DEFAULT_COVER_ADJUSTMENT } from '../shared/cover'
 
 const player: RemotePlayback = {
   ready: true,
   trackId: 1,
+  queueEntryId: null,
   playing: true,
   position: 7,
   duration: 60,
@@ -25,6 +27,16 @@ const player: RemotePlayback = {
   canPrevious: false,
   canNext: true,
   selectOnly: false,
+  settings: {
+    mode: 'continuous',
+    selectOnly: false,
+    startDelay: 0,
+    trackGap: 0,
+    startDelayEnabled: false,
+    trackGapEnabled: false,
+    fadeOutEnabled: false,
+    fadeOutAfter: 120,
+  },
   waiting: null,
   fading: false,
   reservation: null,
@@ -67,6 +79,7 @@ const library: LibrarySnapshot = {
 }
 async function setup(
   command?: (request: RemoteRequest, server: RemoteServer) => void,
+  withCover = false,
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-remote-server-'))
   await writeFile(
@@ -75,11 +88,32 @@ async function setup(
   )
   await mkdir(path.join(root, 'assets'))
   await writeFile(path.join(root, 'assets', 'remote-test.js'), '/* remote */')
+  const snapshot = structuredClone(library)
+  if (withCover) {
+    snapshot.albums[0].coverPath = 'PRIVATE_cover-one.png'
+    await writeFile(
+      path.join(root, 'PRIVATE_cover-one.png'),
+      await sharp({
+        create: {
+          width: 1000,
+          height: 800,
+          channels: 3,
+          background: '#6650a3',
+        },
+      })
+        .png()
+        .toBuffer(),
+    )
+  }
   const make = () => {
     const instance = new RemoteServer({
       staticRoot: root,
       storagePath: path.join(root, 'remote-devices.json'),
-      library: () => library,
+      library: () => snapshot,
+      coverPath: async (_id, expected, token) => {
+        assert.equal(token, snapshot.token)
+        return path.join(root, expected)
+      },
       addresses: () => [{ label: 'Test Wi-Fi', address: '127.0.0.1' }],
       command: (request) =>
         command
@@ -94,6 +128,7 @@ async function setup(
   return {
     root,
     server,
+    snapshot,
     make,
     cleanup: async () => {
       await server.close()
@@ -343,8 +378,23 @@ test('live state and ownership events reach spectators, reconnect keeps ownershi
 
 test('remote endpoints validate names, commands, origins and static paths and never forward unauthorized actions', async () => {
   const requests: RemoteRequest[] = []
-  const { server, cleanup } = await setup((request) => requests.push(request))
+  const { root, server, cleanup } = await setup((request) =>
+    requests.push(request),
+  )
   try {
+    const png = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: '#6d5bd0' },
+    })
+      .png()
+      .toBuffer()
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="12" fill="#6d5bd0"/></svg>'
+    await writeFile(path.join(root, 'assets', 'icon-test.png'), png)
+    await writeFile(path.join(root, 'assets', 'icon-test.svg'), svg)
+    await writeFile(
+      path.join(root, 'assets', 'private.wav'),
+      'not a public asset',
+    )
     const { base, token } = await start(server)
     for (const name of ['', ' '.repeat(3), 'A'.repeat(41)])
       assert.equal(
@@ -402,10 +452,20 @@ test('remote endpoints validate names, commands, origins and static paths and ne
       '/assets/../../package.json',
       '/assets/%2e%2e%2fpackage.json',
       '/src/App.tsx',
+      '/assets/private.wav',
+      '/assets/%2e%2e%2fprivate.png',
     ])
       assert.equal((await fetch(base + file)).status, 404)
     assert.equal((await fetch(base + '/')).status, 200)
     assert.equal((await fetch(base + '/assets/remote-test.js')).status, 200)
+    const pngResponse = await fetch(base + '/assets/icon-test.png')
+    assert.equal(pngResponse.status, 200)
+    assert.equal(pngResponse.headers.get('content-type'), 'image/png')
+    assert.deepEqual(Buffer.from(await pngResponse.arrayBuffer()), png)
+    const svgResponse = await fetch(base + '/assets/icon-test.svg')
+    assert.equal(svgResponse.status, 200)
+    assert.equal(svgResponse.headers.get('content-type'), 'image/svg+xml')
+    assert.equal(await svgResponse.text(), svg)
     server.publish({ ...player, ready: false })
     assert.equal(
       (await post(base, '/api/command', { type: 'toggle' }, cookie)).status,
@@ -416,6 +476,76 @@ test('remote endpoints validate names, commands, origins and static paths and ne
       remoteCommandSchema.safeParse({ type: 'playTrack', trackId: 1 }).success,
       true,
     )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('queue editing commands validate occurrence IDs and require the current ownership before forwarding', async () => {
+  const requests: RemoteRequest[] = []
+  const { server, cleanup } = await setup((request, instance) => {
+    requests.push(request)
+    instance.complete({ id: request.id })
+  })
+  try {
+    const { base, token } = await start(server)
+    const cookie = await pair(base, token)
+    const id = crypto.randomUUID()
+    const targetId = crypto.randomUUID()
+    const commands = [
+      { type: 'moveQueue', entryId: id, direction: -1 },
+      { type: 'moveQueue', entryId: id, direction: 1 },
+      { type: 'reorderQueue', entryId: id, targetId, edge: 'after' },
+      { type: 'removeQueue', entryId: id, stopCurrent: false },
+      { type: 'removeQueue', entryId: id, stopCurrent: true },
+      { type: 'clearQueue' },
+    ]
+    for (const command of commands)
+      assert.equal(
+        (await post(base, '/api/command', command, cookie)).status,
+        409,
+      )
+    await claim(base, cookie)
+    for (const command of commands)
+      assert.equal(
+        (await post(base, '/api/command', command, cookie)).status,
+        200,
+      )
+    assert.deepEqual(
+      requests.map((request) => request.command),
+      commands,
+    )
+    for (const invalid of [
+      { type: 'moveQueue', entryId: id, direction: 0 },
+      { type: 'moveQueue', entryId: 'bad', direction: 1 },
+      { type: 'removeQueue', entryId: id },
+      { type: 'removeQueue', entryId: id, stopCurrent: 'yes' },
+      {
+        type: 'reorderQueue',
+        entryId: id,
+        targetId: '../private',
+        edge: 'after',
+      },
+      { type: 'reorderQueue', entryId: id, targetId, edge: 'middle' },
+      { type: 'clearQueue', trackIds: [1] },
+    ])
+      assert.equal(
+        (await post(base, '/api/command', invalid, cookie)).status,
+        400,
+      )
+    const other = await pair(base, (await start(server)).token, '閲覧用')
+    for (const command of commands)
+      assert.equal(
+        (await post(base, '/api/command', command, other)).status,
+        409,
+      )
+    server.disconnect()
+    for (const command of commands)
+      assert.equal(
+        (await post(base, '/api/command', command, cookie)).status,
+        409,
+      )
+    assert.equal(requests.length, commands.length)
   } finally {
     await cleanup()
   }
@@ -710,6 +840,151 @@ test('takeover confirmation is bound to the displayed ownership, rejecting chang
     )
     assert.equal(server.status().controlled, false)
     await claim(base, second)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('remote cover thumbnails require registration, omit local paths and media tokens, update with the cover version and reject unsafe or broken images', async () => {
+  const { server, root, snapshot, cleanup } = await setup(undefined, true)
+  const fs = await import('node:fs/promises')
+  try {
+    const { base, token } = await start(server)
+    const cookie = await pair(base, token)
+    const data = await (await get(base, '/api/library', cookie)).json()
+    const cover = data.albums[0].coverUrl as string
+    assert.match(cover, /^\/api\/cover\/1\?v=[a-f0-9]{64}$/)
+    assert.doesNotMatch(
+      JSON.stringify(data),
+      /PRIVATE_|folderPath|coverPath|filePath/,
+    )
+    assert.equal((await fetch(base + cover)).status, 401)
+    const response = await get(base, cover, cookie)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'image/png')
+    const first = Buffer.from(await response.arrayBuffer())
+    const metadata = await sharp(first).metadata()
+    assert.equal(metadata.width, 512)
+    assert.ok(metadata.height! <= 512)
+    for (const invalid of [
+      '/api/cover/1?v=bad',
+      cover + '&path=/etc/passwd',
+      cover + '&v=other',
+      '/api/cover/999?v=bad',
+      '/api/cover/0?v=bad',
+    ])
+      assert.equal((await get(base, invalid, cookie)).status, 404)
+    snapshot.albums[0].coverPath = 'PRIVATE_cover-two.png'
+    await writeFile(
+      path.join(root, snapshot.albums[0].coverPath),
+      await sharp({
+        create: { width: 600, height: 600, channels: 3, background: '#ba7768' },
+      })
+        .png()
+        .toBuffer(),
+    )
+    const updated = await (await get(base, '/api/library', cookie)).json()
+    assert.notEqual(updated.albums[0].coverUrl, cover)
+    assert.equal((await get(base, cover, cookie)).status, 404)
+    assert.notDeepEqual(
+      Buffer.from(
+        await (
+          await get(base, updated.albums[0].coverUrl, cookie)
+        ).arrayBuffer(),
+      ),
+      first,
+    )
+    snapshot.albums[0].coverPath = 'PRIVATE_linked.png'
+    await fs.symlink(
+      path.join(root, 'PRIVATE_cover-one.png'),
+      path.join(root, snapshot.albums[0].coverPath),
+    )
+    let broken = await (await get(base, '/api/library', cookie)).json()
+    assert.equal(
+      (await get(base, broken.albums[0].coverUrl, cookie)).status,
+      404,
+    )
+    snapshot.albums[0].coverPath = 'PRIVATE_invalid.png'
+    await writeFile(
+      path.join(root, snapshot.albums[0].coverPath),
+      'not an image',
+    )
+    broken = await (await get(base, '/api/library', cookie)).json()
+    assert.equal(
+      (await get(base, broken.albums[0].coverUrl, cookie)).status,
+      404,
+    )
+    await server.forget(server.status().devices[0].id)
+    assert.equal(
+      (await get(base, updated.albums[0].coverUrl, cookie)).status,
+      401,
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('remote settings validate every field, require ownership and forward the exact settings without exposing local preferences', async () => {
+  const requests: RemoteRequest[] = []
+  const { server, cleanup } = await setup((request, server) => {
+    requests.push(request)
+    server.complete({ id: request.id })
+  })
+  try {
+    const { base, token } = await start(server)
+    const first = await pair(base, token)
+    const second = await pair(base, (await start(server)).token, '受付')
+    await claim(base, first)
+    const value = {
+      ...player.settings,
+      mode: 'repeat-track',
+      startDelay: 5,
+      trackGap: 3,
+      startDelayEnabled: true,
+      trackGapEnabled: true,
+      selectOnly: true,
+      fadeOutEnabled: true,
+      fadeOutAfter: 90,
+    }
+    for (const invalid of [
+      { ...value, startDelay: 121 },
+      { ...value, trackGap: -1 },
+      { ...value, fadeOutAfter: 0 },
+      { ...value, fadeOutAfter: 7201 },
+      { ...value, selectOnly: 'true' },
+      { ...value, startDelay: 1.5 },
+      { ...value, mode: 'invalid' },
+      { ...value, path: '/tmp' },
+    ])
+      assert.equal(
+        (
+          await post(
+            base,
+            '/api/command',
+            { type: 'settings', value: invalid },
+            first,
+          )
+        ).status,
+        400,
+      )
+    assert.equal(
+      (await post(base, '/api/command', { type: 'settings', value }, second))
+        .status,
+      409,
+    )
+    assert.equal(
+      (await post(base, '/api/command', { type: 'settings', value }, first))
+        .status,
+      200,
+    )
+    assert.equal(requests.length, 1)
+    assert.deepEqual(requests[0].command, { type: 'settings', value })
+    server.disconnect()
+    assert.equal(
+      (await post(base, '/api/command', { type: 'settings', value }, first))
+        .status,
+      409,
+    )
   } finally {
     await cleanup()
   }

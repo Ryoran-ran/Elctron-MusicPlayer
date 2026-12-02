@@ -7,6 +7,10 @@ import {
 import { networkInterfaces } from 'node:os'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFile, access } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import sharp from 'sharp'
+import { MAX_IMAGE_BYTES } from './images'
 import path from 'node:path'
 import QRCode from 'qrcode'
 import { z } from 'zod'
@@ -22,6 +26,13 @@ import {
 } from '../../../shared/remote'
 import type { LibrarySnapshot } from '../../../shared/types'
 import { RemoteDeviceStore } from './remote-devices'
+
+const assetTypes: Record<string, string> = {
+  js: 'text/javascript',
+  css: 'text/css',
+  png: 'image/png',
+  svg: 'image/svg+xml',
+}
 
 export function localAddresses(): { label: string; address: string }[] {
   return Object.entries(networkInterfaces()).flatMap(([name, interfaces]) =>
@@ -96,12 +107,18 @@ export class RemoteServer {
   private generation = 0
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private readonly store: RemoteDeviceStore
+  private covers = new Map<string, Promise<Buffer>>()
 
   constructor(
     private readonly options: {
       staticRoot: string
       storagePath: string
       library: () => LibrarySnapshot
+      coverPath?: (
+        id: number,
+        expectedPath: string,
+        token: string,
+      ) => Promise<string>
       command: (request: RemoteRequest) => void
       addresses?: typeof localAddresses
     },
@@ -559,7 +576,80 @@ export class RemoteServer {
         return
       }
       if (url.pathname === '/api/library' && request.method === 'GET') {
-        json(response, 200, remoteLibrary(this.options.library()))
+        json(
+          response,
+          200,
+          remoteLibrary(this.options.library(), (value) =>
+            createHash('sha256').update(value).digest('hex'),
+          ),
+        )
+        return
+      }
+      const cover = /^\/api\/cover\/([1-9]\d*)$/.exec(url.pathname)
+      if (cover && request.method === 'GET') {
+        const snapshot = this.options.library()
+        const album = snapshot.albums.find(
+          (item) => item.id === Number(cover[1]),
+        )
+        const versions = url.searchParams.getAll('v')
+        if (
+          !album?.coverPath ||
+          !this.options.coverPath ||
+          versions.length !== 1 ||
+          [...url.searchParams.keys()].some((key) => key !== 'v') ||
+          versions[0] !==
+            createHash('sha256').update(album.coverPath).digest('hex')
+        )
+          throw new HttpError(404, '画像が見つかりません。')
+        const key = `${snapshot.token}:${album.id}:${versions[0]}`
+        let thumbnail = this.covers.get(key)
+        if (!thumbnail) {
+          const resolvePath = this.options.coverPath
+          const expected = album.coverPath
+          thumbnail = (async () => {
+            const file = await open(
+              await resolvePath(album.id, expected, snapshot.token),
+              constants.O_RDONLY | constants.O_NOFOLLOW,
+            )
+            try {
+              const info = await file.stat()
+              if (!info.isFile() || info.size > MAX_IMAGE_BYTES)
+                throw new Error('Invalid image')
+              const image = sharp(await file.readFile(), {
+                limitInputPixels: 144_000_000,
+                animated: false,
+              })
+              const metadata = await image.metadata()
+              if (!['jpeg', 'png', 'webp'].includes(metadata.format ?? ''))
+                throw new Error('Invalid image')
+              return await image
+                .rotate()
+                .resize({
+                  width: 512,
+                  height: 512,
+                  fit: 'inside',
+                  withoutEnlargement: true,
+                })
+                .png()
+                .toBuffer()
+            } finally {
+              await file.close()
+            }
+          })()
+          if (this.covers.size >= 64)
+            this.covers.delete(this.covers.keys().next().value!)
+          this.covers.set(key, thumbnail)
+        }
+        try {
+          const bytes = await thumbnail
+          this.authorized(request)
+          response.setHeader('Content-Type', 'image/png')
+          response.end(bytes)
+        } catch (error) {
+          this.covers.delete(key)
+          if (error instanceof HttpError) throw error
+          throw new HttpError(404, '画像を読み込めません。')
+        }
         return
       }
       if (url.pathname === '/api/events' && request.method === 'GET') {
@@ -595,7 +685,9 @@ export class RemoteServer {
       throw new HttpError(404, '見つかりません。')
     }
     if (request.method !== 'GET') throw new HttpError(405, '無効な操作です。')
-    const asset = /^\/assets\/([a-zA-Z0-9_.-]+\.(js|css))$/.exec(url.pathname)
+    const asset = /^\/assets\/([a-zA-Z0-9_.-]+\.(js|css|png|svg))$/.exec(
+      url.pathname,
+    )
     if (url.pathname !== '/' && url.pathname !== '/remote.html' && !asset)
       throw new HttpError(404, '見つかりません。')
     const file = asset
@@ -613,11 +705,7 @@ export class RemoteServer {
     )
     response.setHeader(
       'Content-Type',
-      asset
-        ? asset[2] === 'js'
-          ? 'text/javascript'
-          : 'text/css'
-        : 'text/html; charset=utf-8',
+      asset ? assetTypes[asset[2]] : 'text/html; charset=utf-8',
     )
     response.end(bytes)
   }
@@ -634,5 +722,6 @@ export class RemoteServer {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
     await this.store.flush()
+    this.covers.clear()
   }
 }

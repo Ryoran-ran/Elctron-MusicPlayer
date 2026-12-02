@@ -374,10 +374,11 @@ svg {
   width: 42px;
   height: 42px;
   border-radius: 13px;
-  background: #f0ebfc;
-  color: var(--accent);
   display: grid;
   place-items: center;
+}
+.brand-mark img {
+  display: block;
 }
 .brand strong {
   display: block;

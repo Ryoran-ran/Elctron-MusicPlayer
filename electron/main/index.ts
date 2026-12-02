@@ -1,4 +1,4 @@
-import { app, BrowserWindow, protocol, session } from 'electron'
+import { app, BrowserWindow, nativeImage, protocol, session } from 'electron'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LibraryService } from './services/library'
@@ -8,6 +8,7 @@ import { registerIpc } from './ipc'
 import { RemoteServer } from './services/remote'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
+const iconPath = path.join(directory, '../renderer/assets/app-icon-512.png')
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'dance-media',
@@ -28,6 +29,8 @@ const remote = new RemoteServer({
   staticRoot: path.join(directory, '../renderer'),
   storagePath: path.join(app.getPath('userData'), 'remote-devices.json'),
   library: () => library.snapshot(),
+  coverPath: (id, expectedPath, token) =>
+    library.mediaPath(token, 'cover', id, expectedPath),
   command: (request) => {
     if (!window || window.isDestroyed() || window.webContents.isDestroyed())
       throw new Error('操作画面が開いていません。')
@@ -54,6 +57,10 @@ else {
         (_contents, _permission, callback) => callback(false),
       )
       session.defaultSession.setPermissionCheckHandler(() => false)
+      if (process.platform === 'darwin') {
+        const icon = nativeImage.createFromPath(iconPath)
+        if (!icon.isEmpty()) app.dock?.setIcon(icon)
+      }
       // Production runtime never needs an Internet connection.
       if (app.isPackaged || !process.env.ELECTRON_RENDERER_URL) {
         session.defaultSession.webRequest.onBeforeRequest(
@@ -84,6 +91,7 @@ function createWindow(): void {
     minWidth: 920,
     minHeight: 640,
     title: 'Dance Music Library',
+    icon: iconPath,
     backgroundColor: '#f7f8fc',
     webPreferences: {
       preload: path.join(directory, '../preload/index.cjs'),

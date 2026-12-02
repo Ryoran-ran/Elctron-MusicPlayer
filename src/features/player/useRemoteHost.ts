@@ -6,6 +6,11 @@ import {
 } from '../../../shared/remote'
 import type { LibrarySnapshot } from '../../../shared/types'
 import type { PlayerState } from './usePlayer'
+import {
+  moveQueueEntry,
+  reorderQueueEntry,
+  type QueueEntry,
+} from '../../../shared/queue'
 import { errorMessage } from '../../utils/errors'
 
 export function useRemoteHost(
@@ -13,12 +18,24 @@ export function useRemoteHost(
   library: LibrarySnapshot | null,
   ready: boolean,
   busy: boolean,
-  playPlaylist: (id: number, entryId: string) => Promise<void>,
+  playPlaylist: (
+    id: number,
+    entryId: string,
+    autoplay?: boolean,
+  ) => Promise<void>,
+  saveQueue: (entries: QueueEntry[]) => Promise<void>,
 ) {
   const [status, setStatus] = useState(EMPTY_REMOTE_STATUS)
   const statusRef = useRef(status)
-  const latest = useRef({ player, library, ready, busy, playPlaylist })
-  latest.current = { player, library, ready, busy, playPlaylist }
+  const latest = useRef({
+    player,
+    library,
+    ready,
+    busy,
+    playPlaylist,
+    saveQueue,
+  })
+  latest.current = { player, library, ready, busy, playPlaylist, saveQueue }
 
   useEffect(() => {
     const api = window.libraryApi
@@ -64,6 +81,7 @@ export function useRemoteHost(
         ready,
         busy,
         playPlaylist,
+        saveQueue,
       } = latest.current
       if (!ready || busy || !data)
         throw new Error('PCの処理が終わるまでお待ちください。')
@@ -90,6 +108,59 @@ export function useRemoteHost(
         return
       }
       switch (command.type) {
+        case 'reorderQueue':
+          if (
+            command.entryId === command.targetId ||
+            !data.queue.some((entry) => entry.id === command.entryId) ||
+            !data.queue.some((entry) => entry.id === command.targetId)
+          )
+            throw new Error(
+              'キューが更新されています。移動する曲を確認してください。',
+            )
+          await saveQueue(
+            reorderQueueEntry(
+              data.queue,
+              command.entryId,
+              command.targetId,
+              command.edge,
+            ),
+          )
+          break
+        case 'moveQueue': {
+          const index = data.queue.findIndex(
+            (entry) => entry.id === command.entryId,
+          )
+          if (
+            index < 0 ||
+            index + command.direction < 0 ||
+            index + command.direction >= data.queue.length
+          )
+            throw new Error(
+              'この曲は移動できません。キューを確認してください。',
+            )
+          await saveQueue(
+            moveQueueEntry(data.queue, command.entryId, command.direction),
+          )
+          break
+        }
+        case 'removeQueue': {
+          if (!data.queue.some((entry) => entry.id === command.entryId))
+            throw new Error('この曲はすでにキューから外れています。')
+          if (
+            p.selection?.queueEntryId === command.entryId &&
+            !command.stopCurrent
+          )
+            throw new Error(
+              '選択中の曲です。もう一度操作し、停止を確認してください。',
+            )
+          await saveQueue(
+            data.queue.filter((entry) => entry.id !== command.entryId),
+          )
+          break
+        }
+        case 'clearQueue':
+          await saveQueue([])
+          break
         case 'toggle':
           if (!p.selection) throw new Error('先に曲を選択してください。')
           p.toggle()
@@ -120,6 +191,10 @@ export function useRemoteHost(
         case 'mode':
           p.setPlaybackMode(command.value)
           break
+        case 'settings':
+          p.setSettings(command.value)
+          p.setPlaybackMode(command.value.mode)
+          break
         case 'seek':
           if (!p.selection || p.waiting || command.seconds > p.duration)
             throw new Error('この位置には移動できません。')
@@ -128,6 +203,7 @@ export function useRemoteHost(
         case 'cancelReservation':
           p.cancelReservation()
           break
+        case 'selectQueue':
         case 'playQueue':
           if (
             !p.queue.some(
@@ -135,8 +211,12 @@ export function useRemoteHost(
             )
           )
             throw new Error('このキューの曲は再生できません。')
-          p.playQueue(command.entryId)
+          p.playQueue(
+            command.entryId,
+            command.type === 'playQueue' || !p.selectOnly,
+          )
           break
+        case 'selectPlaylist':
         case 'playPlaylist': {
           const playlist = data.playlists.find(
             (item) => item.id === command.playlistId,
@@ -153,7 +233,11 @@ export function useRemoteHost(
             )
           )
             throw new Error('このプレイリストの曲は再生できません。')
-          await playPlaylist(command.playlistId, command.entryId)
+          await playPlaylist(
+            command.playlistId,
+            command.entryId,
+            command.type === 'playPlaylist' || !p.selectOnly,
+          )
           break
         }
       }
@@ -170,6 +254,7 @@ export function useRemoteHost(
     return {
       ready: ready && !!library && !busy,
       trackId: p.selection?.track.id ?? null,
+      queueEntryId: p.selection?.queueEntryId ?? null,
       playing: p.playing,
       position: Math.max(0, p.position || 0),
       duration: Math.max(0, p.duration || 0),
@@ -180,6 +265,16 @@ export function useRemoteHost(
       canPrevious: p.canPrevious,
       canNext: p.canNext,
       selectOnly: p.selectOnly,
+      settings: {
+        mode: p.playbackMode,
+        selectOnly: p.selectOnly,
+        startDelay: p.startDelay,
+        trackGap: p.trackGap,
+        startDelayEnabled: p.startDelayEnabled,
+        trackGapEnabled: p.trackGapEnabled,
+        fadeOutEnabled: p.fadeOutEnabled,
+        fadeOutAfter: p.fadeOutAfter,
+      },
       waiting: p.waiting?.remaining ?? null,
       fading: p.fadeState?.phase === 'fading',
       reservation: p.reservation

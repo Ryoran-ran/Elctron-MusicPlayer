@@ -37,6 +37,7 @@ import type {
   TrackDetails,
 } from '../shared/types'
 import { Cover } from './components/Cover'
+import { AppIcon } from './components/AppIcon'
 import { BackupPanel } from './components/BackupPanel'
 import type { BackupProgress, RestoreResult } from '../shared/backup'
 import { ImportProgressPanel } from './components/ImportProgress'
@@ -146,8 +147,13 @@ export default function App() {
   const shelfScroll = useRef(0)
   const reportError = useCallback((message: string) => setNotice(message), [])
   const player = usePlayer(reportError, library)
-  const remote = useRemoteHost(player, library, ready, busy, (id, entryId) =>
-    queuePlaylist(id, 'replace', entryId),
+  const remote = useRemoteHost(
+    player,
+    library,
+    ready,
+    busy,
+    (id, entryId, autoplay) => queuePlaylist(id, 'replace', entryId, autoplay),
+    (entries) => commitChange(() => window.libraryApi.saveQueue(entries)),
   )
   usePlaybackShortcuts(
     ready && player.selection !== null && !remote.status.controlled,
@@ -800,7 +806,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">
-            <Disc3 size={25} />
+            <AppIcon size={42} />
           </div>
           <div>
             <strong>Dance Music</strong>
