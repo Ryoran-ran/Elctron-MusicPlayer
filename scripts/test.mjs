@@ -7,6 +7,7 @@ await build({
     'tests/library.test.ts',
     'tests/backup.test.ts',
     'tests/playback-timing.test.ts',
+    'tests/remote.test.ts',
   ],
   outdir: 'dist-tests',
   outExtension: { '.js': '.cjs' },
@@ -22,6 +23,7 @@ const result = spawnSync(
     'dist-tests/library.test.cjs',
     'dist-tests/backup.test.cjs',
     'dist-tests/playback-timing.test.cjs',
+    'dist-tests/remote.test.cjs',
   ],
   {
     stdio: 'inherit',

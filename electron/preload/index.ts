@@ -2,8 +2,33 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BackupProgress } from '../../shared/backup'
 import type { ImportProgress } from '../../shared/import'
 import type { LibraryApi } from '../../shared/types'
+import type { RemoteStatus, RemoteRequest } from '../../shared/remote'
 
 const api: LibraryApi = {
+  getRemoteStatus: () => ipcRenderer.invoke('remote:status'),
+  startRemote: () => ipcRenderer.invoke('remote:start'),
+  disconnectRemote: () => ipcRenderer.invoke('remote:disconnect'),
+  publishRemotePlayback: (state) => ipcRenderer.invoke('remote:publish', state),
+  completeRemoteCommand: (result) =>
+    ipcRenderer.invoke('remote:complete', result),
+  onRemoteStatus: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, status: RemoteStatus) =>
+      listener(status)
+    ipcRenderer.on('remote:status', receive)
+    return () => {
+      ipcRenderer.removeListener('remote:status', receive)
+    }
+  },
+  onRemoteCommand: (listener) => {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      request: RemoteRequest,
+    ) => listener(request)
+    ipcRenderer.on('remote:command', receive)
+    return () => {
+      ipcRenderer.removeListener('remote:command', receive)
+    }
+  },
   initialize: () => ipcRenderer.invoke('library:initialize'),
   importAudio: () => ipcRenderer.invoke('library:import-audio'),
   chooseAudioImport: () => ipcRenderer.invoke('library:choose-audio-import'),

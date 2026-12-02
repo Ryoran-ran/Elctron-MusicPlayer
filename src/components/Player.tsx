@@ -17,7 +17,7 @@ import type { PlayerState } from '../features/player/usePlayer'
 import { Cover } from './Cover'
 import { SPEED_STEP } from '../../shared/playback'
 import type { PlaybackMode } from '../../shared/playback'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PlaybackSettingsDialog } from './PlaybackSettings'
 
 export function formatTime(seconds: number | null): string {
@@ -29,12 +29,17 @@ export function formatTime(seconds: number | null): string {
 export function Player({
   player,
   onOpenAlbum,
+  locked = false,
 }: {
   player: PlayerState
   onOpenAlbum: () => void
+  locked?: boolean
 }) {
   const [speedDraft, setSpeedDraft] = useState<string | null>(null)
   const [showTiming, setShowTiming] = useState(false)
+  useEffect(() => {
+    if (locked) setShowTiming(false)
+  }, [locked])
   const { selection, playing, position, duration, speed, volume, muted } =
     player
   return (

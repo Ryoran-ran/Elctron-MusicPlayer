@@ -5,6 +5,12 @@ import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
 import type { AudioImportDraft, ImportProgress } from './import'
 import type { BackupInfo, BackupProgress, RestoreResult } from './backup'
 import type { AlbumGroup, AlbumGroupDetails } from './groups'
+import type {
+  RemoteStatus,
+  RemotePlayback,
+  RemoteRequest,
+  RemoteResult,
+} from './remote'
 
 export interface Track {
   id: number
@@ -75,6 +81,13 @@ export interface AppState {
 }
 
 export interface LibraryApi {
+  getRemoteStatus(): Promise<RemoteStatus>
+  startRemote(): Promise<RemoteStatus>
+  disconnectRemote(): Promise<RemoteStatus>
+  onRemoteStatus(listener: (status: RemoteStatus) => void): () => void
+  publishRemotePlayback(state: RemotePlayback): Promise<void>
+  onRemoteCommand(listener: (request: RemoteRequest) => void): () => void
+  completeRemoteCommand(result: RemoteResult): Promise<void>
   initialize(): Promise<AppState>
   importAudio(): Promise<LibrarySnapshot | null>
   chooseAudioImport(): Promise<AudioImportDraft | null>

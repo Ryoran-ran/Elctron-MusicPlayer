@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Archive,
@@ -24,6 +25,8 @@ import {
   ListMusic,
   ListPlus,
   Clock,
+  Tablet,
+  Unplug,
 } from 'lucide-react'
 import type {
   Album,
@@ -50,6 +53,8 @@ import type { AudioImportDraft, ImportProgress } from '../shared/import'
 import { Player, formatTime } from './components/Player'
 import { usePlayer } from './features/player/usePlayer'
 import { usePlaybackShortcuts } from './features/player/usePlaybackShortcuts'
+import { useRemoteHost } from './features/player/useRemoteHost'
+import { RemoteConnection } from './components/RemoteConnection'
 import { AlbumEditor } from './components/AlbumEditor'
 import { CoverEditor } from './components/CoverEditor'
 import { QueuePanel } from './components/QueuePanel'
@@ -95,6 +100,7 @@ export default function App() {
     null,
   )
   const [showBackup, setShowBackup] = useState(false)
+  const [showRemote, setShowRemote] = useState(false)
   const busy = busyState || importProgress !== null || backupProgress !== null
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -138,12 +144,33 @@ export default function App() {
   const shelfScroll = useRef(0)
   const reportError = useCallback((message: string) => setNotice(message), [])
   const player = usePlayer(reportError, library)
+  const remote = useRemoteHost(player, library, ready, busy, (id, entryId) =>
+    queuePlaylist(id, 'replace', entryId),
+  )
   usePlaybackShortcuts(
-    ready && player.selection !== null,
+    ready && player.selection !== null && !remote.status.controlled,
     player.toggle,
     player.stop,
   )
   const { restore, clear, playQueue } = player
+  useEffect(() => {
+    if (!remote.status.controlled) return
+    setShowBackup(false)
+    setShowQueue(false)
+    setEnlarged(false)
+    setEditingAlbum(null)
+    setAdjustingCover(null)
+    setEditingTrack(null)
+    setDeletingTrack(null)
+    setShowDeleted(false)
+    setPlaylistDraft(null)
+    setAddingToPlaylist(null)
+    setDeletingPlaylist(null)
+    setReservingTrackId(null)
+    setGroupDraft(null)
+    setDeletingGroup(null)
+    setAudioImportDraft(null)
+  }, [remote.status.controlled])
   const selected =
     library?.albums.find((album) => album.id === selectedId) ?? null
   const selectedPlaylist = library?.playlists.find(
@@ -203,6 +230,13 @@ export default function App() {
     }
     const methods: (keyof LibraryApi)[] = [
       'initialize',
+      'getRemoteStatus',
+      'startRemote',
+      'disconnectRemote',
+      'onRemoteStatus',
+      'publishRemotePlayback',
+      'onRemoteCommand',
+      'completeRemoteCommand',
       'importAudio',
       'chooseAudioImport',
       'prepareDroppedAudio',
@@ -744,6 +778,17 @@ export default function App() {
   return (
     <div
       className="app"
+      inert={remote.status.controlled}
+      onClickCapture={(event) => {
+        if (
+          remote.status.controlled &&
+          event.target instanceof Element &&
+          event.target.closest('.app')
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => event.preventDefault()}
     >
@@ -841,6 +886,15 @@ export default function App() {
             </strong>
           </div>
           <div className="topbar-actions">
+            <button
+              className="queue-open"
+              disabled={!ready || busy}
+              onClick={() => setShowRemote(true)}
+              aria-label="タブレット接続"
+            >
+              <Tablet size={17} />
+              タブレット接続
+            </button>
             <button
               className="queue-open"
               disabled={!ready || !library}
@@ -1495,7 +1549,11 @@ export default function App() {
           )}
         </main>
       </div>
-      <Player player={player} onOpenAlbum={openPlayingAlbum} />
+      <Player
+        player={player}
+        onOpenAlbum={openPlayingAlbum}
+        locked={remote.status.controlled}
+      />
       {groupDraft && library && (
         <GroupEditor
           key={`${groupDraft.id ?? 'new'}:${groupDraft.mode}`}
@@ -1684,6 +1742,39 @@ export default function App() {
             <h2>{selected.title}</h2>
           </div>
         </div>
+      )}
+      {createPortal(
+        <>
+          {remote.status.controlled && (
+            <div className="remote-lock-banner" role="status">
+              <Tablet size={20} />
+              <strong>
+                {remote.status.connected
+                  ? 'タブレットから操作中'
+                  : 'タブレットの再接続待ち'}
+              </strong>
+              <span>音楽はPCで再生しています</span>
+              <button
+                className="button primary"
+                onClick={() =>
+                  void window.libraryApi
+                    .disconnectRemote()
+                    .catch((error: unknown) => setNotice(errorMessage(error)))
+                }
+              >
+                <Unplug size={16} />
+                接続を解除
+              </button>
+            </div>
+          )}
+          {showRemote && (
+            <RemoteConnection
+              status={remote.status}
+              onClose={() => setShowRemote(false)}
+            />
+          )}
+        </>,
+        document.body,
       )}
     </div>
   )

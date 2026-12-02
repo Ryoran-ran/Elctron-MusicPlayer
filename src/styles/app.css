@@ -10,6 +10,92 @@
   --muted: #8b8d9c;
   --border: #e8e9f0;
 }
+.app[inert] {
+  opacity: 0.55;
+}
+.remote-lock-banner {
+  position: fixed;
+  top: 10px;
+  right: 18px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  color: var(--accent);
+  background: #f3efff;
+  border: 1px solid #cfc4ee;
+  border-radius: 10px;
+  box-shadow: 0 3px 18px #30283e20;
+  font-size: 12px;
+}
+.remote-lock-banner > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.remote-lock-banner .button {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.album-editor.remote-connection {
+  width: min(560px, calc(100vw - 48px));
+  padding: 24px;
+}
+.remote-connection .editor-heading {
+  margin-bottom: 16px;
+}
+.remote-connection .editor-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.remote-connected {
+  text-align: center;
+  padding: 24px 0 8px;
+  line-height: 1.8;
+}
+.remote-connected > svg {
+  color: var(--accent);
+}
+.remote-connected h3 {
+  margin: 12px 0;
+}
+.remote-connected p {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 24px;
+}
+.remote-qr {
+  display: block;
+  width: min(240px, 42vh);
+  max-width: 100%;
+  height: auto;
+  margin: 8px auto;
+}
+.remote-url {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  margin: 10px 0 20px;
+  overflow-wrap: anywhere;
+}
+.remote-address-label {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.remote-address-label select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  flex: 1;
+  min-width: 0;
+}
 .page-actions {
   display: flex;
   align-items: center;

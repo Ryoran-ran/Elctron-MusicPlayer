@@ -1,0 +1,380 @@
+:root {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', sans-serif;
+  color: #252939;
+  background: #f7f8fc;
+  font-size: 16px;
+  --accent: #6d5bd0;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  border: 1px solid #e5e1ef;
+  background: #fff;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 10px 14px;
+}
+button:disabled,
+input:disabled,
+select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #b8a9ef;
+  outline-offset: 2px;
+}
+select {
+  background: white;
+  border: 1px solid #e5e1ef;
+  padding: 10px;
+  border-radius: 8px;
+  min-height: 44px;
+  max-width: 100%;
+}
+.remote-shell {
+  max-width: 1060px;
+  margin: auto;
+  padding: 20px 20px 240px;
+}
+.remote-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.remote-header h1 {
+  font-size: 20px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.remote-header h1 > span {
+  font-size: 12px;
+  color: #8a8598;
+}
+.remote-network {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  color: #a76a33;
+  white-space: nowrap;
+}
+.remote-network.online {
+  color: #3a8968;
+}
+.remote-now {
+  background: white;
+  padding: 20px;
+  border: 1px solid #e8e4f0;
+  border-radius: 14px;
+  margin-bottom: 20px;
+}
+.remote-now > span {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.remote-now h2 {
+  font-size: 23px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.remote-now > p {
+  color: #8a8598;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.remote-error,
+.remote-offline {
+  background: #fff1e5;
+  color: #99592b;
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 16px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.remote-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.remote-tabs button {
+  flex: 1;
+}
+.remote-tabs button[aria-pressed='true'] {
+  background: #eee8fc;
+  color: var(--accent);
+  border-color: #c6b8ed;
+}
+.remote-search {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.remote-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e5e1ef;
+  border-radius: 9px;
+  background: white;
+}
+.remote-search select {
+  max-width: 40%;
+}
+.remote-albums {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 14px;
+}
+.remote-albums > button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px;
+  min-width: 0;
+  text-align: left;
+}
+.remote-albums svg {
+  color: #9b8abc;
+}
+.remote-albums strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.remote-albums small {
+  color: #8a8598;
+}
+.remote-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.remote-section-title {
+  font-size: 19px;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.remote-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e8e4f0;
+  background: white;
+  margin-bottom: 8px;
+  border-radius: 10px;
+}
+.remote-track.active {
+  background: #eee8fc;
+  border-color: #c6b8ed;
+}
+.remote-track-title {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 4px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.remote-track-title strong,
+.remote-track-title small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.remote-track-title small {
+  color: #8a8598;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.remote-duration {
+  font-size: 12px;
+  color: #8a8598;
+}
+.remote-icon {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  padding: 10px;
+  min-width: 44px;
+  flex-shrink: 0;
+}
+.remote-reserve {
+  width: 75px;
+  font-size: 13px;
+}
+.remote-primary {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+.remote-message {
+  padding: 30px 10px;
+  line-height: 1.8;
+  color: #777087;
+}
+.remote-message h2 {
+  font-size: 21px;
+  margin-bottom: 12px;
+}
+.remote-message button {
+  margin-top: 18px;
+}
+.remote-player {
+  position: fixed;
+  z-index: 2;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 14px max(16px, calc((100vw - 1020px) / 2))
+    calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid #e8e4f0;
+  background: #fffffff7;
+  box-shadow: 0 -5px 24px #2920390a;
+}
+.remote-transport {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.remote-play {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.remote-seek {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #8a8598;
+  font-size: 12px;
+  margin: 12px 0;
+}
+.remote-seek input {
+  flex: 1;
+  min-width: 0;
+}
+input[type='range'] {
+  accent-color: var(--accent);
+  height: 24px;
+  touch-action: pan-y;
+}
+.remote-adjustments {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+}
+.remote-speed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.remote-speed > span,
+.remote-volume {
+  font-size: 12px;
+  color: #8a8598;
+}
+.remote-speed strong {
+  min-width: 48px;
+  text-align: center;
+  color: var(--accent);
+}
+.remote-volume {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.remote-volume input {
+  width: 140px;
+  min-width: 0;
+}
+.remote-volume > span {
+  min-width: 35px;
+}
+.remote-reservation {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--accent);
+}
+@media (max-width: 600px) {
+  .remote-shell {
+    padding: 14px 12px 300px;
+  }
+  .remote-header h1 {
+    font-size: 17px;
+  }
+  .remote-header h1 > span {
+    display: none;
+  }
+  .remote-now {
+    padding: 16px;
+  }
+  .remote-now h2 {
+    font-size: 20px;
+  }
+  .remote-track {
+    gap: 5px;
+    padding: 5px 7px;
+  }
+  .remote-track-title strong {
+    font-size: 14px;
+  }
+  .remote-duration {
+    display: none;
+  }
+  .remote-reserve {
+    width: 66px;
+    padding: 7px;
+  }
+  .remote-transport {
+    gap: 8px;
+  }
+  .remote-transport select {
+    max-width: 145px;
+    font-size: 12px;
+  }
+  .remote-adjustments {
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .remote-volume {
+    flex: 1;
+    min-width: 200px;
+  }
+  .remote-volume input {
+    flex: 1;
+    width: auto;
+  }
+  .remote-speed {
+    gap: 6px;
+  }
+}

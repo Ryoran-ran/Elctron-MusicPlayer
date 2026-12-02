@@ -5,6 +5,7 @@ import { LibraryService } from './services/library'
 import { PreferenceStore } from './services/preferences'
 import { mediaResponse } from './services/media'
 import { registerIpc } from './ipc'
+import { RemoteServer } from './services/remote'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 protocol.registerSchemesAsPrivileged([
@@ -23,6 +24,15 @@ const library = new LibraryService()
 let window: BrowserWindow | null = null
 let preferences: PreferenceStore
 let quitting = false
+const remote = new RemoteServer({
+  staticRoot: path.join(directory, '../renderer'),
+  library: () => library.snapshot(),
+  command: (request) => {
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed())
+      throw new Error('操作画面が開いていません。')
+    window.webContents.send('remote:command', request)
+  },
+})
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
@@ -93,6 +103,7 @@ function createWindow(): void {
     preferences,
     rendererUrl,
     path.join(app.getPath('userData'), 'Library'),
+    remote,
   )
   const captureWindowSize = () => {
     if (!current.isMaximized() && !current.isFullScreen()) {
@@ -106,8 +117,11 @@ function createWindow(): void {
     if (!quitting) void preferences.save().catch(console.error)
   })
   current.on('closed', () => {
+    remote.resetHost()
     window = null
   })
+  current.webContents.on('did-start-loading', () => remote.resetHost())
+  current.webContents.on('render-process-gone', () => remote.resetHost())
   if (process.env.ELECTRON_RENDERER_URL) void current.loadURL(rendererUrl)
   else void current.loadFile(rendererFile)
 }
@@ -128,6 +142,7 @@ app.on('before-quit', (event) => {
     .catch(console.error)
     .then(() => library.stopImport())
     .then(() => library.stopBackup())
+    .then(() => remote.close())
     .finally(() => {
       library.close()
       app.quit()

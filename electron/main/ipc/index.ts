@@ -25,6 +25,8 @@ import { prepareManagedLibrary } from '../services/managed-library'
 import { exists } from '../services/importer'
 import { z } from 'zod'
 import { recoverInterruptedRestore } from '../services/backup'
+import type { RemoteServer } from '../services/remote'
+import { remotePlaybackSchema } from '../../../shared/remote'
 
 export function registerIpc(
   window: BrowserWindow,
@@ -32,6 +34,7 @@ export function registerIpc(
   preferences: PreferenceStore,
   rendererUrl: string,
   managedRoot: string,
+  remote: RemoteServer,
 ): void {
   function trusted(event: IpcMainInvokeEvent): void {
     if (
@@ -50,7 +53,14 @@ export function registerIpc(
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       trusted(event)
       try {
-        return await operation(...args)
+        const result = await operation(...args)
+        if (
+          result &&
+          typeof result === 'object' &&
+          ('albums' in result || 'library' in result)
+        )
+          remote.libraryChanged()
+        return result
       } catch (error) {
         console.error(`[${channel}]`, error)
         throw new Error(
@@ -59,6 +69,26 @@ export function registerIpc(
       }
     })
   }
+
+  const offRemote = remote.subscribe((status) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send('remote:status', status)
+  })
+  window.once('closed', offRemote)
+  handle('remote:status', () => remote.status())
+  handle('remote:start', () => remote.start())
+  handle('remote:disconnect', () => remote.disconnect())
+  handle('remote:publish', (state) =>
+    remote.publish(remotePlaybackSchema.parse(state)),
+  )
+  handle('remote:complete', (result) =>
+    remote.complete(
+      z
+        .object({ id: z.uuid(), error: z.string().max(1000).optional() })
+        .strict()
+        .parse(result),
+    ),
+  )
 
   const unsubscribeImport = library.onImportProgress((progress) => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed())
