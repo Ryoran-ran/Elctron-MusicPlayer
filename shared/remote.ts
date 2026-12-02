@@ -96,6 +96,12 @@ export const remoteCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('startNow') }).strict(),
   z
     .object({
+      type: z.literal('seekBy'),
+      direction: z.union([z.literal(-1), z.literal(1)]),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('step'),
       direction: z.union([z.literal(-1), z.literal(1)]),
     })

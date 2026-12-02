@@ -266,7 +266,9 @@ test('initial timer counts down before playing, supports immediate start, stop a
       .getByRole('button', { name: '今すぐ再生', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
-    await page.getByRole('button', { name: '次の曲', exact: true }).click()
+    await page
+      .getByRole('button', { name: '02 Secondを再生', exact: true })
+      .click()
     await expect(countdown(page)).toContainText('02 Second')
     await countdown(page)
       .getByRole('button', { name: '開始待ちを中止', exact: true })

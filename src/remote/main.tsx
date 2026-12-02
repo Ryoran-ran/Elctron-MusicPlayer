@@ -4,8 +4,6 @@ import {
   Play,
   Pause,
   Square,
-  SkipBack,
-  SkipForward,
   Minus,
   Plus,
   ArrowLeft,
@@ -27,6 +25,7 @@ import {
   GripVertical,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
+import { SeekIcon } from '../components/SeekIcon'
 import type {
   RemoteLibrary,
   RemotePlayback,
@@ -618,11 +617,18 @@ function RemoteApp() {
       <div className="remote-transport">
         <button
           className="remote-icon"
-          aria-label="前の曲"
-          disabled={disabled || !player?.canPrevious}
-          onClick={() => void command({ type: 'step', direction: -1 })}
+          aria-label="5秒戻る"
+          title="5秒戻る"
+          disabled={
+            disabled ||
+            !player?.trackId ||
+            !player.duration ||
+            player.waiting !== null ||
+            player.position <= 0
+          }
+          onClick={() => void command({ type: 'seekBy', direction: -1 })}
         >
-          <SkipBack size={23} />
+          <SeekIcon direction={-1} size={26} />
         </button>
         <button
           className="remote-primary remote-play"
@@ -652,11 +658,18 @@ function RemoteApp() {
         </button>
         <button
           className="remote-icon"
-          aria-label="次の曲"
-          disabled={disabled || !player?.canNext}
-          onClick={() => void command({ type: 'step', direction: 1 })}
+          aria-label="5秒進む"
+          title="5秒進む"
+          disabled={
+            disabled ||
+            !player?.trackId ||
+            !player.duration ||
+            player.waiting !== null ||
+            player.position >= player.duration
+          }
+          onClick={() => void command({ type: 'seekBy', direction: 1 })}
         >
-          <SkipForward size={23} />
+          <SeekIcon direction={1} size={26} />
         </button>
       </div>
       {player?.waiting != null && (

@@ -12,6 +12,7 @@ import {
   normalizePlaybackDelay,
   normalizeFadeOutAfter,
   DEFAULT_FADE_OUT_AFTER,
+  SEEK_STEP_SECONDS,
 } from '../../../shared/playback'
 import { PlaybackCountdown, type CountdownState } from './countdown'
 import { TimedFade, type TimedFadeState } from './timedFade'
@@ -643,6 +644,18 @@ export function usePlayer(
     audioRef.current.currentTime = Math.max(0, Math.min(duration, value))
     setPosition(audioRef.current.currentTime)
   }
+  function seekBy(direction: -1 | 1) {
+    const audio = audioRef.current
+    if (
+      !audio ||
+      !selectionRef.current ||
+      countdown.pending ||
+      !Number.isFinite(duration) ||
+      duration <= 0
+    )
+      return
+    seek(audio.currentTime + direction * SEEK_STEP_SECONDS)
+  }
 
   function setSpeed(value: number) {
     if (Number.isFinite(value)) setSpeedState(normalizeSpeed(value))
@@ -716,6 +729,7 @@ export function usePlayer(
     clear,
     step,
     seek,
+    seekBy,
     setSpeed,
     adjustSpeed,
     setVolume,

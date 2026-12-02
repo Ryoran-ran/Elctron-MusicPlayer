@@ -222,6 +222,121 @@ async function seedEditableQueue(pc: Page, count = 5) {
   return entries
 }
 
+test('PC and phone five-second buttons seek within the current song and preserve pause, speed and ownership', async () => {
+  const { root, app, pc } = await setup()
+  try {
+    const controls = pc.locator('.player')
+    await expect(
+      controls.getByRole('button', { name: '5秒戻る', exact: true }),
+    ).toBeDisabled()
+    await expect(
+      controls.getByRole('button', { name: '5秒進む', exact: true }),
+    ).toBeDisabled()
+    await expect(
+      controls.getByRole('button', { name: /^(前の曲|次の曲)$/ }),
+    ).toHaveCount(0)
+    await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await controls
+      .getByRole('button', { name: '一時停止', exact: true })
+      .click()
+    const src = await pc.locator('audio').getAttribute('src')
+    const setPosition = async (seconds: number) => {
+      await pc.locator('audio').evaluate((element, value) => {
+        ;(element as HTMLAudioElement).currentTime = value
+      }, seconds)
+      await expect.poll(() => position(pc)).toBeCloseTo(seconds, 1)
+    }
+    await setPosition(2)
+    await controls.getByRole('button', { name: '5秒戻る', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(0)
+    await controls.getByRole('button', { name: '5秒進む', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(5)
+    await controls.getByRole('button', { name: '5秒進む', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(10)
+    await pc
+      .getByRole('spinbutton', { name: '再生速度（%）', exact: true })
+      .fill('150')
+    await controls.getByRole('button', { name: '5秒戻る', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(5)
+    await setPosition(118)
+    await controls.getByRole('button', { name: '5秒進む', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(120)
+    expect(await paused(pc)).toBe(true)
+    await expect(pc.locator('audio')).toHaveAttribute('src', src!)
+    await setPosition(30)
+    await controls.getByRole('button', { name: '再生', exact: true }).click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    const before = await position(pc)
+    await controls.getByRole('button', { name: '5秒進む', exact: true }).click()
+    await expect.poll(() => position(pc)).toBeGreaterThanOrEqual(before + 5)
+    expect(await position(pc)).toBeLessThan(before + 6)
+    expect(await paused(pc)).toBe(false)
+    const remote = await tablet(app, await showQR(pc), 'relative-seek')
+    await remote.setViewportSize({ width: 390, height: 844 })
+    await expect(
+      remote.getByRole('button', { name: '再生詳細を開く', exact: true }),
+    ).toBeVisible()
+    await openPlayer(remote)
+    const details = remote.getByRole('dialog', {
+      name: '再生コントロール',
+      exact: true,
+    })
+    await details.getByRole('button', { name: '一時停止', exact: true }).click()
+    await expect.poll(() => paused(pc)).toBe(true)
+    await setPosition(17)
+    await details.getByRole('button', { name: '5秒進む', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(22)
+    await details.getByRole('button', { name: '5秒戻る', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(17)
+    await setPosition(2)
+    await details.getByRole('button', { name: '5秒戻る', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(0)
+    expect(await paused(pc)).toBe(true)
+    await details.getByRole('button', { name: '5秒進む', exact: true }).click()
+    await expect.poll(() => position(pc)).toBe(5)
+    await details.getByRole('button', { name: '再生', exact: true }).click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await details.getByRole('button', { name: '5秒戻る', exact: true }).click()
+    await expect.poll(() => position(pc)).toBeLessThan(2)
+    expect(await paused(pc)).toBe(false)
+    await expect(pc.locator('audio')).toHaveAttribute('src', src!)
+    await expect(
+      pc.getByRole('spinbutton', { name: '再生速度（%）', exact: true }),
+    ).toHaveValue('150')
+    await remote.screenshot({
+      path: 'test-results/five-second-buttons-phone.png',
+    })
+    await remote.setViewportSize({ width: 320, height: 640 })
+    await openPlayer(remote)
+    await expect(
+      details.getByRole('button', { name: '5秒戻る', exact: true }),
+    ).toBeInViewport()
+    await expect(
+      details.getByRole('button', { name: '5秒進む', exact: true }),
+    ).toBeInViewport()
+    expect(
+      await details.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true)
+    await closePlayer(remote)
+    await remote
+      .getByRole('button', { name: '操作を解除', exact: true })
+      .click()
+    await openPlayer(remote)
+    await expect(
+      details.getByRole('button', { name: '5秒進む', exact: true }),
+    ).toBeDisabled()
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('remote queue menus edit occurrences, protect the active entry, preserve playback and persist saves', async () => {
   const fixture = await setup()
   const root = fixture.root

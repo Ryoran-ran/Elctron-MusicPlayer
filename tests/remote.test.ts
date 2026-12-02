@@ -551,6 +551,87 @@ test('queue editing commands validate occurrence IDs and require the current own
   }
 })
 
+test('relative seeks accept only a signed step from the current controller and respect readiness', async () => {
+  const requests: RemoteRequest[] = []
+  const { server, cleanup } = await setup((request, instance) => {
+    requests.push(request)
+    instance.complete({ id: request.id })
+  })
+  try {
+    const { base, token } = await start(server)
+    const cookie = await pair(base, token)
+    assert.equal(
+      (
+        await post(
+          base,
+          '/api/command',
+          { type: 'seekBy', direction: 1 },
+          cookie,
+        )
+      ).status,
+      409,
+    )
+    await claim(base, cookie)
+    for (const direction of [-1, 1])
+      assert.equal(
+        (
+          await post(
+            base,
+            '/api/command',
+            { type: 'seekBy', direction },
+            cookie,
+          )
+        ).status,
+        200,
+      )
+    assert.deepEqual(
+      requests.map((request) => request.command),
+      [
+        { type: 'seekBy', direction: -1 },
+        { type: 'seekBy', direction: 1 },
+      ],
+    )
+    for (const value of [
+      { type: 'seekBy', direction: 0 },
+      { type: 'seekBy', direction: 5 },
+      { type: 'seekBy', direction: -5 },
+      { type: 'seekBy', direction: '1' },
+      { type: 'seekBy', direction: 1, seconds: 10 },
+    ])
+      assert.equal(
+        (await post(base, '/api/command', value, cookie)).status,
+        400,
+      )
+    const spectator = await pair(base, (await start(server)).token, '見学端末')
+    assert.equal(
+      (
+        await post(
+          base,
+          '/api/command',
+          { type: 'seekBy', direction: 1 },
+          spectator,
+        )
+      ).status,
+      409,
+    )
+    server.publish({ ...player, ready: false })
+    assert.equal(
+      (
+        await post(
+          base,
+          '/api/command',
+          { type: 'seekBy', direction: 1 },
+          cookie,
+        )
+      ).status,
+      409,
+    )
+    assert.equal(requests.length, 2)
+  } finally {
+    await cleanup()
+  }
+})
+
 test('PC release cancels in-flight acknowledgements and old ownership cannot complete a new command', async () => {
   let received!: (request: RemoteRequest) => void
   const arrived = new Promise<RemoteRequest>((resolve) => {

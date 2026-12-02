@@ -108,6 +108,11 @@ export function useRemoteHost(
         return
       }
       switch (command.type) {
+        case 'seekBy':
+          if (!p.selection || p.waiting || p.duration <= 0)
+            throw new Error('再生位置を読み込んでから操作してください。')
+          p.seekBy(command.direction)
+          break
         case 'reorderQueue':
           if (
             command.entryId === command.targetId ||

@@ -1,4 +1,5 @@
 export const SPEED_STEP = 5
+export const SEEK_STEP_SECONDS = 5
 export const MAX_PLAYBACK_DELAY = 120
 export const MAX_FADE_OUT_AFTER = 7200
 export const DEFAULT_FADE_OUT_AFTER = 120

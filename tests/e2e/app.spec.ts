@@ -160,7 +160,9 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
         .evaluate((audio) => (audio as HTMLAudioElement).preservesPitch),
     ).toBe(true)
     await expect(page.locator('audio')).toHaveCount(1)
-    await page.getByRole('button', { name: '次の曲', exact: true }).click()
+    await page
+      .getByRole('button', { name: '02 Short toneを再生', exact: true })
+      .click()
     await expect
       .poll(() =>
         page
@@ -168,7 +170,9 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
           .evaluate((audio) => (audio as HTMLAudioElement).playbackRate),
       )
       .toBe(1.2)
-    await page.getByRole('button', { name: '前の曲', exact: true }).click()
+    await page
+      .getByRole('button', { name: '01 Original toneを再生', exact: true })
+      .click()
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await expect(
       page.getByRole('button', { name: '一時停止', exact: true }),
@@ -1886,7 +1890,7 @@ test('final song reservations replace, cancel and play next without interrupting
     ).toEqual({ paused: true, position: 0 })
     await expect(
       page.getByRole('button', { name: '次の曲', exact: true }),
-    ).toBeDisabled()
+    ).toHaveCount(0)
     await expect(
       page.getByRole('button', {
         name: '再生キューを開く（2曲）',
@@ -1969,7 +1973,7 @@ test('next reservations insert ahead of queue playback, resume its original orde
       'src',
       `dance-media://${saved.token}/track/${a.tracks[1].id}`,
     )
-    await page.getByRole('button', { name: '次の曲', exact: true }).click()
+    await finishPlayingTrack(page)
     await expect(page.locator('audio')).toHaveAttribute(
       'src',
       `dance-media://${saved.token}/track/${b.tracks[0].id}`,
@@ -2136,7 +2140,7 @@ test('unavailable reservations stop safely, single mode still plays the reservat
       .getByRole('dialog', { name: '再生予約', exact: true })
       .getByRole('button', { name: '最後の曲として予約', exact: true })
       .click()
-    await page.getByRole('button', { name: '次の曲', exact: true }).click()
+    await finishPlayingTrack(page)
     await expect(page.locator('audio')).toHaveAttribute(
       'src',
       `dance-media://${saved.token}/track/${a.tracks[1].id}`,
@@ -2446,13 +2450,18 @@ test('queue playback crosses albums, skips missing audio, preserves speed and ha
     await panel
       .getByRole('button', { name: '再生キューを閉じる', exact: true })
       .click()
-    await page.getByRole('button', { name: '前の曲', exact: true }).click()
-    await expect(audio).toHaveAttribute('src', aSource)
-    await page.getByRole('button', { name: '次の曲', exact: true }).click()
-    await expect(audio).toHaveAttribute('src', bSource)
     await page
       .getByRole('button', { name: '再生キューを開く（4曲）', exact: true })
       .click()
+    await panel
+      .getByRole('button', {
+        name: '01 Original toneをキューの1番目から再生',
+        exact: true,
+      })
+      .click()
+    await expect(audio).toHaveAttribute('src', aSource)
+    await finish()
+    await expect(audio).toHaveAttribute('src', bSource)
     panel = page.getByRole('dialog', { name: '再生キュー', exact: false })
     await panel
       .getByRole('button', {

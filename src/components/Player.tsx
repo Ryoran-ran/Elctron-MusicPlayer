@@ -2,8 +2,6 @@ import {
   Pause,
   Play,
   Square,
-  SkipBack,
-  SkipForward,
   Volume2,
   VolumeX,
   Minus,
@@ -15,6 +13,7 @@ import {
 } from 'lucide-react'
 import type { PlayerState } from '../features/player/usePlayer'
 import { Cover } from './Cover'
+import { SeekIcon } from './SeekIcon'
 import { SPEED_STEP } from '../../shared/playback'
 import type { PlaybackMode } from '../../shared/playback'
 import { useEffect, useState } from 'react'
@@ -130,12 +129,17 @@ export function Player({
         <div className="transport">
           <button
             className="icon-button"
-            title="前の曲"
-            aria-label="前の曲"
-            disabled={!player.canPrevious}
-            onClick={() => player.step(-1)}
+            title="5秒戻る"
+            aria-label="5秒戻る"
+            disabled={
+              !selection ||
+              !duration ||
+              player.waiting !== null ||
+              position <= 0
+            }
+            onClick={() => player.seekBy(-1)}
           >
-            <SkipBack size={19} />
+            <SeekIcon direction={-1} />
           </button>
           <button
             className="play-button"
@@ -178,12 +182,17 @@ export function Player({
           </button>
           <button
             className="icon-button"
-            title="次の曲"
-            aria-label="次の曲"
-            disabled={!player.canNext}
-            onClick={() => player.step(1)}
+            title="5秒進む"
+            aria-label="5秒進む"
+            disabled={
+              !selection ||
+              !duration ||
+              player.waiting !== null ||
+              position >= duration
+            }
+            onClick={() => player.seekBy(1)}
           >
-            <SkipForward size={19} />
+            <SeekIcon direction={1} />
           </button>
           <label className="mode">
             <Music2 size={13} aria-hidden="true" />
