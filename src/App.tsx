@@ -100,7 +100,9 @@ export default function App() {
     null,
   )
   const [showBackup, setShowBackup] = useState(false)
-  const [showRemote, setShowRemote] = useState(false)
+  const [showRemote, setShowRemote] = useState<'connect' | 'devices' | null>(
+    null,
+  )
   const busy = busyState || importProgress !== null || backupProgress !== null
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -233,6 +235,9 @@ export default function App() {
       'getRemoteStatus',
       'startRemote',
       'disconnectRemote',
+      'stopRemote',
+      'forgetRemoteDevice',
+      'renameRemoteDevice',
       'onRemoteStatus',
       'publishRemotePlayback',
       'onRemoteCommand',
@@ -889,7 +894,7 @@ export default function App() {
             <button
               className="queue-open"
               disabled={!ready || busy}
-              onClick={() => setShowRemote(true)}
+              onClick={() => setShowRemote('connect')}
               aria-label="タブレット接続"
             >
               <Tablet size={17} />
@@ -1750,10 +1755,16 @@ export default function App() {
               <Tablet size={20} />
               <strong>
                 {remote.status.connected
-                  ? 'タブレットから操作中'
-                  : 'タブレットの再接続待ち'}
+                  ? `${remote.status.controllerName}が操作中`
+                  : `${remote.status.controllerName}の再接続待ち`}
               </strong>
               <span>音楽はPCで再生しています</span>
+              <button
+                className="button secondary"
+                onClick={() => setShowRemote('devices')}
+              >
+                端末の管理
+              </button>
               <button
                 className="button primary"
                 onClick={() =>
@@ -1770,7 +1781,8 @@ export default function App() {
           {showRemote && (
             <RemoteConnection
               status={remote.status}
-              onClose={() => setShowRemote(false)}
+              initialTab={showRemote}
+              onClose={() => setShowRemote(null)}
             />
           )}
         </>,

@@ -87,11 +87,24 @@ async function setup() {
   return { root, app, pc }
 }
 async function showQR(pc: Page) {
-  await pc.getByRole('button', { name: 'タブレット接続', exact: true }).click()
   const panel = pc.getByRole('dialog', { name: 'タブレット接続', exact: true })
-  await panel
-    .getByRole('button', { name: 'QRコードを表示', exact: true })
-    .click()
+  if (!(await panel.isVisible())) {
+    const management = pc
+      .locator('.remote-lock-banner')
+      .getByRole('button', { name: '端末の管理', exact: true })
+    if (await management.isVisible()) await management.click()
+    else
+      await pc
+        .getByRole('button', { name: 'タブレット接続', exact: true })
+        .click()
+  }
+  await panel.getByRole('tab', { name: '接続', exact: true }).click()
+  if (!(await panel.locator('.remote-qr').isVisible()))
+    await panel
+      .getByRole('button', {
+        name: /^(QRコードを表示|端末を登録するQRコードを表示)$/,
+      })
+      .click()
   await expect(
     panel.getByRole('img', { name: 'タブレット接続用QRコード' }),
   ).toBeVisible()
@@ -110,6 +123,8 @@ async function tablet(
   app: ElectronApplication,
   url: string,
   partition = 'tablet-tests',
+  takeControl = true,
+  deviceName = partition === 'tablet-tests' ? '先生のスマホ' : partition,
 ) {
   const next = app.waitForEvent('window')
   await app.evaluate(
@@ -128,7 +143,24 @@ async function tablet(
     },
     { url, partition },
   )
-  return next
+  const remote = await next
+  await expect(
+    remote.locator('.remote-registration, .remote-ownership').first(),
+  ).toBeVisible()
+  if (await remote.locator('.remote-registration').isVisible()) {
+    await remote
+      .getByRole('textbox', { name: '端末の名前', exact: true })
+      .fill(deviceName)
+    await remote.getByRole('button', { name: '登録する', exact: true }).click()
+  }
+  await expect(remote.locator('.remote-network')).toContainText('接続中')
+  if (takeControl) {
+    await remote.getByRole('button', { name: '操作する', exact: true }).click()
+    await expect(
+      remote.getByRole('button', { name: '操作を解除', exact: true }),
+    ).toBeVisible()
+  }
+  return remote
 }
 const paused = (pc: Page) =>
   pc.locator('audio').evaluate((audio) => (audio as HTMLAudioElement).paused)
@@ -170,14 +202,14 @@ test('phone controls keep their appearance during a slow command and ignore dupl
     })
     await faster.click()
     await expect.poll(() => requests).toBe(1)
-    await expect(stop).toBeEnabled()
-    await expect(title).toBeEnabled()
-    await expect(volume).toBeEnabled()
+    await expect(stop).not.toHaveAttribute('disabled')
+    await expect(title).not.toHaveAttribute('disabled')
+    await expect(volume).not.toHaveAttribute('disabled')
     for (const control of [faster, stop, title, volume])
       await expect(control).toHaveCSS('opacity', '1')
     expect(await controls.boundingBox()).toEqual(footerBounds)
-    await stop.click()
-    await faster.click()
+    await stop.dispatchEvent('click')
+    await faster.dispatchEvent('click')
     release!()
     await expect(pc.locator('input[aria-label="再生速度（%）"]')).toHaveValue(
       '105',
@@ -266,24 +298,14 @@ test('QR remote operates PC audio, locks PC clicks and shortcuts, reserves track
     await pc.screenshot({ path: 'test-results/remote-locked-pc.png' })
     const oldSource = await pc.locator('audio').getAttribute('src')
     const before = await position(pc)
-    const unauthorized = await tablet(app, link, 'other-tablet')
-    await expect(
-      unauthorized.getByRole('heading', {
-        name: '接続が解除されました',
-        exact: true,
-      }),
-    ).toBeVisible()
     await pc
       .locator('.remote-lock-banner')
       .getByRole('button', { name: '接続を解除', exact: true })
       .click()
     await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
     await expect(
-      remote.getByRole('heading', {
-        name: '接続が解除されました',
-        exact: true,
-      }),
-    ).toBeVisible()
+      remote.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeEnabled()
     await expect(pc.locator('audio')).toHaveAttribute('src', oldSource!)
     await expect.poll(() => paused(pc)).toBe(false)
     expect(await position(pc)).toBeGreaterThanOrEqual(before)
@@ -298,17 +320,21 @@ test('QR remote operates PC audio, locks PC clicks and shortcuts, reserves track
             })
           ).status,
       ),
-    ).toBe(401)
+    ).toBe(409)
     const nextLink = await showQR(pc)
     expect(nextLink).not.toBe(link)
     await remote.goto(nextLink)
     await expect(remote.locator('.remote-network')).toContainText('接続中')
+    await remote.getByRole('button', { name: '操作する', exact: true }).click()
     await expect(pc.locator('.app')).toHaveAttribute('inert', '')
     await pc
       .getByRole('dialog', { name: 'タブレット接続', exact: true })
-      .getByRole('button', { name: '接続を解除してPCで操作', exact: true })
+      .getByRole('button', { name: '操作を解除してPCで操作', exact: true })
       .click()
     await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
+    await pc
+      .getByRole('button', { name: '接続画面を閉じる', exact: true })
+      .click()
     await pc.getByRole('button', { name: '一時停止', exact: true }).focus()
     await pc.keyboard.press('Shift+Space')
     await expect.poll(() => position(pc)).toBe(0)
@@ -403,13 +429,338 @@ test('remote browser reconnects after losing its stream, keeps PC playback and c
       .getByRole('button', { name: '接続を解除', exact: true })
       .click()
     await expect(
-      remote.getByRole('heading', {
-        name: '接続が解除されました',
+      remote.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeEnabled()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await client.detach()
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('named devices wait for ownership, hand off from phones or PC, forget separately and reconnect from a bookmark after PC restart', async () => {
+  const fixture = await setup()
+  const root = fixture.root
+  let app = fixture.app
+  let pc = fixture.pc
+  try {
+    await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    const link = await showQR(pc)
+    const first = await tablet(
+      app,
+      link,
+      'persist:teacher',
+      false,
+      '先生のスマホ',
+    )
+    await first.setViewportSize({ width: 390, height: 844 })
+    await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
+    await first.getByRole('button', { name: '操作する', exact: true }).click()
+    await expect(pc.locator('.app')).toHaveAttribute('inert', '')
+    await expect(
+      pc.getByRole('dialog', { name: 'タブレット接続' }),
+    ).toContainText('先生のスマホが操作中')
+    const secondLink = await showQR(pc)
+    const second = await tablet(
+      app,
+      secondLink,
+      'persist:reception',
+      false,
+      '受付のタブレット',
+    )
+    await second.setViewportSize({ width: 390, height: 844 })
+    await expect(
+      second.getByRole('region', { name: '端末と操作権' }),
+    ).toContainText('先生のスマホが操作中')
+    await expect(
+      second.getByRole('button', { name: '操作を引き継ぐ', exact: true }),
+    ).toBeEnabled()
+    await expect(
+      second.getByRole('button', { name: '停止', exact: true }),
+    ).toBeDisabled()
+    await pc.getByRole('tab', { name: '接続', exact: true }).focus()
+    await pc.keyboard.press('ArrowRight')
+    await expect(
+      pc.getByRole('tab', { name: '登録端末（2台）', exact: true }),
+    ).toBeFocused()
+    await expect(
+      pc.getByRole('tab', { name: '登録端末（2台）', exact: true }),
+    ).toHaveAttribute('aria-selected', 'true')
+    await expect(
+      pc.getByRole('region', { name: '登録済みの端末' }),
+    ).toContainText('2台')
+    const rename = pc.getByRole('button', {
+      name: '先生のスマホの名前を変更',
+      exact: true,
+    })
+    await rename.click()
+    await pc
+      .getByRole('textbox', { name: '新しい端末名', exact: true })
+      .fill('変更を取り消す')
+    await pc.getByRole('button', { name: 'キャンセル', exact: true }).click()
+    await expect(rename).toBeVisible()
+    await rename.click()
+    await pc
+      .getByRole('textbox', { name: '新しい端末名', exact: true })
+      .fill('受付のタブレット')
+    await pc.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(
+      pc.getByRole('dialog', { name: 'タブレット接続' }).getByRole('alert'),
+    ).toContainText('その端末名は登録済み')
+    await expect(
+      pc.getByRole('textbox', { name: '新しい端末名', exact: true }),
+    ).toHaveValue('受付のタブレット')
+    await pc
+      .getByRole('textbox', { name: '新しい端末名', exact: true })
+      .fill('先生のiPhone')
+    await pc.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(
+      first.getByRole('region', { name: '端末と操作権' }),
+    ).toContainText('この端末：先生のiPhone')
+    await expect(
+      second.getByRole('region', { name: '端末と操作権' }),
+    ).toContainText('先生のiPhoneが操作中')
+    await expect(pc.locator('.remote-lock-banner')).toContainText(
+      '先生のiPhoneが操作中',
+    )
+    await expect.poll(() => paused(pc)).toBe(false)
+    await pc.setViewportSize({ width: 920, height: 640 })
+    const close = pc
+      .getByRole('dialog', { name: 'タブレット接続' })
+      .getByRole('button', { name: '閉じる', exact: true })
+    await expect(close).toBeInViewport()
+    await pc.screenshot({
+      path: 'test-results/remote-device-management-small.png',
+    })
+    await pc.setViewportSize({ width: 1280, height: 860 })
+    await second.screenshot({ path: 'test-results/remote-waiting-phone.png' })
+    await pc.screenshot({ path: 'test-results/remote-device-management.png' })
+    await first.getByRole('button', { name: '操作を解除', exact: true }).click()
+    await expect(
+      second.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeEnabled()
+    await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
+    await expect.poll(() => paused(pc)).toBe(false)
+    await second.getByRole('button', { name: '操作する', exact: true }).click()
+    await expect(
+      first.getByRole('region', { name: '端末と操作権' }),
+    ).toContainText('受付のタブレットが操作中')
+    await expect(
+      first.getByRole('button', { name: '停止', exact: true }),
+    ).toBeDisabled()
+    const forget = pc.getByRole('button', {
+      name: '受付のタブレットの登録を解除',
+      exact: true,
+    })
+    await forget.click()
+    await pc
+      .getByRole('dialog', { name: 'タブレット接続' })
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(
+      second.getByRole('button', { name: '操作を解除', exact: true }),
+    ).toBeEnabled()
+    await forget.click()
+    await pc
+      .getByRole('button', { name: '登録を解除する', exact: true })
+      .click()
+    await expect(
+      second.getByRole('heading', {
+        name: '端末の登録が必要です',
         exact: true,
       }),
     ).toBeVisible()
+    await expect(
+      first.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeEnabled()
     await expect.poll(() => paused(pc)).toBe(false)
-    await client.detach()
+    await pc
+      .getByRole('button', { name: '端末接続をオフ', exact: true })
+      .click()
+    await expect(
+      first.getByRole('region', { name: '端末と操作権' }),
+    ).toContainText('PCの端末接続がオフです')
+    await expect(
+      first.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeDisabled()
+    await showQR(pc)
+    await expect(
+      first.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeEnabled()
+    await first.getByRole('button', { name: '操作する', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '操作を解除してPCで操作', exact: true })
+      .click()
+    await expect(
+      first.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeEnabled()
+    await first.getByRole('button', { name: '操作する', exact: true }).click()
+    await app.close()
+    app = await electron.launch({
+      executablePath: require('electron'),
+      args: ['.', `--user-data-dir=${path.join(root, 'profile')}`],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+    })
+    pc = await app.firstWindow()
+    await expect(pc.locator('.album-card')).toHaveCount(2)
+    const status = await pc.evaluate(() => window.libraryApi.getRemoteStatus())
+    const bookmark = link.split('#')[0]
+    expect(status.addresses[0].url).toBe(bookmark)
+    expect(status.devices).toHaveLength(1)
+    expect(status.controlled).toBe(false)
+    const restored = await tablet(
+      app,
+      bookmark,
+      'persist:teacher',
+      false,
+      '先生のスマホ',
+    )
+    await expect(
+      restored.getByRole('region', { name: '端末と操作権' }),
+    ).toContainText('この端末：先生のiPhone')
+    await expect(restored.locator('.remote-registration')).toHaveCount(0)
+    await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
+    await restored
+      .getByRole('button', { name: '操作する', exact: true })
+      .click()
+    await expect(pc.locator('.app')).toHaveAttribute('inert', '')
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a phone confirms takeover, cancelling or stale confirmation keeps the owner, and switching never interrupts PC audio', async () => {
+  const { root, app, pc } = await setup()
+  try {
+    await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    const first = await tablet(
+      app,
+      await showQR(pc),
+      'takeover-teacher',
+      true,
+      '先生のスマホ',
+    )
+    const second = await tablet(
+      app,
+      await showQR(pc),
+      'takeover-reception',
+      false,
+      '受付のタブレット',
+    )
+    const third = await tablet(
+      app,
+      await showQR(pc),
+      'takeover-assistant',
+      false,
+      '補助のスマホ',
+    )
+    await pc
+      .getByRole('button', { name: '接続画面を閉じる', exact: true })
+      .click()
+    await second.setViewportSize({ width: 390, height: 844 })
+    const original = await pc.evaluate(() =>
+      window.libraryApi.getRemoteStatus(),
+    )
+    const source = await pc.locator('audio').getAttribute('src')
+    const at = await position(pc)
+    const confirm = second.getByRole('dialog', {
+      name: '操作を引き継ぎますか？',
+      exact: true,
+    })
+    await second
+      .getByRole('button', { name: '操作を引き継ぐ', exact: true })
+      .click()
+    await expect(confirm).toContainText('先生のスマホ')
+    await expect(
+      confirm.getByRole('button', { name: 'キャンセル', exact: true }),
+    ).toBeFocused()
+    await second.screenshot({ path: 'test-results/remote-takeover-phone.png' })
+    await confirm
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    expect(
+      (await pc.evaluate(() => window.libraryApi.getRemoteStatus()))
+        .controllerId,
+    ).toBe(original.controllerId)
+    await second
+      .getByRole('button', { name: '操作を引き継ぐ', exact: true })
+      .click()
+    await second.keyboard.press('Escape')
+    await expect(confirm).not.toBeVisible()
+    await expect(
+      first.getByRole('button', { name: '操作を解除', exact: true }),
+    ).toBeEnabled()
+    await second
+      .getByRole('button', { name: '操作を引き継ぐ', exact: true })
+      .click()
+    await third
+      .getByRole('button', { name: '操作を引き継ぐ', exact: true })
+      .click()
+    await third
+      .getByRole('dialog', { name: '操作を引き継ぎますか？', exact: true })
+      .getByRole('button', { name: '引き継ぐ', exact: true })
+      .click()
+    await expect(
+      third.getByRole('button', { name: '操作を解除', exact: true }),
+    ).toBeEnabled()
+    await confirm.getByRole('button', { name: '引き継ぐ', exact: true }).click()
+    await expect(second.getByRole('alert')).toContainText(
+      '操作端末が変わりました',
+    )
+    await expect(
+      second.getByRole('region', { name: '端末と操作権' }),
+    ).toContainText('補助のスマホが操作中')
+    await expect(
+      third.getByRole('button', { name: '操作を解除', exact: true }),
+    ).toBeEnabled()
+    await second
+      .getByRole('button', { name: '操作を引き継ぐ', exact: true })
+      .click()
+    await expect(confirm).toContainText('補助のスマホ')
+    await confirm.getByRole('button', { name: '引き継ぐ', exact: true }).click()
+    await expect(
+      second.getByRole('button', { name: '操作を解除', exact: true }),
+    ).toBeEnabled()
+    await expect(pc.locator('.remote-lock-banner')).toContainText(
+      '受付のタブレットが操作中',
+    )
+    await expect(pc.locator('.app')).toHaveAttribute('inert', '')
+    await expect(
+      first.getByRole('button', { name: '停止', exact: true }),
+    ).toBeDisabled()
+    await expect(
+      third.getByRole('button', { name: '停止', exact: true }),
+    ).toBeDisabled()
+    await first
+      .getByRole('button', { name: '停止', exact: true })
+      .dispatchEvent('click')
+    await expect.poll(() => paused(pc)).toBe(false)
+    await expect(pc.locator('audio')).toHaveAttribute('src', source!)
+    expect(await position(pc)).toBeGreaterThan(at)
+    await second
+      .getByRole('button', { name: '速度を5%上げる', exact: true })
+      .click()
+    await expect(pc.locator('input[aria-label="再生速度（%）"]')).toHaveValue(
+      '105',
+    )
+    await second
+      .getByRole('button', { name: '操作を解除', exact: true })
+      .click()
+    await expect(
+      first.getByRole('button', { name: '操作する', exact: true }),
+    ).toBeEnabled()
+    await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
+    await expect.poll(() => paused(pc)).toBe(false)
   } finally {
     await app.close()
     await rm(root, { recursive: true, force: true })

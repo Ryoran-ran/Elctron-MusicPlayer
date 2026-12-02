@@ -5,7 +5,7 @@ import {
   type ServerResponse,
 } from 'node:http'
 import { networkInterfaces } from 'node:os'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFile, access } from 'node:fs/promises'
 import path from 'node:path'
 import QRCode from 'qrcode'
@@ -13,12 +13,15 @@ import { z } from 'zod'
 import {
   remoteCommandSchema,
   remoteLibrary,
+  remoteDeviceNameSchema,
   type RemotePlayback,
   type RemoteRequest,
   type RemoteResult,
   type RemoteStatus,
+  type RemoteSession,
 } from '../../../shared/remote'
 import type { LibrarySnapshot } from '../../../shared/types'
+import { RemoteDeviceStore } from './remote-devices'
 
 export function localAddresses(): { label: string; address: string }[] {
   return Object.entries(networkInterfaces()).flatMap(([name, interfaces]) =>
@@ -73,9 +76,10 @@ export class RemoteServer {
   private server: Server | null = null
   private enabled = false
   private invitation: string | null = null
-  private controller: { id: string; token: string } | null = null
+  private controller: { id: string; deviceId: string } | null = null
   private connections: RemoteStatus['connections'] = []
-  private streams = new Set<ServerResponse>()
+  private addresses: RemoteStatus['addresses'] = []
+  private streams = new Map<ServerResponse, string>()
   private hosts = new Set<string>()
   private player: RemotePlayback | null = null
   private listeners = new Set<(status: RemoteStatus) => void>()
@@ -91,23 +95,45 @@ export class RemoteServer {
   private starting: Promise<RemoteStatus> | null = null
   private generation = 0
   private heartbeat: ReturnType<typeof setInterval> | null = null
+  private readonly store: RemoteDeviceStore
 
   constructor(
     private readonly options: {
       staticRoot: string
+      storagePath: string
       library: () => LibrarySnapshot
       command: (request: RemoteRequest) => void
       addresses?: typeof localAddresses
     },
-  ) {}
+  ) {
+    this.store = new RemoteDeviceStore(options.storagePath)
+  }
+
+  async initialize() {
+    await this.store.load()
+    if (this.store.values.enabled) await this.open().catch(console.error)
+  }
 
   status(): RemoteStatus {
     return {
       enabled: this.enabled,
       controlled: this.controller !== null,
-      connected: this.streams.size > 0,
+      connected: [...this.streams.values()].includes(
+        this.controller?.deviceId ?? '',
+      ),
       controllerId: this.controller?.id ?? null,
-      connections: this.controller ? [] : this.connections,
+      controllerName:
+        this.store.values.devices.find(
+          (item) => item.id === this.controller?.deviceId,
+        )?.name ?? null,
+      devices: this.store.values.devices.map(({ id, name }) => ({
+        id,
+        name,
+        connected: [...this.streams.values()].includes(id),
+        controlling: this.controller?.deviceId === id,
+      })),
+      addresses: this.addresses,
+      connections: this.connections,
     }
   }
   subscribe(listener: (status: RemoteStatus) => void): () => void {
@@ -119,28 +145,69 @@ export class RemoteServer {
   private notify() {
     const state = this.status()
     for (const listener of this.listeners) listener(state)
+    for (const [stream, deviceId] of this.streams) {
+      const session = this.session(deviceId)
+      if (session) this.send(stream, 'session', session)
+    }
   }
   publish(player: RemotePlayback) {
     this.player = player
     this.event('state', player)
   }
   libraryChanged() {
-    if (this.controller) this.event('library', {})
+    if (this.streams.size) this.event('library', {})
+  }
+  private send(stream: ServerResponse, name: string, value: unknown) {
+    if (name !== 'state' || !stream.writableNeedDrain)
+      stream.write(`event: ${name}\ndata: ${JSON.stringify(value)}\n\n`)
   }
   private event(name: string, value: unknown) {
-    const data = `event: ${name}\ndata: ${JSON.stringify(value)}\n\n`
-    for (const stream of this.streams) {
-      if (name === 'revoked' || !stream.writableNeedDrain) stream.write(data)
+    for (const stream of this.streams.keys()) this.send(stream, name, value)
+  }
+  private session(deviceId: string): RemoteSession | null {
+    const device = this.store.values.devices.find(
+      (item) => item.id === deviceId,
+    )
+    if (!device) return null
+    const owner = this.store.values.devices.find(
+      (item) => item.id === this.controller?.deviceId,
+    )
+    return {
+      device: { id: device.id, name: device.name },
+      controller:
+        owner && this.controller
+          ? { id: this.controller.id, deviceId: owner.id, name: owner.name }
+          : null,
+      controlId:
+        this.controller?.deviceId === device.id ? this.controller.id : null,
+      enabled: this.enabled,
     }
   }
   private authorized(request: IncomingMessage) {
-    const token = /(?:^|;\s*)dance_remote=([a-f0-9]{64})(?:;|$)/.exec(
+    const token = /(?:^|;\s*)dance_device=([a-f0-9]{64})(?:;|$)/.exec(
       request.headers.cookie ?? '',
     )?.[1]
-    if (!this.enabled || !this.controller || token !== this.controller.token)
+    const hash = token ? createHash('sha256').update(token).digest('hex') : ''
+    const device = this.store.values.devices.find(
+      (item) => item.tokenHash === hash,
+    )
+    if (!device)
       throw new HttpError(
         401,
-        'PCから接続が解除されました。新しいQRコードを読み取ってください。',
+        '端末が登録されていません。PCのQRコードから登録してください。',
+      )
+    return device
+  }
+  private control(request: IncomingMessage) {
+    const device = this.authorized(request)
+    if (
+      !this.enabled ||
+      this.controller?.deviceId !== device.id ||
+      request.headers['x-remote-control'] !== this.controller.id
+    )
+      throw new HttpError(
+        409,
+        '操作権がありません。「操作する」から取得してください。',
       )
     return this.controller
   }
@@ -151,10 +218,35 @@ export class RemoteServer {
     return this.starting
   }
   private async begin(): Promise<RemoteStatus> {
-    if (this.enabled) return this.status()
+    if (this.enabled && this.invitation) return this.status()
     const generation = this.generation
     if (!this.player?.ready)
       throw new Error('PCの読み込みが終わってから接続してください。')
+    await this.open(generation)
+    const addresses = this.addresses
+    const invitation = randomBytes(32).toString('hex')
+    const connections = await Promise.all(
+      addresses.map(async ({ label, url: base }) => {
+        const url = `${base}#pair=${invitation}`
+        return {
+          label,
+          url,
+          qrCode: await QRCode.toDataURL(url, {
+            width: 320,
+            margin: 4,
+            errorCorrectionLevel: 'M',
+          }),
+        }
+      }),
+    )
+    if (generation !== this.generation || !this.player?.ready)
+      throw new Error('接続の準備が中止されました。もう一度表示してください。')
+    this.invitation = invitation
+    this.connections = connections
+    this.notify()
+    return this.status()
+  }
+  private async open(generation = this.generation) {
     const addresses = (this.options.addresses ?? localAddresses)()
     if (!addresses.length)
       throw new Error(
@@ -167,6 +259,8 @@ export class RemoteServer {
         )
       },
     )
+    if (generation !== this.generation)
+      throw new Error('接続の準備が中止されました。')
     if (!this.server) {
       const server = createServer((request, response) => {
         void this.handle(request, response).catch((error: unknown) => {
@@ -186,61 +280,101 @@ export class RemoteServer {
       server.headersTimeout = 10000
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject)
-        server.listen(0, '0.0.0.0', () => {
+        server.listen(this.store.values.port, '0.0.0.0', () => {
           server.removeListener('error', reject)
           resolve()
         })
       })
       this.server = server
-      server.on('error', () => this.disconnect())
+      server.on('error', () => {
+        this.enabled = false
+        this.disconnect()
+      })
       this.heartbeat = setInterval(() => {
-        for (const stream of this.streams) stream.write(': heartbeat\n\n')
+        for (const stream of this.streams.keys())
+          if (!stream.writableNeedDrain) stream.write(': heartbeat\n\n')
       }, 15000)
       this.heartbeat.unref()
     }
     const port = (this.server.address() as { port: number }).port
-    const invitation = randomBytes(32).toString('hex')
-    const connections = await Promise.all(
-      addresses.map(async ({ label, address }) => {
-        const url = `http://${address}:${port}/#pair=${invitation}`
-        return {
-          label,
-          url,
-          qrCode: await QRCode.toDataURL(url, {
-            width: 320,
-            margin: 4,
-            errorCorrectionLevel: 'M',
-          }),
-        }
-      }),
-    )
-    if (generation !== this.generation || !this.player?.ready)
-      throw new Error('接続の準備が中止されました。もう一度表示してください。')
+    await this.store.update((values) => {
+      if (generation !== this.generation)
+        throw new Error('接続の準備が中止されました。')
+      values.port = port
+      values.enabled = true
+    })
+    if (generation !== this.generation)
+      throw new Error('接続の準備が中止されました。')
     this.hosts = new Set([
       ...addresses.map(({ address }) => `${address}:${port}`),
       `127.0.0.1:${port}`,
       `localhost:${port}`,
     ])
-    this.invitation = invitation
-    this.connections = connections
+    this.addresses = addresses.map(({ label, address }) => ({
+      label,
+      url: `http://${address}:${port}/`,
+    }))
     this.enabled = true
     this.notify()
-    return this.status()
   }
   disconnect() {
     this.generation++
-    this.enabled = false
     this.invitation = null
     this.controller = null
     this.connections = []
-    this.event('revoked', {})
-    for (const stream of this.streams) stream.end()
-    this.streams.clear()
+    this.cancelPending()
+    this.notify()
+    return this.status()
+  }
+  private cancelPending() {
     for (const item of this.pending.values()) {
       clearTimeout(item.timer)
-      item.reject(new HttpError(401, '接続が解除されました。'))
+      item.reject(new HttpError(409, '操作権が解除されました。'))
     }
     this.pending.clear()
+  }
+  async stop() {
+    this.enabled = false
+    this.disconnect()
+    await this.store.update((values) => {
+      values.enabled = false
+    })
+    return this.status()
+  }
+  async forget(deviceId: string) {
+    await this.store.update((values) => {
+      values.devices = values.devices.filter((item) => item.id !== deviceId)
+    })
+    for (const [stream, id] of this.streams) {
+      if (id !== deviceId) continue
+      this.send(stream, 'revoked', {})
+      stream.end()
+      this.streams.delete(stream)
+    }
+    if (this.controller?.deviceId === deviceId) this.disconnect()
+    else this.notify()
+    return this.status()
+  }
+  async rename(deviceId: string, input: unknown) {
+    const parsed = remoteDeviceNameSchema.safeParse(input)
+    if (!parsed.success)
+      throw new Error('端末名は1〜40文字で入力してください。')
+    const name = parsed.data
+    await this.store.update((values) => {
+      const device = values.devices.find((item) => item.id === deviceId)
+      if (!device) throw new Error('この端末は登録されていません。')
+      if (
+        values.devices.some(
+          (item) =>
+            item.id !== deviceId &&
+            item.name.toLowerCase() === name.toLowerCase(),
+        )
+      )
+        throw new Error(
+          'その端末名は登録済みです。別の名前を入力してください。',
+        )
+      device.name = name
+    })
     this.notify()
     return this.status()
   }
@@ -254,7 +388,7 @@ export class RemoteServer {
     this.pending.delete(result.id)
     clearTimeout(item.timer)
     if (item.controllerId !== this.controller?.id)
-      item.reject(new HttpError(401, '接続が解除されました。'))
+      item.reject(new HttpError(409, '操作権が解除されました。'))
     else if (result.error) item.reject(new HttpError(409, result.error))
     else item.resolve()
   }
@@ -298,7 +432,10 @@ export class RemoteServer {
     const url = new URL(request.url ?? '/', `http://${host}`)
     if (url.pathname === '/api/connect' && request.method === 'POST') {
       const parsed = z
-        .object({ token: z.string().regex(/^[a-f0-9]{64}$/) })
+        .object({
+          token: z.string().regex(/^[a-f0-9]{64}$/),
+          name: remoteDeviceNameSchema,
+        })
         .strict()
         .safeParse(await body(request))
       if (!parsed.success)
@@ -306,7 +443,6 @@ export class RemoteServer {
       if (
         !this.enabled ||
         !this.invitation ||
-        this.controller ||
         parsed.data.token !== this.invitation
       )
         throw new HttpError(
@@ -318,22 +454,106 @@ export class RemoteServer {
           409,
           'PCの処理が終わってから「接続する」を押してください。',
         )
-      const controller = {
+      const device = {
         id: randomUUID(),
-        token: randomBytes(32).toString('hex'),
+        name: parsed.data.name,
+        tokenHash: '',
       }
-      this.controller = controller
+      const token = randomBytes(32).toString('hex')
+      device.tokenHash = createHash('sha256').update(token).digest('hex')
+      const invitation = this.invitation
+      const generation = this.generation
       this.invitation = null
+      try {
+        await this.store.update((values) => {
+          if (values.devices.length >= 32)
+            throw new HttpError(
+              409,
+              '登録できる端末は32台までです。PCで不要な端末の登録を解除してください。',
+            )
+          if (
+            values.devices.some(
+              (item) => item.name.toLowerCase() === device.name.toLowerCase(),
+            )
+          )
+            throw new HttpError(
+              409,
+              'その端末名は登録済みです。別の名前を入力してください。',
+            )
+          values.devices.push(device)
+        })
+      } catch (error) {
+        if (generation === this.generation) this.invitation = invitation
+        throw error
+      }
+      if (generation !== this.generation || !this.enabled) {
+        await this.store.update((values) => {
+          values.devices = values.devices.filter(
+            (item) => item.id !== device.id,
+          )
+        })
+        throw new HttpError(
+          409,
+          '端末の登録が中止されました。PCでQRコードを表示し直してください。',
+        )
+      }
+      this.connections = []
       this.notify()
       response.setHeader(
         'Set-Cookie',
-        `dance_remote=${controller.token}; HttpOnly; SameSite=Strict; Path=/`,
+        `dance_device=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`,
       )
-      json(response, 200, { ok: true })
+      json(response, 200, this.session(device.id))
       return
     }
     if (url.pathname.startsWith('/api/')) {
-      const controller = this.authorized(request)
+      const device = this.authorized(request)
+      if (url.pathname === '/api/session' && request.method === 'GET') {
+        json(response, 200, this.session(device.id))
+        return
+      }
+      if (url.pathname === '/api/claim' && request.method === 'POST') {
+        const parsed = z
+          .object({ takeOverFrom: z.uuid().optional() })
+          .strict()
+          .safeParse(await body(request))
+        if (!parsed.success)
+          throw new HttpError(400, '操作内容が正しくありません。')
+        this.authorized(request)
+        if (!this.enabled || !this.player?.ready)
+          throw new HttpError(
+            409,
+            'PCの端末接続が有効になるまでお待ちください。',
+          )
+        const expected = parsed.data.takeOverFrom
+        if (expected && this.controller?.id !== expected)
+          throw new HttpError(
+            409,
+            '操作端末が変わりました。現在の端末を確認して、もう一度操作してください。',
+          )
+        if (
+          this.controller &&
+          this.controller.deviceId !== device.id &&
+          !expected
+        )
+          throw new HttpError(
+            409,
+            `${this.status().controllerName}が操作中です。確認してから操作を引き継いでください。`,
+          )
+        if (this.controller?.deviceId !== device.id) {
+          this.cancelPending()
+          this.controller = { id: randomUUID(), deviceId: device.id }
+        }
+        this.notify()
+        json(response, 200, this.session(device.id))
+        return
+      }
+      if (url.pathname === '/api/release' && request.method === 'POST') {
+        this.control(request)
+        this.disconnect()
+        json(response, 200, this.session(device.id))
+        return
+      }
       if (url.pathname === '/api/state' && request.method === 'GET') {
         json(response, 200, this.player)
         return
@@ -351,7 +571,8 @@ export class RemoteServer {
         response.write(
           `retry: 1000\nevent: state\ndata: ${JSON.stringify(this.player)}\n\n`,
         )
-        this.streams.add(response)
+        this.streams.set(response, device.id)
+        this.send(response, 'session', this.session(device.id))
         this.notify()
         response.on('close', () => {
           this.streams.delete(response)
@@ -360,12 +581,13 @@ export class RemoteServer {
         return
       }
       if (url.pathname === '/api/command' && request.method === 'POST') {
+        const controller = this.control(request)
         const parsed = remoteCommandSchema.safeParse(await body(request))
         if (!parsed.success)
           throw new HttpError(400, '操作内容が正しくありません。')
         // The body may arrive after the PC revoked this session.
-        if (this.authorized(request).id !== controller.id)
-          throw new HttpError(401, '接続が解除されました。')
+        if (this.control(request).id !== controller.id)
+          throw new HttpError(409, '操作権が解除されました。')
         await this.execute(parsed.data, controller.id)
         json(response, 200, { ok: true })
         return
@@ -400,6 +622,7 @@ export class RemoteServer {
     response.end(bytes)
   }
   async close() {
+    this.enabled = false
     this.disconnect()
     await this.starting?.catch(() => {})
     if (this.heartbeat) clearInterval(this.heartbeat)
@@ -410,5 +633,6 @@ export class RemoteServer {
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
+    await this.store.flush()
   }
 }

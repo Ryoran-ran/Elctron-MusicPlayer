@@ -78,6 +78,9 @@ export function registerIpc(
   handle('remote:status', () => remote.status())
   handle('remote:start', () => remote.start())
   handle('remote:disconnect', () => remote.disconnect())
+  handle('remote:stop', () => remote.stop())
+  handle('remote:forget', (id) => remote.forget(z.uuid().parse(id)))
+  handle('remote:rename', (id, name) => remote.rename(z.uuid().parse(id), name))
   handle('remote:publish', (state) =>
     remote.publish(remotePlaybackSchema.parse(state)),
   )

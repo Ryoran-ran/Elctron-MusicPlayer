@@ -75,17 +75,26 @@ async function setup(
   )
   await mkdir(path.join(root, 'assets'))
   await writeFile(path.join(root, 'assets', 'remote-test.js'), '/* remote */')
-  const server = new RemoteServer({
-    staticRoot: root,
-    library: () => library,
-    addresses: () => [{ label: 'Test Wi-Fi', address: '127.0.0.1' }],
-    command: (request) =>
-      command ? command(request, server) : server.complete({ id: request.id }),
-  })
+  const make = () => {
+    const instance = new RemoteServer({
+      staticRoot: root,
+      storagePath: path.join(root, 'remote-devices.json'),
+      library: () => library,
+      addresses: () => [{ label: 'Test Wi-Fi', address: '127.0.0.1' }],
+      command: (request) =>
+        command
+          ? command(request, instance)
+          : instance.complete({ id: request.id }),
+    })
+    return instance
+  }
+  const server = make()
+  await server.initialize()
   server.publish(player)
   return {
     root,
     server,
+    make,
     cleanup: async () => {
       await server.close()
       await rm(root, { recursive: true, force: true })
@@ -101,24 +110,43 @@ async function start(server: RemoteServer) {
     token: new URLSearchParams(link.hash.slice(1)).get('pair')!,
   }
 }
-function post(base: string, route: string, data: unknown, cookie?: string) {
+const controls = new Map<string, string>()
+function post(
+  base: string,
+  route: string,
+  data: unknown,
+  cookie?: string,
+  controlId = cookie ? controls.get(cookie) : undefined,
+) {
   return fetch(base + route, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(cookie ? { Cookie: cookie } : {}),
+      ...(controlId ? { 'X-Remote-Control': controlId } : {}),
     },
     body: JSON.stringify(data),
   })
 }
-async function pair(base: string, token: string) {
-  const response = await post(base, '/api/connect', { token })
+async function pair(base: string, token: string, name = '先生のスマホ') {
+  const response = await post(base, '/api/connect', { token, name })
   assert.equal(response.status, 200)
-  await response.json()
+  const session = await response.json()
+  assert.equal(session.controlId, null)
   const cookie = response.headers.get('set-cookie')!.split(';')[0]
-  assert.match(cookie, /^dance_remote=[a-f0-9]{64}$/)
+  assert.match(cookie, /^dance_device=[a-f0-9]{64}$/)
+  assert.match(response.headers.get('set-cookie')!, /Max-Age=31536000/)
   return cookie
 }
+async function claim(base: string, cookie: string) {
+  const response = await post(base, '/api/claim', {}, cookie)
+  assert.equal(response.status, 200)
+  const session = await response.json()
+  controls.set(cookie, session.controlId)
+  return session
+}
+const get = (base: string, route: string, cookie: string) =>
+  fetch(base + route, { headers: { Cookie: cookie } })
 function waitStatus(server: RemoteServer, connected: boolean) {
   if (server.status().connected === connected) return Promise.resolve()
   return new Promise<void>((resolve, reject) => {
@@ -136,7 +164,7 @@ function waitStatus(server: RemoteServer, connected: boolean) {
   })
 }
 
-test('QR pairing is one-use, remote commands retain PC state, revocation invalidates old cookies and QR codes', async () => {
+test('registered devices claim explicitly, share the owner name and release without losing registration or stopping audio', async () => {
   const requests: RemoteRequest[] = []
   const { server, cleanup } = await setup((request, server) => {
     requests.push(request)
@@ -145,57 +173,129 @@ test('QR pairing is one-use, remote commands retain PC state, revocation invalid
   try {
     const { base, token, status } = await start(server)
     assert.match(status.connections[0].qrCode, /^data:image\/png;base64,/)
-    assert.equal(status.controlled, false)
     assert.equal((await fetch(base + '/api/library')).status, 401)
-    const cookie = await pair(base, token)
-    assert.equal(server.status().controlled, true)
-    assert.deepEqual(server.status().connections, [])
-    assert.equal((await post(base, '/api/connect', { token })).status, 401)
-    let result = await post(
-      base,
-      '/api/command',
-      { type: 'speed', value: 105 },
-      cookie,
+    const first = await pair(base, token)
+    assert.equal(server.status().controlled, false)
+    assert.equal(
+      (await post(base, '/api/command', { type: 'stop' }, first)).status,
+      409,
     )
-    assert.equal(result.status, 200)
-    await result.json()
-    assert.deepEqual(requests[0].command, { type: 'speed', value: 105 })
+    assert.equal(
+      (await post(base, '/api/connect', { token, name: '別の端末' })).status,
+      401,
+    )
+    const secondQR = await start(server)
+    const second = await pair(base, secondQR.token, '受付のタブレット')
+    const contenders = await Promise.all([
+      post(base, '/api/claim', {}, first),
+      post(base, '/api/claim', {}, second),
+    ])
+    assert.deepEqual(
+      contenders.map((response) => response.status).sort(),
+      [200, 409],
+    )
+    const winner = contenders[0].status === 200 ? first : second
+    const waiting = winner === first ? second : first
+    const owner = await claim(base, winner)
+    const observer = await (await get(base, '/api/session', waiting)).json()
+    assert.equal(observer.controller.name, owner.device.name)
+    assert.equal(observer.controlId, null)
+    assert.equal((await post(base, '/api/release', {}, waiting)).status, 409)
+    assert.equal(
+      (
+        await post(
+          base,
+          '/api/command',
+          { type: 'stop' },
+          waiting,
+          owner.controlId,
+        )
+      ).status,
+      409,
+    )
+    assert.equal(
+      (await post(base, '/api/command', { type: 'speed', value: 105 }, winner))
+        .status,
+      200,
+    )
+    assert.equal((await post(base, '/api/release', {}, winner)).status, 200)
+    assert.equal(server.status().devices.length, 2)
+    assert.equal((await get(base, '/api/session', winner)).status, 200)
+    const next = await claim(base, waiting)
+    assert.equal(server.status().controllerName, next.device.name)
     server.disconnect()
     assert.equal(server.status().controlled, false)
     assert.equal(
-      (await post(base, '/api/command', { type: 'stop' }, cookie)).status,
-      401,
+      (await post(base, '/api/command', { type: 'stop' }, waiting)).status,
+      409,
     )
-    const next = await start(server)
-    assert.notEqual(next.token, token)
-    assert.equal((await post(base, '/api/connect', { token })).status, 401)
+    const again = await claim(base, waiting)
+    assert.notEqual(again.controlId, next.controlId)
     assert.equal(
-      (await fetch(base + '/api/state', { headers: { Cookie: cookie } }))
-        .status,
-      401,
+      (
+        await post(
+          base,
+          '/api/command',
+          { type: 'stop' },
+          waiting,
+          next.controlId,
+        )
+      ).status,
+      409,
     )
-    const nextCookie = await pair(base, next.token)
-    assert.notEqual(nextCookie, cookie)
-    result = await fetch(base + '/api/state', {
-      headers: { Cookie: nextCookie },
-    })
-    assert.deepEqual(await result.json(), player)
-    assert.equal(requests.length, 1) // Disconnect never sends pause/stop commands.
+    assert.equal(requests.length, 1)
   } finally {
     await cleanup()
   }
 })
 
-test('live state reconnects without surrendering control, PC revocation closes the stream, and library responses omit private paths', async () => {
-  const { server, cleanup } = await setup()
-  const abort = new AbortController()
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+test('device cookies and the bookmark port survive a PC restart, while ownership does not', async () => {
+  const { root, server, make, cleanup } = await setup()
+  let restored: RemoteServer | undefined
   try {
     const { base, token } = await start(server)
     const cookie = await pair(base, token)
+    await claim(base, cookie)
+    await server.close()
+    restored = make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(restored.status().addresses[0].url, base + '/')
+    assert.equal(restored.status().controlled, false)
+    const session = await (await get(base, '/api/session', cookie)).json()
+    assert.equal(session.device.name, '先生のスマホ')
+    assert.equal(session.controlId, null)
+    await claim(base, cookie)
+    await restored.stop()
+    assert.equal((await post(base, '/api/claim', {}, cookie)).status, 409)
+    assert.equal(restored.status().devices.length, 1)
+    await restored.close()
+    restored = make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(restored.status().enabled, false)
+    assert.equal(restored.status().devices.length, 1)
+    await restored.start()
+    await claim(base, cookie)
     const data = await (
-      await fetch(base + '/api/library', { headers: { Cookie: cookie } })
-    ).text()
+      await import('node:fs/promises')
+    ).readFile(path.join(root, 'remote-devices.json'), 'utf8')
+    assert.doesNotMatch(data, new RegExp(cookie.split('=')[1]))
+  } finally {
+    await restored?.close()
+    await cleanup()
+  }
+})
+
+test('live state and ownership events reach spectators, reconnect keeps ownership, and forgetting the owner revokes only that device', async () => {
+  const { server, cleanup } = await setup()
+  const abort = new AbortController()
+  try {
+    const { base, token } = await start(server)
+    const cookie = await pair(base, token)
+    const owner = await claim(base, cookie)
+    const other = await pair(base, (await start(server)).token, '別の端末')
+    const data = await (await get(base, '/api/library', other)).text()
     assert.match(data, /Waltz/)
     assert.doesNotMatch(
       data,
@@ -205,10 +305,10 @@ test('live state reconnects without surrendering control, PC revocation closes t
       headers: { Cookie: cookie },
       signal: abort.signal,
     })
-    reader = response.body!.getReader()
+    const reader = response.body!.getReader()
     assert.match(
       new TextDecoder().decode((await reader.read()).value),
-      /event: state/,
+      /event: session/,
     )
     assert.equal(server.status().connected, true)
     server.publish({ ...player, position: 15 })
@@ -219,37 +319,64 @@ test('live state reconnects without surrendering control, PC revocation closes t
     abort.abort()
     await waitStatus(server, false)
     assert.equal(server.status().controlled, true)
-    const resumed = await fetch(base + '/api/events', {
-      headers: { Cookie: cookie },
-    })
+    const resumed = await get(base, '/api/events', cookie)
     const resumedReader = resumed.body!.getReader()
     assert.match(
       new TextDecoder().decode((await resumedReader.read()).value),
       /"position":15/,
     )
-    server.disconnect()
+    await server.forget(owner.device.id)
     assert.match(
       new TextDecoder().decode((await resumedReader.read()).value),
       /event: revoked/,
     )
     await resumedReader.cancel()
+    assert.equal((await get(base, '/api/session', cookie)).status, 401)
+    assert.equal((await get(base, '/api/session', other)).status, 200)
     assert.equal(server.status().controlled, false)
+    await claim(base, other)
   } finally {
     abort.abort()
-    await reader?.cancel().catch(() => {})
     await cleanup()
   }
 })
 
-test('remote endpoints reject invalid commands, cross-origin requests, path access and unavailable hosts without forwarding actions', async () => {
+test('remote endpoints validate names, commands, origins and static paths and never forward unauthorized actions', async () => {
   const requests: RemoteRequest[] = []
   const { server, cleanup } = await setup((request) => requests.push(request))
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
+    for (const name of ['', ' '.repeat(3), 'A'.repeat(41)])
+      assert.equal(
+        (await post(base, '/api/connect', { token, name })).status,
+        400,
+      )
+    const cookie = await pair(base, token, '  先生のスマホ  ')
+    assert.equal(server.status().devices[0].name, '先生のスマホ')
+    const nextQR = await start(server)
+    assert.equal(
+      (
+        await post(base, '/api/connect', {
+          token: nextQR.token,
+          name: '先生のスマホ',
+        })
+      ).status,
+      409,
+    )
+    assert.equal(
+      (
+        await post(base, '/api/connect', {
+          token: nextQR.token,
+          name: '別の端末',
+        })
+      ).status,
+      200,
+    )
+    await claim(base, cookie)
     for (const data of [
       { type: 'speed', value: 101 },
       { type: 'speed', value: 999 },
+      { type: 'adjustSpeed', direction: 2 },
       { type: 'deleteTrack', trackId: 1 },
       { type: 'stop', path: '/tmp' },
       { type: 'reserve', trackId: -1, kind: 'next' },
@@ -294,25 +421,295 @@ test('remote endpoints reject invalid commands, cross-origin requests, path acce
   }
 })
 
-test('disconnect cancels in-flight acknowledgements and aborted QR startup cannot regain control', async () => {
+test('PC release cancels in-flight acknowledgements and old ownership cannot complete a new command', async () => {
   let received!: (request: RemoteRequest) => void
   const arrived = new Promise<RemoteRequest>((resolve) => {
     received = resolve
   })
   const { server, cleanup } = await setup((request) => received(request))
   try {
-    const pendingStart = server.start()
-    server.disconnect()
-    await assert.rejects(pendingStart, /中止/)
-    assert.equal(server.status().enabled, false)
     const { base, token } = await start(server)
     const cookie = await pair(base, token)
+    await claim(base, cookie)
     const pending = post(base, '/api/command', { type: 'toggle' }, cookie)
     const request = await arrived
     server.disconnect()
-    assert.equal((await pending).status, 401)
+    assert.equal((await pending).status, 409)
     server.complete({ id: request.id })
     assert.equal(server.status().controlled, false)
+    assert.equal((await get(base, '/api/session', cookie)).status, 200)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('stopping a pending QR startup cannot turn remote access back on', async () => {
+  const { server, cleanup } = await setup()
+  try {
+    const pending = server.start()
+    const rejected = assert.rejects(pending, /中止/)
+    await server.stop()
+    await rejected
+    assert.equal(server.status().enabled, false)
+    assert.equal(server.status().connections.length, 0)
+    await server.start()
+    assert.equal(server.status().enabled, true)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a failed device save retains the invitation and does not publish a phantom registration', async () => {
+  const { server, root, cleanup } = await setup()
+  const fs = await import('node:fs/promises')
+  const file = path.join(root, 'remote-devices.json')
+  try {
+    const { base, token } = await start(server)
+    await fs.rename(file, file + '.before')
+    await mkdir(file)
+    assert.equal(
+      (await post(base, '/api/connect', { token, name: '先生のスマホ' }))
+        .status,
+      500,
+    )
+    assert.deepEqual(server.status().devices, [])
+    await rm(file, { recursive: true })
+    await fs.rename(file + '.before', file)
+    const cookie = await pair(base, token)
+    await claim(base, cookie)
+    assert.equal(server.status().devices.length, 1)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('renaming registered devices updates ownership names without changing cookies or playback and persists across restart', async () => {
+  const requests: RemoteRequest[] = []
+  const { server, make, cleanup } = await setup((request) =>
+    requests.push(request),
+  )
+  let restored: RemoteServer | undefined
+  try {
+    const { base, token } = await start(server)
+    const first = await pair(base, token, '先生のスマホ')
+    const owner = await claim(base, first)
+    const second = await pair(
+      base,
+      (await start(server)).token,
+      '受付のタブレット',
+    )
+    const before = server.status().controllerId
+    assert.equal(
+      server.status().devices.find((device) => device.id === owner.device.id)
+        ?.controlling,
+      true,
+    )
+    await server.rename(owner.device.id, '  先生のｉＰｈｏｎｅ  ')
+    assert.equal(server.status().controllerName, '先生のiPhone')
+    assert.equal(server.status().controllerId, before)
+    const self = await (await get(base, '/api/session', first)).json()
+    const observer = await (await get(base, '/api/session', second)).json()
+    assert.equal(self.device.name, '先生のiPhone')
+    assert.equal(self.controlId, owner.controlId)
+    assert.equal(observer.controller.name, '先生のiPhone')
+    assert.deepEqual(
+      await (await get(base, '/api/state', first)).json(),
+      player,
+    )
+    for (const invalid of ['', ' ', 'A'.repeat(41), '受付のタブレット'])
+      await assert.rejects(server.rename(owner.device.id, invalid))
+    await assert.rejects(
+      server.rename('00000000-0000-4000-8000-000000000001', '不明な端末'),
+      /登録されていません/,
+    )
+    assert.equal(server.status().controllerName, '先生のiPhone')
+    assert.equal(requests.length, 0)
+    await server.close()
+    restored = make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(
+      (await (await get(base, '/api/session', first)).json()).device.name,
+      '先生のiPhone',
+    )
+    assert.equal(
+      (await (await get(base, '/api/session', second)).json()).device.name,
+      '受付のタブレット',
+    )
+  } finally {
+    await restored?.close()
+    await cleanup()
+  }
+})
+
+test('a failed device rename leaves the registered name and active ownership intact and can be retried', async () => {
+  const { server, root, cleanup } = await setup()
+  const fs = await import('node:fs/promises')
+  const file = path.join(root, 'remote-devices.json')
+  try {
+    const { base, token } = await start(server)
+    const cookie = await pair(base, token)
+    const owner = await claim(base, cookie)
+    await fs.rename(file, file + '.before')
+    await mkdir(file)
+    await assert.rejects(server.rename(owner.device.id, '新しい名前'))
+    assert.equal(server.status().controllerName, '先生のスマホ')
+    assert.equal(server.status().controllerId, owner.controlId)
+    assert.equal((await get(base, '/api/session', cookie)).status, 200)
+    await rm(file, { recursive: true })
+    await fs.rename(file + '.before', file)
+    await server.rename(owner.device.id, '新しい名前')
+    assert.equal(server.status().controllerName, '新しい名前')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('confirmed takeover transfers ownership atomically, rejects the old lease and cancels its pending acknowledgement without sending stop', async () => {
+  const requests: RemoteRequest[] = []
+  let received!: () => void
+  const arrived = new Promise<void>((resolve) => {
+    received = resolve
+  })
+  const { server, cleanup } = await setup((request, server) => {
+    requests.push(request)
+    if (requests.length === 1) received()
+    else server.complete({ id: request.id })
+  })
+  try {
+    const { base, token } = await start(server)
+    const first = await pair(base, token)
+    const owner = await claim(base, first)
+    const second = await pair(
+      base,
+      (await start(server)).token,
+      '受付のタブレット',
+    )
+    const observer = await (await get(base, '/api/session', second)).json()
+    assert.equal(observer.controller.id, owner.controlId)
+    assert.equal((await post(base, '/api/claim', {}, second)).status, 409)
+    assert.equal(
+      (await post(base, '/api/claim', { takeOverFrom: owner.controlId }))
+        .status,
+      401,
+    )
+    const pending = post(
+      base,
+      '/api/command',
+      { type: 'speed', value: 105 },
+      first,
+    )
+    await arrived
+    const statuses: boolean[] = []
+    const off = server.subscribe((status) => statuses.push(status.controlled))
+    const response = await post(
+      base,
+      '/api/claim',
+      { takeOverFrom: observer.controller.id },
+      second,
+    )
+    assert.equal(response.status, 200)
+    const next = await response.json()
+    controls.set(second, next.controlId)
+    off()
+    assert.deepEqual(statuses, [true])
+    assert.equal((await pending).status, 409)
+    server.complete({ id: requests[0].id })
+    assert.equal(server.status().controllerId, next.controlId)
+    assert.equal(server.status().controllerName, '受付のタブレット')
+    assert.notEqual(next.controlId, owner.controlId)
+    const old = await (await get(base, '/api/session', first)).json()
+    assert.equal(old.controlId, null)
+    assert.equal(old.controller.name, '受付のタブレット')
+    assert.equal(
+      (await post(base, '/api/command', { type: 'stop' }, first)).status,
+      409,
+    )
+    assert.equal((await post(base, '/api/release', {}, first)).status, 409)
+    assert.equal(
+      (await post(base, '/api/command', { type: 'speed', value: 110 }, second))
+        .status,
+      200,
+    )
+    assert.deepEqual(
+      await (await get(base, '/api/state', second)).json(),
+      player,
+    )
+    assert.equal(server.status().devices.length, 2)
+    assert.deepEqual(
+      requests.map((request) => request.command.type),
+      ['speed', 'speed'],
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('takeover confirmation is bound to the displayed ownership, rejecting changed owners, reacquired leases and malformed requests', async () => {
+  const { server, cleanup } = await setup()
+  try {
+    const { base, token } = await start(server)
+    const first = await pair(base, token, '先生')
+    const original = await claim(base, first)
+    const second = await pair(base, (await start(server)).token, '受付')
+    const third = await pair(base, (await start(server)).token, '補助')
+    const response = await post(
+      base,
+      '/api/claim',
+      { takeOverFrom: original.controlId },
+      third,
+    )
+    assert.equal(response.status, 200)
+    const current = await response.json()
+    assert.equal(
+      (
+        await post(
+          base,
+          '/api/claim',
+          { takeOverFrom: original.controlId },
+          second,
+        )
+      ).status,
+      409,
+    )
+    assert.equal(server.status().controllerId, current.controlId)
+    for (const invalid of [
+      { force: true },
+      { takeOverFrom: 'invalid' },
+      { takeOverFrom: 1 },
+    ])
+      assert.equal(
+        (await post(base, '/api/claim', invalid, second)).status,
+        400,
+      )
+    server.disconnect()
+    const reacquired = await claim(base, first)
+    assert.notEqual(reacquired.controlId, original.controlId)
+    assert.equal(
+      (
+        await post(
+          base,
+          '/api/claim',
+          { takeOverFrom: original.controlId },
+          second,
+        )
+      ).status,
+      409,
+    )
+    server.disconnect()
+    assert.equal(
+      (
+        await post(
+          base,
+          '/api/claim',
+          { takeOverFrom: reacquired.controlId },
+          second,
+        )
+      ).status,
+      409,
+    )
+    assert.equal(server.status().controlled, false)
+    await claim(base, second)
   } finally {
     await cleanup()
   }

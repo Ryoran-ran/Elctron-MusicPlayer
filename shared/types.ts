@@ -84,6 +84,9 @@ export interface LibraryApi {
   getRemoteStatus(): Promise<RemoteStatus>
   startRemote(): Promise<RemoteStatus>
   disconnectRemote(): Promise<RemoteStatus>
+  stopRemote(): Promise<RemoteStatus>
+  forgetRemoteDevice(id: string): Promise<RemoteStatus>
+  renameRemoteDevice(id: string, name: string): Promise<RemoteStatus>
   onRemoteStatus(listener: (status: RemoteStatus) => void): () => void
   publishRemotePlayback(state: RemotePlayback): Promise<void>
   onRemoteCommand(listener: (request: RemoteRequest) => void): () => void

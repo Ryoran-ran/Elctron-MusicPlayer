@@ -7,13 +7,40 @@ export interface RemoteStatus {
   controlled: boolean
   connected: boolean
   controllerId: string | null
+  controllerName: string | null
+  devices: {
+    id: string
+    name: string
+    connected: boolean
+    controlling: boolean
+  }[]
+  addresses: { label: string; url: string }[]
   connections: { label: string; url: string; qrCode: string }[]
 }
+export interface RemoteSession {
+  device: { id: string; name: string }
+  controller: { id: string; deviceId: string; name: string } | null
+  controlId: string | null
+  enabled: boolean
+}
+export const remoteDeviceNameSchema = z
+  .string()
+  .transform((value) => value.normalize('NFKC').trim().replace(/\s+/g, ' '))
+  .pipe(
+    z
+      .string()
+      .min(1)
+      .max(40)
+      .regex(/^[^\p{Cc}\p{Cf}]+$/u),
+  )
 export const EMPTY_REMOTE_STATUS: RemoteStatus = {
   enabled: false,
   controlled: false,
   connected: false,
   controllerId: null,
+  controllerName: null,
+  devices: [],
+  addresses: [],
   connections: [],
 }
 
@@ -67,6 +94,12 @@ export const remoteCommandSchema = z.discriminatedUnion('type', [
     .object({
       type: z.literal('speed'),
       value: z.number().int().min(50).max(150).multipleOf(5),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('adjustSpeed'),
+      direction: z.union([z.literal(-1), z.literal(1)]),
     })
     .strict(),
   z

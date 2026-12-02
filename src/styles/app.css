@@ -96,6 +96,119 @@
   flex: 1;
   min-width: 0;
 }
+.remote-lock-banner {
+  max-width: calc(100vw - 36px);
+  flex-wrap: wrap;
+}
+.remote-lock-banner strong {
+  overflow-wrap: anywhere;
+  max-width: 230px;
+}
+.remote-owner-summary,
+.remote-device {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 0;
+}
+.remote-owner-summary strong,
+.remote-device strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+  min-width: 100px;
+}
+.remote-saved-address {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.remote-saved-address code {
+  display: block;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.remote-devices {
+  margin-top: 20px;
+}
+.remote-devices h3 {
+  font-size: 14px;
+}
+.remote-devices > p {
+  font-size: 12px;
+  margin-top: 8px;
+  color: var(--muted);
+}
+.remote-device {
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.remote-device .button {
+  min-height: 32px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.remote-management-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.remote-management-tabs button {
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  padding: 10px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.remote-management-tabs button[aria-selected='true'] {
+  background: #f1edfc;
+  border-color: #c6b8ed;
+  color: var(--accent);
+  font-weight: 600;
+}
+.remote-device-identity {
+  flex: 1;
+  min-width: 120px;
+  overflow-wrap: anywhere;
+}
+.remote-device-identity strong {
+  display: block;
+}
+.remote-device-identity span {
+  display: block;
+  color: var(--muted);
+  margin-top: 5px;
+  font-size: 11px;
+}
+.remote-devices-list {
+  max-height: min(40vh, 340px);
+  overflow-y: auto;
+  margin-top: 12px;
+}
+.remote-device-rename {
+  flex-basis: 100%;
+  display: grid;
+  gap: 10px;
+}
+.remote-device-rename label {
+  display: grid;
+  gap: 6px;
+}
+.remote-device-rename input {
+  width: 100%;
+  font: inherit;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.remote-device-rename > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .page-actions {
   display: flex;
   align-items: center;

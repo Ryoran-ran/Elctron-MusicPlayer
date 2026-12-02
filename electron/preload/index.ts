@@ -8,6 +8,10 @@ const api: LibraryApi = {
   getRemoteStatus: () => ipcRenderer.invoke('remote:status'),
   startRemote: () => ipcRenderer.invoke('remote:start'),
   disconnectRemote: () => ipcRenderer.invoke('remote:disconnect'),
+  stopRemote: () => ipcRenderer.invoke('remote:stop'),
+  forgetRemoteDevice: (id) => ipcRenderer.invoke('remote:forget', id),
+  renameRemoteDevice: (id, name) =>
+    ipcRenderer.invoke('remote:rename', id, name),
   publishRemotePlayback: (state) => ipcRenderer.invoke('remote:publish', state),
   completeRemoteCommand: (result) =>
     ipcRenderer.invoke('remote:complete', result),

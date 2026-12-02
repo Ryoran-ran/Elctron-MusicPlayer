@@ -647,6 +647,9 @@ export function usePlayer(
   function setSpeed(value: number) {
     if (Number.isFinite(value)) setSpeedState(normalizeSpeed(value))
   }
+  function adjustSpeed(direction: -1 | 1) {
+    setSpeedState((current) => normalizeSpeed(current + direction * 5))
+  }
 
   const restore = useCallback((preferences: Preferences) => {
     setSpeedState(normalizeSpeed(preferences.speed))
@@ -714,6 +717,7 @@ export function usePlayer(
     step,
     seek,
     setSpeed,
+    adjustSpeed,
     setVolume,
     setMuted,
     restore,

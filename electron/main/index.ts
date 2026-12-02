@@ -26,6 +26,7 @@ let preferences: PreferenceStore
 let quitting = false
 const remote = new RemoteServer({
   staticRoot: path.join(directory, '../renderer'),
+  storagePath: path.join(app.getPath('userData'), 'remote-devices.json'),
   library: () => library.snapshot(),
   command: (request) => {
     if (!window || window.isDestroyed() || window.webContents.isDestroyed())
@@ -45,6 +46,7 @@ else {
     .then(async () => {
       preferences = new PreferenceStore(app.getPath('userData'))
       await preferences.load()
+      await remote.initialize().catch(console.error)
       protocol.handle('dance-media', (request) =>
         mediaResponse(request, library),
       )

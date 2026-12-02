@@ -108,6 +108,9 @@ export function useRemoteHost(
         case 'speed':
           p.setSpeed(command.value)
           break
+        case 'adjustSpeed':
+          p.adjustSpeed(command.direction)
+          break
         case 'volume':
           p.setVolume(command.value)
           break
