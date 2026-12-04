@@ -10,6 +10,7 @@ import {
   Music2,
   Timer,
   Settings2,
+  SkipForward,
 } from 'lucide-react'
 import type { PlayerState } from '../features/player/usePlayer'
 import { Cover } from './Cover'
@@ -127,105 +128,124 @@ export function Player({
         )}
 
         <div className="transport">
-          <button
-            className="icon-button"
-            title="5秒戻る"
-            aria-label="5秒戻る"
-            disabled={
-              !selection ||
-              !duration ||
-              player.waiting !== null ||
-              position <= 0
-            }
-            onClick={() => player.seekBy(-1)}
-          >
-            <SeekIcon direction={-1} />
-          </button>
-          <button
-            className="play-button"
-            data-playback-shortcut
-            aria-keyshortcuts="Space"
-            title={
-              player.waiting
-                ? '開始待ちを取り消す'
-                : playing
-                  ? '一時停止（Space）'
-                  : '再生（Space）'
-            }
-            aria-label={
-              player.waiting
-                ? '開始待ちを取り消す'
-                : playing
-                  ? '一時停止'
-                  : '再生'
-            }
-            disabled={!selection}
-            onClick={player.toggle}
-          >
-            {player.waiting ? (
-              <Square fill="currentColor" size={19} />
-            ) : playing ? (
-              <Pause fill="currentColor" size={22} />
-            ) : (
-              <Play fill="currentColor" size={22} />
-            )}
-          </button>
-          <button
-            className="icon-button"
-            title="停止して先頭に戻す（Shift＋Space）"
-            aria-keyshortcuts="Shift+Space"
-            aria-label="停止"
-            disabled={!selection}
-            onClick={player.stop}
-          >
-            <Square size={17} />
-          </button>
-          <button
-            className="icon-button"
-            title="5秒進む"
-            aria-label="5秒進む"
-            disabled={
-              !selection ||
-              !duration ||
-              player.waiting !== null ||
-              position >= duration
-            }
-            onClick={() => player.seekBy(1)}
-          >
-            <SeekIcon direction={1} />
-          </button>
-          <label className="mode">
-            <Music2 size={13} aria-hidden="true" />
-            <select
-              aria-label="再生モード"
-              title={
-                selection?.queueEntryId || selection?.resumeAfter?.queueEntryId
-                  ? 'キューの順番で再生します'
-                  : '再生中のアルバム内で再生します'
-              }
-              value={player.playbackMode}
-              onChange={(event) =>
-                player.setPlaybackMode(event.target.value as PlaybackMode)
-              }
+          <div className="transport-buttons">
+            <div className="transport-main">
+              <button
+                className="icon-button"
+                title="5秒戻る"
+                aria-label="5秒戻る"
+                disabled={
+                  !selection ||
+                  !duration ||
+                  player.waiting !== null ||
+                  position <= 0
+                }
+                onClick={() => player.seekBy(-1)}
+              >
+                <SeekIcon direction={-1} />
+              </button>
+              <button
+                className="play-button"
+                data-playback-shortcut
+                aria-keyshortcuts="Space"
+                title={
+                  player.waiting
+                    ? '開始待ちを取り消す'
+                    : playing
+                      ? '一時停止（Space）'
+                      : '再生（Space）'
+                }
+                aria-label={
+                  player.waiting
+                    ? '開始待ちを取り消す'
+                    : playing
+                      ? '一時停止'
+                      : '再生'
+                }
+                disabled={!selection}
+                onClick={player.toggle}
+              >
+                {player.waiting ? (
+                  <Square fill="currentColor" size={19} />
+                ) : playing ? (
+                  <Pause fill="currentColor" size={22} />
+                ) : (
+                  <Play fill="currentColor" size={22} />
+                )}
+              </button>
+              <button
+                className="icon-button"
+                title="5秒進む"
+                aria-label="5秒進む"
+                disabled={
+                  !selection ||
+                  !duration ||
+                  player.waiting !== null ||
+                  position >= duration
+                }
+                onClick={() => player.seekBy(1)}
+              >
+                <SeekIcon direction={1} />
+              </button>
+            </div>
+            <div className="transport-secondary">
+              <button
+                className="icon-button"
+                title="停止して先頭に戻す（Shift＋Space）"
+                aria-keyshortcuts="Shift+Space"
+                aria-label="停止"
+                disabled={!selection}
+                onClick={player.stop}
+              >
+                <Square size={17} />
+              </button>
+              <button
+                className="icon-button transport-next"
+                title="次の曲"
+                aria-label="次の曲"
+                disabled={!player.canNext}
+                onClick={() => player.step(1)}
+              >
+                <SkipForward size={18} />
+              </button>
+            </div>
+          </div>
+          <div className="transport-options">
+            <label className="mode">
+              <Music2 size={13} aria-hidden="true" />
+              <select
+                aria-label="再生モード"
+                title={
+                  selection?.queueEntryId ||
+                  selection?.resumeAfter?.queueEntryId
+                    ? 'キューの順番で再生します'
+                    : '再生中のアルバム内で再生します'
+                }
+                value={player.playbackMode}
+                onChange={(event) =>
+                  player.setPlaybackMode(event.target.value as PlaybackMode)
+                }
+              >
+                <option value="single">1曲で停止</option>
+                <option value="continuous">連続再生</option>
+                <option value="repeat-track">1曲ループ</option>
+                <option value="repeat-album">
+                  {selection?.queueEntryId ||
+                  selection?.resumeAfter?.queueEntryId
+                    ? 'キューループ'
+                    : 'アルバムループ'}
+                </option>
+              </select>
+            </label>
+            <button
+              className={`icon-button timing-open ${player.fadeOutEnabled || player.selectOnly || (player.startDelayEnabled && player.startDelay) || (player.trackGapEnabled && player.trackGap) ? 'active' : ''}`}
+              aria-label="再生設定を開く"
+              title={`曲名のクリック：${player.selectOnly ? '選択だけ' : '再生'}・開始 ${player.startDelayEnabled ? 'オン' : 'オフ'}（${player.startDelay}秒）・曲間 ${player.trackGapEnabled ? 'オン' : 'オフ'}（${player.trackGap}秒）`}
+              onClick={() => setShowTiming(true)}
             >
-              <option value="single">1曲で停止</option>
-              <option value="continuous">連続再生</option>
-              <option value="repeat-track">1曲ループ</option>
-              <option value="repeat-album">
-                {selection?.queueEntryId || selection?.resumeAfter?.queueEntryId
-                  ? 'キューループ'
-                  : 'アルバムループ'}
-              </option>
-            </select>
-          </label>
-          <button
-            className={`icon-button timing-open ${player.fadeOutEnabled || player.selectOnly || (player.startDelayEnabled && player.startDelay) || (player.trackGapEnabled && player.trackGap) ? 'active' : ''}`}
-            aria-label="再生設定を開く"
-            title={`曲名のクリック：${player.selectOnly ? '選択だけ' : '再生'}・開始 ${player.startDelayEnabled ? 'オン' : 'オフ'}（${player.startDelay}秒）・曲間 ${player.trackGapEnabled ? 'オン' : 'オフ'}（${player.trackGap}秒）`}
-            onClick={() => setShowTiming(true)}
-          >
-            <Settings2 size={18} />
-          </button>
+              <Settings2 size={18} />
+            </button>
+          </div>
         </div>
         <div className="seek">
           <span>{formatTime(position)}</span>

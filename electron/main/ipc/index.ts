@@ -27,6 +27,27 @@ import { z } from 'zod'
 import { recoverInterruptedRestore } from '../services/backup'
 import type { RemoteServer } from '../services/remote'
 import { remotePlaybackSchema } from '../../../shared/remote'
+import type { HistoryStore } from '../services/history'
+import {
+  historyInputSchema,
+  historyFilterSchema,
+  PC_ACTOR,
+} from '../../../shared/history'
+
+const HISTORY_OPERATIONS: Record<string, string> = {
+  'queue:save': 'キューを編集',
+  'playlist:queue': 'プレイリストをキューへ追加・再生',
+  'album:update': 'アルバム情報を編集',
+  'track:update': '曲の情報を編集',
+  'track:delete': '曲をライブラリから削除',
+  'track:restore': '曲を復元',
+  'playlist:save': 'プレイリストを保存',
+  'playlist:delete': 'プレイリストを削除',
+  'group:save': 'グループを保存',
+  'group:delete': 'グループを削除',
+  'library:confirm-audio-import': '音源を取り込み',
+  'backup:restore': 'バックアップから復元',
+}
 
 export function registerIpc(
   window: BrowserWindow,
@@ -35,6 +56,7 @@ export function registerIpc(
   rendererUrl: string,
   managedRoot: string,
   remote: RemoteServer,
+  history: HistoryStore,
 ): void {
   function trusted(event: IpcMainInvokeEvent): void {
     if (
@@ -52,6 +74,14 @@ export function registerIpc(
     ipcMain.removeHandler(channel)
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       trusted(event)
+      const actor =
+        remote.status().controlled &&
+        (channel === 'queue:save' || channel === 'playlist:queue')
+          ? {
+              kind: 'remote' as const,
+              name: remote.status().controllerName ?? '登録端末',
+            }
+          : PC_ACTOR
       try {
         const result = await operation(...args)
         if (
@@ -60,8 +90,30 @@ export function registerIpc(
           ('albums' in result || 'library' in result)
         )
           remote.libraryChanged()
+        if (HISTORY_OPERATIONS[channel])
+          history.record({
+            kind: 'operation',
+            actor,
+            track: null,
+            position: null,
+            speed: null,
+            detail: HISTORY_OPERATIONS[channel],
+          })
         return result
       } catch (error) {
+        if (!channel.startsWith('history:'))
+          history.record({
+            kind: 'error',
+            actor,
+            track: null,
+            position: null,
+            speed: null,
+            detail:
+              `${channel}: ${error instanceof Error ? error.message : '操作に失敗しました。'}`.slice(
+                0,
+                2000,
+              ),
+          })
         console.error(`[${channel}]`, error)
         throw new Error(
           error instanceof Error ? error.message : '操作に失敗しました。',
@@ -69,6 +121,26 @@ export function registerIpc(
       }
     })
   }
+
+  handle('history:record', (input) =>
+    history.record(historyInputSchema.parse(input)),
+  )
+  handle('history:list', (input) =>
+    history.list(historyFilterSchema.parse(input)),
+  )
+  handle('history:enabled', (value) =>
+    history.setEnabled(z.boolean().parse(value)),
+  )
+  handle('history:export', async (input) => {
+    const filter = historyFilterSchema.parse(input)
+    const result = await dialog.showSaveDialog(window, {
+      title: '使用履歴を書き出す',
+      defaultPath: `Dance-Music-history-${new Date().toLocaleDateString('sv-SE')}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    })
+    if (result.canceled || !result.filePath) return null
+    return { count: await history.exportCSV(result.filePath, filter) }
+  })
 
   const offRemote = remote.subscribe((status) => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed())

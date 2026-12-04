@@ -27,6 +27,7 @@ import {
   Clock,
   Tablet,
   Unplug,
+  History,
 } from 'lucide-react'
 import type {
   Album,
@@ -37,6 +38,13 @@ import type {
   TrackDetails,
 } from '../shared/types'
 import { Cover } from './components/Cover'
+import { HistoryPanel } from './components/HistoryPanel'
+import type { HistoryActor } from '../shared/history'
+import {
+  historyActor,
+  recordHistory,
+  withHistoryActor,
+} from './features/player/history'
 import { AppIcon } from './components/AppIcon'
 import { BackupPanel } from './components/BackupPanel'
 import type { BackupProgress, RestoreResult } from '../shared/backup'
@@ -101,6 +109,27 @@ export default function App() {
     null,
   )
   const [showBackup, setShowBackup] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  useEffect(() => {
+    const record = (detail: string) =>
+      recordHistory({
+        kind: 'error',
+        track: null,
+        position: null,
+        speed: null,
+        detail: detail.slice(0, 2000),
+      })
+    const error = (event: ErrorEvent) =>
+      record(event.message || '画面で予期しないエラーが発生しました。')
+    const rejection = (event: PromiseRejectionEvent) =>
+      record(errorMessage(event.reason))
+    window.addEventListener('error', error)
+    window.addEventListener('unhandledrejection', rejection)
+    return () => {
+      window.removeEventListener('error', error)
+      window.removeEventListener('unhandledrejection', rejection)
+    }
+  }, [])
   const [showRemote, setShowRemote] = useState<'connect' | 'devices' | null>(
     null,
   )
@@ -140,6 +169,7 @@ export default function App() {
   const [pendingQueuePlay, setPendingQueuePlay] = useState<{
     id: string
     autoplay: boolean
+    actor: HistoryActor
   } | null>(null)
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
@@ -164,6 +194,7 @@ export default function App() {
   useEffect(() => {
     if (!remote.status.controlled) return
     setShowBackup(false)
+    setShowHistory(false)
     setShowQueue(false)
     setEnlarged(false)
     setEditingAlbum(null)
@@ -238,6 +269,10 @@ export default function App() {
     }
     const methods: (keyof LibraryApi)[] = [
       'initialize',
+      'recordHistory',
+      'getHistory',
+      'setHistoryEnabled',
+      'exportHistory',
       'getRemoteStatus',
       'startRemote',
       'disconnectRemote',
@@ -375,7 +410,9 @@ export default function App() {
       !library?.queue.some((entry) => entry.id === pendingQueuePlay.id)
     )
       return
-    playQueue(pendingQueuePlay.id, pendingQueuePlay.autoplay)
+    withHistoryActor(pendingQueuePlay.actor, () =>
+      playQueue(pendingQueuePlay.id, pendingQueuePlay.autoplay),
+    )
     setPendingQueuePlay(null)
   }, [library, pendingQueuePlay, playQueue])
 
@@ -663,6 +700,7 @@ export default function App() {
     autoplay = true,
   ): Promise<void> {
     const playlist = library?.playlists.find((item) => item.id === id)
+    const actor = historyActor()
     const playable =
       library && playlist
         ? resolvePlaylist(library, playlist).filter(
@@ -679,7 +717,7 @@ export default function App() {
       const next = await window.libraryApi.queuePlaylist(id, mode)
       if (mode === 'replace') {
         const id = next.queue[start]?.id
-        setPendingQueuePlay(id ? { id, autoplay } : null)
+        setPendingQueuePlay(id ? { id, autoplay, actor } : null)
       }
       return next
     })
@@ -877,6 +915,14 @@ export default function App() {
           >
             <Archive size={19} />
             <span>バックアップ</span>
+          </button>
+          <button
+            className="nav-item"
+            disabled={!ready}
+            onClick={() => setShowHistory(true)}
+          >
+            <History size={19} />
+            <span>使用履歴</span>
           </button>
           <span className="version">Dance Music Library · v0.1.0</span>
         </div>
@@ -1597,6 +1643,7 @@ export default function App() {
           onClose={() => setShowBackup(false)}
         />
       )}
+      {showHistory && <HistoryPanel onClose={() => setShowHistory(false)} />}
       {showQueue && (
         <QueuePanel
           player={player}

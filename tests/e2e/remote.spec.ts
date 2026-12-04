@@ -5,7 +5,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test'
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -27,7 +27,7 @@ function silence() {
   data.writeUInt32LE(data.length - 44, 40)
   return data
 }
-async function setup() {
+async function setup(corruptHistory = false) {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-remote-ui-'))
   const profile = path.join(root, 'profile')
   const source = path.join(root, 'source')
@@ -57,6 +57,11 @@ async function setup() {
       height: 860,
     }),
   )
+  if (corruptHistory)
+    await writeFile(
+      path.join(profile, 'history.sqlite'),
+      'preserve corrupt history',
+    )
   const app = await electron.launch({
     executablePath: require('electron'),
     args: ['.', `--user-data-dir=${profile}`],
@@ -199,6 +204,253 @@ const position = (pc: Page) =>
     .locator('audio')
     .evaluate((audio) => (audio as HTMLAudioElement).currentTime)
 
+test('usage history records actual remote playback, searches and exports, and its off switch persists without removing past entries', async () => {
+  const fixture = await setup()
+  const root = fixture.root
+  let app = fixture.app
+  let pc = fixture.pc
+  try {
+    await pc.evaluate(async () => {
+      const state = await window.libraryApi.initialize()
+      await window.libraryApi.savePreferences({
+        speed: 100,
+        volume: 0,
+        playbackMode: 'single',
+        selectOnly: true,
+        startDelay: 30,
+        startDelayEnabled: true,
+      })
+      if (!state.library) throw new Error('missing fixture')
+    })
+    await pc.reload()
+    await expect(pc.locator('.album-card')).toHaveCount(2)
+    const log = () =>
+      pc.evaluate(() =>
+        window.libraryApi.getHistory({ query: 'Waltz', category: 'all' }),
+      )
+    const remote = await tablet(
+      app,
+      await showQR(pc),
+      'history-phone',
+      true,
+      '履歴用スマホ',
+    )
+    await remote.setViewportSize({ width: 390, height: 844 })
+    await remote.getByRole('button', { name: 'Waltz 2曲', exact: true }).click()
+    await remote
+      .getByRole('button', { name: '01 First Waltz', exact: true })
+      .click()
+    await expect
+      .poll(
+        async () =>
+          (await log()).entries.filter((item) => item.kind === 'select').length,
+      )
+      .toBe(1)
+    expect(
+      (await log()).entries.filter((item) => item.kind === 'play'),
+    ).toHaveLength(0)
+    expect(await paused(pc)).toBe(true)
+    await remote
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect(remote.locator('.remote-compact-track')).toContainText(
+      '開始まであと',
+    )
+    expect(
+      (await log()).entries.filter((item) => item.kind === 'play'),
+    ).toHaveLength(0)
+    await openPlayer(remote)
+    await remote
+      .getByRole('button', { name: '今すぐ再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await expect
+      .poll(
+        async () =>
+          (await log()).entries.filter((item) => item.kind === 'play').length,
+      )
+      .toBe(1)
+    expect(
+      (await log()).entries.find((item) => item.kind === 'play')?.actor.name,
+    ).toBe('履歴用スマホ')
+    const details = remote.getByRole('dialog', {
+      name: '再生コントロール',
+      exact: true,
+    })
+    await details.getByRole('button', { name: '一時停止', exact: true }).click()
+    await details.getByRole('button', { name: '5秒進む', exact: true }).click()
+    await details
+      .getByRole('button', { name: '速度を5%上げる', exact: true })
+      .click()
+    await details.getByRole('button', { name: '再生', exact: true }).click()
+    await expect
+      .poll(
+        async () =>
+          (await log()).entries.filter((item) => item.kind === 'resume').length,
+      )
+      .toBe(1)
+    await details.getByRole('button', { name: '停止', exact: true }).click()
+    await closePlayer(remote)
+    await remote
+      .getByRole('button', { name: '操作を解除', exact: true })
+      .click()
+    await pc
+      .getByRole('dialog', { name: 'タブレット接続', exact: true })
+      .getByRole('button', { name: '接続画面を閉じる', exact: true })
+      .click()
+    await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
+    const panel = pc.getByRole('dialog', { name: '使用履歴', exact: true })
+    await expect(
+      panel.getByRole('switch', { name: '履歴を記録する', exact: true }),
+    ).toBeChecked()
+    await panel
+      .getByRole('searchbox', { name: '履歴を検索', exact: true })
+      .fill('Waltz')
+    await expect(panel.locator('tbody')).toContainText('履歴用スマホ')
+    await expect(panel.locator('tr[data-history-kind="play"]')).toHaveCount(1)
+    const exportFile = path.join(root, 'history.csv')
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showSaveDialog = (async () => ({
+        canceled: false,
+        filePath: file,
+      })) as typeof dialog.showSaveDialog
+    }, exportFile)
+    await panel
+      .getByRole('button', { name: 'CSVを書き出す', exact: true })
+      .click()
+    await expect(panel.getByRole('status')).toContainText('件を書き出しました')
+    const text = await readFile(exportFile, 'utf8')
+    expect(text.startsWith('\uFEFF')).toBe(true)
+    expect(text).toContain('履歴用スマホ')
+    expect(text).toContain('再生開始')
+    expect(text).toContain('105')
+    await app.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = (async () => ({
+        canceled: true,
+        filePath: '',
+      })) as typeof dialog.showSaveDialog
+    })
+    await panel
+      .getByRole('button', { name: 'CSVを書き出す', exact: true })
+      .click()
+    await expect(
+      panel.getByRole('button', { name: 'CSVを書き出す', exact: true }),
+    ).toBeEnabled()
+    expect(await readFile(exportFile, 'utf8')).toBe(text)
+    await panel
+      .getByRole('switch', { name: '履歴を記録する', exact: true })
+      .click()
+    await expect(
+      panel.getByRole('switch', { name: '履歴を記録する', exact: true }),
+    ).not.toBeChecked()
+    const before = await pc.evaluate(() =>
+      window.libraryApi.getHistory({ query: '', category: 'all' }),
+    )
+    await panel
+      .getByRole('button', { name: '使用履歴を閉じる', exact: true })
+      .click()
+    await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await pc.getByRole('button', { name: '今すぐ再生', exact: true }).click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await pc.getByRole('button', { name: '一時停止', exact: true }).click()
+    expect(
+      (
+        await pc.evaluate(() =>
+          window.libraryApi.getHistory({ query: '', category: 'all' }),
+        )
+      ).total,
+    ).toBe(before.total)
+    await app.close()
+    app = await electron.launch({
+      executablePath: require('electron'),
+      args: ['.', `--user-data-dir=${path.join(root, 'profile')}`],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+    })
+    pc = await app.firstWindow()
+    await expect(pc.locator('.album-card')).toHaveCount(2)
+    await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
+    const restoredPanel = pc.getByRole('dialog', {
+      name: '使用履歴',
+      exact: true,
+    })
+    await expect(
+      restoredPanel.getByRole('switch', {
+        name: '履歴を記録する',
+        exact: true,
+      }),
+    ).not.toBeChecked()
+    expect(
+      (
+        await pc.evaluate(() =>
+          window.libraryApi.getHistory({ query: '', category: 'all' }),
+        )
+      ).total,
+    ).toBe(before.total)
+    await pc.setViewportSize({ width: 920, height: 640 })
+    await expect(
+      restoredPanel.getByRole('button', { name: 'CSVを書き出す', exact: true }),
+    ).toBeInViewport()
+    await restoredPanel
+      .getByRole('switch', { name: '履歴を記録する', exact: true })
+      .click()
+    await expect(
+      restoredPanel.getByRole('switch', {
+        name: '履歴を記録する',
+        exact: true,
+      }),
+    ).toBeChecked()
+    await pc.screenshot({ path: 'test-results/usage-history.png' })
+    await restoredPanel
+      .getByRole('button', { name: '使用履歴を閉じる', exact: true })
+      .click()
+    await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await pc.getByRole('button', { name: '今すぐ再生', exact: true }).click()
+    await expect
+      .poll(
+        async () =>
+          (await log()).entries.filter((item) => item.kind === 'play').length,
+      )
+      .toBe(2)
+    expect(
+      (await log()).entries.find((item) => item.kind === 'play')?.actor.name,
+    ).toBe('PC')
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a corrupt usage history shows an error without blocking library operations or playback', async () => {
+  const { root, app, pc } = await setup(true)
+  try {
+    await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
+    const panel = pc.getByRole('dialog', { name: '使用履歴', exact: true })
+    await expect(panel.getByRole('alert')).toContainText('使用履歴を開けません')
+    expect(await paused(pc)).toBe(false)
+    await panel
+      .getByRole('button', { name: '使用履歴を閉じる', exact: true })
+      .click()
+    await pc.getByRole('button', { name: '一時停止', exact: true }).click()
+    expect(
+      await readFile(path.join(root, 'profile', 'history.sqlite'), 'utf8'),
+    ).toBe('preserve corrupt history')
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 async function seedEditableQueue(pc: Page, count = 5) {
   const entries = await pc.evaluate(async (count) => {
     const data = (await window.libraryApi.initialize()).library!
@@ -233,8 +485,11 @@ test('PC and phone five-second buttons seek within the current song and preserve
       controls.getByRole('button', { name: '5秒進む', exact: true }),
     ).toBeDisabled()
     await expect(
-      controls.getByRole('button', { name: /^(前の曲|次の曲)$/ }),
+      controls.getByRole('button', { name: '前の曲', exact: true }),
     ).toHaveCount(0)
+    await expect(
+      controls.getByRole('button', { name: '次の曲', exact: true }),
+    ).toBeDisabled()
     await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
     await pc
       .getByRole('button', { name: '01 Firstを再生', exact: true })
@@ -331,6 +586,185 @@ test('PC and phone five-second buttons seek within the current song and preserve
     await expect(
       details.getByRole('button', { name: '5秒進む', exact: true }),
     ).toBeDisabled()
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('five grouped controls preserve paused next-track navigation and prioritize reservations on PC and phones', async () => {
+  const { root, app, pc } = await setup()
+  try {
+    const entries = await seedEditableQueue(pc)
+    const library = (await pc.evaluate(() => window.libraryApi.initialize()))
+      .library!
+    const waltz = library.albums.find((album) => album.title === 'Waltz')!
+    const rumba = library.albums.find((album) => album.title === 'Rumba')!
+    const source = (id: number) => `dance-media://${library.token}/track/${id}`
+    const controls = pc.locator('.transport-buttons')
+    await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await controls
+      .getByRole('button', { name: '一時停止', exact: true })
+      .click()
+    await controls.getByRole('button', { name: '次の曲', exact: true }).click()
+    await expect(pc.locator('audio')).toHaveAttribute(
+      'src',
+      source(waltz.tracks[1].id),
+    )
+    expect(await paused(pc)).toBe(true)
+    expect(await position(pc)).toBe(0)
+    await expect(
+      controls.getByRole('button', { name: '次の曲', exact: true }),
+    ).toBeDisabled()
+    expect(
+      await controls
+        .getByRole('button')
+        .evaluateAll((buttons) =>
+          buttons.map((button) => button.getAttribute('aria-label')),
+        ),
+    ).toEqual(['5秒戻る', '再生', '5秒進む', '停止', '次の曲'])
+    await pc
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await controls.getByRole('button', { name: '次の曲', exact: true }).click()
+    await expect(pc.locator('audio')).toHaveAttribute(
+      'src',
+      source(waltz.tracks[1].id),
+    )
+    await expect.poll(() => paused(pc)).toBe(false)
+    await pc
+      .getByRole('button', { name: '再生キューを開く（5曲）', exact: true })
+      .click()
+    const queue = pc.getByRole('dialog', { name: '再生キュー', exact: false })
+    await queue
+      .getByRole('button', {
+        name: '01 Firstをキューの3番目から再生',
+        exact: true,
+      })
+      .click()
+    await queue
+      .getByRole('button', { name: '再生キューを閉じる', exact: true })
+      .click()
+    await controls
+      .getByRole('button', { name: '一時停止', exact: true })
+      .click()
+    await controls.getByRole('button', { name: '次の曲', exact: true }).click()
+    await expect(pc.locator('audio')).toHaveAttribute(
+      'src',
+      source(entries[3].trackId),
+    )
+    expect(await paused(pc)).toBe(true)
+    await pc.screenshot({ path: 'test-results/five-controls-desktop.png' })
+    const remote = await tablet(app, await showQR(pc), 'five-controls')
+    await remote.setViewportSize({ width: 390, height: 844 })
+    await expect(
+      remote.getByRole('button', { name: '再生詳細を開く', exact: true }),
+    ).toBeVisible()
+    expect(await remote.locator('.remote-compact-buttons button').count()).toBe(
+      2,
+    )
+    await remote.getByRole('button', { name: 'Waltz 2曲', exact: true }).click()
+    await remote
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await openPlayer(remote)
+    const details = remote.getByRole('dialog', {
+      name: '再生コントロール',
+      exact: true,
+    })
+    await details.getByRole('button', { name: '次の曲', exact: true }).click()
+    await expect(pc.locator('audio')).toHaveAttribute(
+      'src',
+      source(waltz.tracks[1].id),
+    )
+    await expect.poll(() => paused(pc)).toBe(false)
+    await closePlayer(remote)
+    await remote
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await openPlayer(remote)
+    await details.getByRole('button', { name: '一時停止', exact: true }).click()
+    await closePlayer(remote)
+    await remote
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
+    await remote.getByRole('button', { name: 'Rumba 2曲', exact: true }).click()
+    await remote
+      .locator('.remote-track')
+      .nth(1)
+      .getByRole('button', { name: '02 Secondの操作', exact: true })
+      .click()
+    await remote.getByRole('button', { name: '次に再生', exact: true }).click()
+    await openPlayer(remote)
+    await details.getByRole('button', { name: '次の曲', exact: true }).click()
+    await expect(pc.locator('audio')).toHaveAttribute(
+      'src',
+      source(rumba.tracks[1].id),
+    )
+    expect(await paused(pc)).toBe(true)
+    expect(await position(pc)).toBe(0)
+    await expect(
+      details.getByRole('button', { name: 'Rumba', exact: true }),
+    ).toBeVisible()
+    await details.getByRole('button', { name: '次の曲', exact: true }).click()
+    await expect(pc.locator('audio')).toHaveAttribute(
+      'src',
+      source(waltz.tracks[1].id),
+    )
+    expect(await paused(pc)).toBe(true)
+    await expect(
+      details.getByRole('button', { name: '次の曲', exact: true }),
+    ).toBeDisabled()
+    await remote.screenshot({ path: 'test-results/five-controls-phone.png' })
+    await remote.setViewportSize({ width: 320, height: 640 })
+    for (const button of await details
+      .locator('.remote-transport button')
+      .all())
+      await expect(button).toBeInViewport()
+    const forward = (await details
+      .getByRole('button', { name: '5秒進む', exact: true })
+      .boundingBox())!
+    const stop = (await details
+      .getByRole('button', { name: '停止', exact: true })
+      .boundingBox())!
+    expect(stop.x - forward.x - forward.width).toBeGreaterThanOrEqual(12)
+    expect(
+      await details.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true)
+    await remote.setViewportSize({ width: 820, height: 1050 })
+    await expect(details).toHaveCount(0)
+    for (const button of await remote.locator('.remote-transport button').all())
+      await expect(button).toBeInViewport()
+    expect(
+      await remote.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await remote
+      .getByRole('button', { name: '操作を解除', exact: true })
+      .click()
+    await pc
+      .getByRole('dialog', { name: 'タブレット接続', exact: true })
+      .getByRole('button', { name: '接続画面を閉じる', exact: true })
+      .click()
+    await pc.setViewportSize({ width: 920, height: 640 })
+    for (const button of await controls.getByRole('button').all())
+      await expect(button).toBeInViewport()
+    expect(
+      await pc.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await pc.screenshot({
+      path: 'test-results/five-controls-desktop-narrow.png',
+    })
   } finally {
     await app.close()
     await rm(root, { recursive: true, force: true })

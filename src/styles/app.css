@@ -2726,10 +2726,35 @@ svg {
 }
 .transport {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
   gap: 12px;
   margin-bottom: 15px;
+}
+.transport-buttons,
+.transport-main,
+.transport-secondary,
+.transport-options {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.transport-buttons {
+  gap: 16px;
+}
+.transport-main,
+.transport-secondary,
+.transport-options {
+  gap: 8px;
+}
+.transport-next {
+  width: 40px;
+  height: 44px;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
 }
 .icon-button {
   width: 30px;

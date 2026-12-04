@@ -28,6 +28,13 @@ import {
   refreshReservation,
   resolveAnchor,
 } from '../../../shared/reservations'
+import {
+  AUTOMATIC_ACTOR,
+  PC_ACTOR,
+  type HistoryActor,
+  type HistoryInput,
+} from '../../../shared/history'
+import { historyActor, recordHistory, withHistoryActor } from './history'
 import type {
   PlaybackAnchor,
   PlaybackReservation,
@@ -44,13 +51,56 @@ export interface PlayingSelection {
 }
 
 export function usePlayer(
-  onError: (message: string) => void,
+  onPlayerError: (message: string) => void,
   library: LibrarySnapshot | null,
 ) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const selectionRef = useRef<PlayingSelection | null>(null)
   const playbackVersion = useRef(0)
   const onEndedRef = useRef<() => void>(() => {})
+  const playbackActor = useRef<HistoryActor>(PC_ACTOR)
+  const audibleHistory = useRef({ played: false, logged: false })
+  const log = useCallback(
+    (
+      kind: HistoryInput['kind'],
+      detail = '',
+      actor?: HistoryActor,
+      speedOverride?: number,
+    ) => {
+      const current = selectionRef.current
+      const audio = audioRef.current
+      recordHistory({
+        kind,
+        detail: detail.slice(0, 2000),
+        actor,
+        track: current
+          ? {
+              id: current.track.id,
+              albumId: current.album.id,
+              title: current.track.title,
+              albumTitle: current.album.title,
+            }
+          : null,
+        position:
+          audio && Number.isFinite(audio.currentTime)
+            ? Math.max(0, audio.currentTime)
+            : null,
+        speed:
+          speedOverride ??
+          (audio
+            ? Math.max(50, Math.min(150, audio.playbackRate * 100))
+            : null),
+      })
+    },
+    [],
+  )
+  const onError = useCallback(
+    (message: string) => {
+      log('error', message)
+      onPlayerError(message)
+    },
+    [log, onPlayerError],
+  )
   const [selection, setSelection] = useState<PlayingSelection | null>(null)
   const [playing, setPlaying] = useState(false)
   const [position, setPosition] = useState(0)
@@ -82,7 +132,7 @@ export function usePlayer(
             )
         },
         setFadeState,
-        () => finishFadeRef.current(),
+        () => withHistoryActor(AUTOMATIC_ACTOR, () => finishFadeRef.current()),
       ),
   )
   const [waiting, setWaiting] = useState<CountdownState | null>(null)
@@ -120,6 +170,21 @@ export function usePlayer(
     const audible = () => {
       if (!audio.paused && audio.readyState >= 2) fade.resume()
     }
+    const playingAudibly = () => {
+      audible()
+      if (
+        !audio.paused &&
+        audio.readyState >= 2 &&
+        !audibleHistory.current.logged
+      ) {
+        log(
+          audibleHistory.current.played ? 'resume' : 'play',
+          '',
+          playbackActor.current,
+        )
+        audibleHistory.current = { played: true, logged: true }
+      }
+    }
     const buffering = () => {
       fade.pause()
     }
@@ -130,8 +195,11 @@ export function usePlayer(
     }
     const ended = () => {
       if (!audio.ended) return
-      if (fade.pause()) finishFadeRef.current()
-      else onEndedRef.current()
+      log('ended', '', AUTOMATIC_ACTOR)
+      withHistoryActor(AUTOMATIC_ACTOR, () => {
+        if (fade.pause()) finishFadeRef.current()
+        else onEndedRef.current()
+      })
     }
     const error = () => {
       if (!selectionRef.current) return
@@ -139,14 +207,16 @@ export function usePlayer(
       audio.pause()
       fade.cancel()
       setPlaying(false)
-      onError(
-        '音源を再生できません。ファイルの保存先・形式を確認し、ライブラリを再読み込みしてください。',
+      withHistoryActor(playbackActor.current, () =>
+        onError(
+          '音源を再生できません。ファイルの保存先・形式を確認し、ライブラリを再読み込みしてください。',
+        ),
       )
     }
     audio.addEventListener('timeupdate', updateTime)
     audio.addEventListener('durationchange', updateDuration)
     audio.addEventListener('play', play)
-    audio.addEventListener('playing', audible)
+    audio.addEventListener('playing', playingAudibly)
     audio.addEventListener('waiting', buffering)
     audio.addEventListener('seeking', buffering)
     audio.addEventListener('seeked', audible)
@@ -161,7 +231,7 @@ export function usePlayer(
       audio.removeEventListener('timeupdate', updateTime)
       audio.removeEventListener('durationchange', updateDuration)
       audio.removeEventListener('play', play)
-      audio.removeEventListener('playing', audible)
+      audio.removeEventListener('playing', playingAudibly)
       audio.removeEventListener('waiting', buffering)
       audio.removeEventListener('seeking', buffering)
       audio.removeEventListener('seeked', audible)
@@ -172,7 +242,7 @@ export function usePlayer(
       audio.remove()
       audioRef.current = null
     }
-  }, [onError, invalidatePlayback, fade])
+  }, [onError, invalidatePlayback, fade, log])
 
   useEffect(() => {
     if (audioRef.current) {
@@ -194,7 +264,9 @@ export function usePlayer(
       if (error instanceof DOMException && error.name === 'AbortError') return
       audioRef.current?.pause()
       fade.cancel()
-      onError('再生を開始できませんでした。音源ファイルを確認してください。')
+      withHistoryActor(playbackActor.current, () =>
+        onError('再生を開始できませんでした。音源ファイルを確認してください。'),
+      )
     },
     [onError, fade],
   )
@@ -204,6 +276,7 @@ export function usePlayer(
       countdown.cancel()
       const audio = audioRef.current
       if (!audio || !selectionRef.current) return
+      playbackActor.current = historyActor()
       const version = ++playbackVersion.current
       countdown.start(delay, () => {
         const current = selectionRef.current
@@ -234,8 +307,11 @@ export function usePlayer(
   )
 
   const startNow = useCallback(() => {
-    if (countdown.pending) beginPlayback(0)
-  }, [beginPlayback, countdown])
+    if (countdown.pending) {
+      log('operation', '開始待ちを終了して再生')
+      beginPlayback(0)
+    }
+  }, [beginPlayback, countdown, log])
 
   const loadTrack = useCallback(
     (
@@ -255,6 +331,8 @@ export function usePlayer(
         )
         return
       }
+      if (selectionRef.current && (!audio.paused || countdown.pending))
+        log('stop', '別の曲を選択')
       countdown.cancel()
       ++playbackVersion.current
       const next = {
@@ -268,6 +346,7 @@ export function usePlayer(
       audio.pause()
       fade.cancel()
       setFadeCompleted(false)
+      audibleHistory.current = { played: false, logged: false }
       setPlaying(false)
       restartDelay.current = true
       selectionRef.current = next
@@ -278,9 +357,18 @@ export function usePlayer(
       audio.currentTime = 0
       audio.playbackRate = audio.defaultPlaybackRate
       audio.preservesPitch = true
+      log('select', autoplay ? '再生を要求' : '選択のみ（再生待ち）')
       if (autoplay) beginPlayback(delay)
     },
-    [onError, beginPlayback, startDelay, startDelayEnabled, countdown, fade],
+    [
+      onError,
+      beginPlayback,
+      startDelay,
+      startDelayEnabled,
+      countdown,
+      fade,
+      log,
+    ],
   )
 
   const playTrack = useCallback(
@@ -363,28 +451,34 @@ export function usePlayer(
         kind,
         unavailable: false,
       })
+      log(
+        'reservation',
+        `${kind === 'final' ? '最後の曲' : '次に再生'}: ${track.title} / ${album.title}`,
+      )
       return true
     },
-    [onError, setReservation],
+    [onError, setReservation, log],
   )
 
-  const cancelReservation = useCallback(
-    () => setReservation(null),
-    [setReservation],
-  )
+  const cancelReservation = useCallback(() => {
+    if (reservationRef.current) log('reservation', '再生予約を取り消し')
+    setReservation(null)
+  }, [setReservation, log])
   const cancelFinishAfter = useCallback(() => {
     const current = selectionRef.current
     if (current?.reservationKind !== 'final') return
     const updated = { ...current, reservationKind: 'next' as const }
     selectionRef.current = updated
     setSelection(updated)
-  }, [])
+    log('reservation', 'この曲で終了を取り消し')
+  }, [log])
 
   const toggle = useCallback(() => {
     const audio = audioRef.current
     if (!audio || !selectionRef.current) return
     if (countdown.pending) {
       ++playbackVersion.current
+      log('stop', '開始待ちを中止')
       countdown.cancel()
       return
     }
@@ -392,12 +486,17 @@ export function usePlayer(
       beginPlayback(restartDelay.current && startDelayEnabled ? startDelay : 0)
     } else {
       ++playbackVersion.current
+      log('pause')
+      audibleHistory.current.logged = false
       fade.pause()
       audio.pause()
     }
-  }, [beginPlayback, startDelay, startDelayEnabled, countdown, fade])
+  }, [beginPlayback, startDelay, startDelayEnabled, countdown, fade, log])
 
   const stop = useCallback(() => {
+    if (selectionRef.current && !audioRef.current?.ended)
+      log('stop', countdown.pending ? '開始待ちを中止' : '')
+    audibleHistory.current = { played: false, logged: false }
     ++playbackVersion.current
     countdown.cancel()
     restartDelay.current = true
@@ -410,7 +509,7 @@ export function usePlayer(
     setFadeCompleted(false)
     setPosition(0)
     setPlaying(false)
-  }, [countdown, fade])
+  }, [countdown, fade, log])
 
   useEffect(() => {
     finishFadeRef.current = () => {
@@ -437,6 +536,7 @@ export function usePlayer(
     (
       current: PlayingSelection,
       delay = startDelayEnabled ? startDelay : 0,
+      autoplay = true,
     ): boolean => {
       const pending = reservationRef.current
       if (!pending) return false
@@ -462,6 +562,7 @@ export function usePlayer(
           },
         },
         delay,
+        autoplay,
       )
       return true
     },
@@ -608,9 +709,12 @@ export function usePlayer(
   function step(direction: -1 | 1) {
     const current = selectionRef.current
     if (!current) return
+    const autoplay =
+      Boolean(audioRef.current && !audioRef.current.paused) || countdown.pending
+    log('operation', direction === 1 ? '次の曲へ移動' : '前の曲へ移動')
     if (direction === 1 && reservationRef.current) {
       stop()
-      playReserved(current)
+      playReserved(current, undefined, autoplay)
       return
     }
     if (current.resumeAfter) {
@@ -621,7 +725,15 @@ export function usePlayer(
           : nextAfterReservation(library, current.resumeAfter, 'continuous')
       if (next) {
         setReservation(null)
-        loadTrack(next.album, next.track, next.token, next.queueEntryId)
+        loadTrack(
+          next.album,
+          next.track,
+          next.token,
+          next.queueEntryId,
+          undefined,
+          undefined,
+          autoplay,
+        )
       }
       return
     }
@@ -632,17 +744,36 @@ export function usePlayer(
         current.queueEntryId,
         direction,
       )
-      if (next) loadTrack(next.album, next.track, next.token, next.id)
+      if (next)
+        loadTrack(
+          next.album,
+          next.track,
+          next.token,
+          next.id,
+          undefined,
+          undefined,
+          autoplay,
+        )
       return
     }
     const next = albumStep(direction)
-    if (next) playTrack(current.album, next, current.token)
+    if (next)
+      loadTrack(
+        current.album,
+        next,
+        current.token,
+        null,
+        undefined,
+        undefined,
+        autoplay,
+      )
   }
 
   function seek(value: number) {
     if (!audioRef.current || !Number.isFinite(value) || !duration) return
     audioRef.current.currentTime = Math.max(0, Math.min(duration, value))
     setPosition(audioRef.current.currentTime)
+    log('seek', `${audioRef.current.currentTime.toFixed(1)}秒へ移動`)
   }
   function seekBy(direction: -1 | 1) {
     const audio = audioRef.current
@@ -658,9 +789,15 @@ export function usePlayer(
   }
 
   function setSpeed(value: number) {
-    if (Number.isFinite(value)) setSpeedState(normalizeSpeed(value))
+    if (Number.isFinite(value)) {
+      const next = normalizeSpeed(value)
+      if (next !== speed) log('speed', `${next}%`, undefined, next)
+      setSpeedState(next)
+    }
   }
   function adjustSpeed(direction: -1 | 1) {
+    const next = normalizeSpeed(speed + direction * 5)
+    if (next !== speed) log('speed', `${next}%`, undefined, next)
     setSpeedState((current) => normalizeSpeed(current + direction * 5))
   }
 
@@ -702,6 +839,10 @@ export function usePlayer(
     waiting,
     startNow,
     setSettings: (settings: PlaybackSettings) => {
+      log(
+        'settings',
+        `選択のみ:${settings.selectOnly ? 'オン' : 'オフ'} / 開始待ち:${settings.startDelayEnabled ? settings.startDelay : 0}秒 / 曲間:${settings.trackGapEnabled ? settings.trackGap : 0}秒 / フェード:${settings.fadeOutEnabled ? settings.fadeOutAfter + '秒' : 'オフ'}`,
+      )
       setStartDelay(normalizePlaybackDelay(settings.startDelay))
       setTrackGap(normalizePlaybackDelay(settings.trackGap))
       setStartDelayEnabled(settings.startDelayEnabled)
@@ -713,7 +854,14 @@ export function usePlayer(
       fadeSettings.current = { enabled: settings.fadeOutEnabled, after }
       if (!settings.fadeOutEnabled) fade.cancel()
     },
-    setPlaybackMode,
+    setPlaybackMode: (mode: PlaybackMode) => {
+      if (mode !== playbackMode)
+        log(
+          'settings',
+          `再生モード: ${{ single: '1曲で停止', continuous: '連続再生', 'repeat-track': '1曲ループ', 'repeat-album': '全体ループ' }[mode]}`,
+        )
+      setPlaybackMode(mode)
+    },
     queue,
     playQueue,
     reservation,
@@ -732,8 +880,15 @@ export function usePlayer(
     seekBy,
     setSpeed,
     adjustSpeed,
-    setVolume,
-    setMuted,
+    setVolume: (value: number) => {
+      if (value !== volume)
+        log('operation', `音量: ${Math.round(value * 100)}%`)
+      setVolume(value)
+    },
+    setMuted: (value: boolean) => {
+      if (value !== muted) log('operation', value ? 'ミュート' : 'ミュート解除')
+      setMuted(value)
+    },
     restore,
   }
 }

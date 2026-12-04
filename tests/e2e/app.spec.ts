@@ -44,11 +44,17 @@ async function chooseImport(
     })) as typeof dialog.showOpenDialog
   }, paths)
   await page.getByRole('button', { name: '音源を追加', exact: true }).click()
-  if (confirm)
-    await page
-      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+  if (confirm) {
+    const importDialog = page.getByRole('dialog', {
+      name: '音源を取り込む',
+      exact: true,
+    })
+    await importDialog
       .getByRole('button', { name: '取り込む', exact: true })
       .click()
+    // Wait for the confirmation render before observing the final idle state.
+    await expect(importDialog).not.toBeVisible()
+  }
   await expect(page.locator('.main-content')).toHaveAttribute(
     'aria-busy',
     'false',
@@ -1890,7 +1896,7 @@ test('final song reservations replace, cancel and play next without interrupting
     ).toEqual({ paused: true, position: 0 })
     await expect(
       page.getByRole('button', { name: '次の曲', exact: true }),
-    ).toHaveCount(0)
+    ).toBeDisabled()
     await expect(
       page.getByRole('button', {
         name: '再生キューを開く（2曲）',

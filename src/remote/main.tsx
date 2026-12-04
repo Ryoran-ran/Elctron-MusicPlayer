@@ -23,6 +23,7 @@ import {
   RotateCw,
   RotateCcw,
   GripVertical,
+  SkipForward,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { SeekIcon } from '../components/SeekIcon'
@@ -615,62 +616,75 @@ function RemoteApp() {
         <span>音楽はPCから再生</span>
       </div>
       <div className="remote-transport">
-        <button
-          className="remote-icon"
-          aria-label="5秒戻る"
-          title="5秒戻る"
-          disabled={
-            disabled ||
-            !player?.trackId ||
-            !player.duration ||
-            player.waiting !== null ||
-            player.position <= 0
-          }
-          onClick={() => void command({ type: 'seekBy', direction: -1 })}
-        >
-          <SeekIcon direction={-1} size={26} />
-        </button>
-        <button
-          className="remote-primary remote-play"
-          aria-label={
-            player?.waiting != null
-              ? '開始待ちを中止'
-              : player?.playing
-                ? '一時停止'
-                : '再生'
-          }
-          disabled={disabled || !player?.trackId}
-          onClick={() => void command({ type: 'toggle' })}
-        >
-          {player?.playing ? (
-            <Pause size={27} fill="currentColor" />
-          ) : (
-            <Play size={27} fill="currentColor" />
-          )}
-        </button>
-        <button
-          className="remote-icon"
-          aria-label="停止"
-          disabled={disabled || !player?.trackId}
-          onClick={() => void command({ type: 'stop' })}
-        >
-          <Square size={22} />
-        </button>
-        <button
-          className="remote-icon"
-          aria-label="5秒進む"
-          title="5秒進む"
-          disabled={
-            disabled ||
-            !player?.trackId ||
-            !player.duration ||
-            player.waiting !== null ||
-            player.position >= player.duration
-          }
-          onClick={() => void command({ type: 'seekBy', direction: 1 })}
-        >
-          <SeekIcon direction={1} size={26} />
-        </button>
+        <div className="remote-transport-main">
+          <button
+            className="remote-icon"
+            aria-label="5秒戻る"
+            title="5秒戻る"
+            disabled={
+              disabled ||
+              !player?.trackId ||
+              !player.duration ||
+              player.waiting !== null ||
+              player.position <= 0
+            }
+            onClick={() => void command({ type: 'seekBy', direction: -1 })}
+          >
+            <SeekIcon direction={-1} size={26} />
+          </button>
+          <button
+            className="remote-primary remote-play"
+            aria-label={
+              player?.waiting != null
+                ? '開始待ちを中止'
+                : player?.playing
+                  ? '一時停止'
+                  : '再生'
+            }
+            disabled={disabled || !player?.trackId}
+            onClick={() => void command({ type: 'toggle' })}
+          >
+            {player?.playing ? (
+              <Pause size={27} fill="currentColor" />
+            ) : (
+              <Play size={27} fill="currentColor" />
+            )}
+          </button>
+          <button
+            className="remote-icon"
+            aria-label="5秒進む"
+            title="5秒進む"
+            disabled={
+              disabled ||
+              !player?.trackId ||
+              !player.duration ||
+              player.waiting !== null ||
+              player.position >= player.duration
+            }
+            onClick={() => void command({ type: 'seekBy', direction: 1 })}
+          >
+            <SeekIcon direction={1} size={26} />
+          </button>
+        </div>
+        <div className="remote-transport-secondary">
+          <button
+            className="remote-icon"
+            aria-label="停止"
+            disabled={disabled || !player?.trackId}
+            onClick={() => void command({ type: 'stop' })}
+          >
+            <Square size={22} />
+          </button>
+          <button
+            className="remote-icon remote-next"
+            aria-label="次の曲"
+            title="次の曲"
+            disabled={disabled || !player?.canNext}
+            onClick={() => void command({ type: 'step', direction: 1 })}
+          >
+            <SkipForward size={21} />
+          </button>
+        </div>
       </div>
       {player?.waiting != null && (
         <div className="remote-countdown">

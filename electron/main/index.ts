@@ -6,6 +6,8 @@ import { PreferenceStore } from './services/preferences'
 import { mediaResponse } from './services/media'
 import { registerIpc } from './ipc'
 import { RemoteServer } from './services/remote'
+import { HistoryStore } from './services/history'
+import { PC_ACTOR } from '../../shared/history'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const iconPath = path.join(directory, '../renderer/assets/app-icon-512.png')
@@ -25,6 +27,9 @@ const library = new LibraryService()
 let window: BrowserWindow | null = null
 let preferences: PreferenceStore
 let quitting = false
+const history = new HistoryStore(
+  path.join(app.getPath('userData'), 'history.sqlite'),
+)
 const remote = new RemoteServer({
   staticRoot: path.join(directory, '../renderer'),
   storagePath: path.join(app.getPath('userData'), 'remote-devices.json'),
@@ -49,6 +54,7 @@ else {
     .then(async () => {
       preferences = new PreferenceStore(app.getPath('userData'))
       await preferences.load()
+      await history.initialize()
       await remote.initialize().catch(console.error)
       protocol.handle('dance-media', (request) =>
         mediaResponse(request, library),
@@ -114,6 +120,7 @@ function createWindow(): void {
     rendererUrl,
     path.join(app.getPath('userData'), 'Library'),
     remote,
+    history,
   )
   const captureWindowSize = () => {
     if (!current.isMaximized() && !current.isFullScreen()) {
@@ -131,7 +138,17 @@ function createWindow(): void {
     window = null
   })
   current.webContents.on('did-start-loading', () => remote.resetHost())
-  current.webContents.on('render-process-gone', () => remote.resetHost())
+  current.webContents.on('render-process-gone', (_event, details) => {
+    history.record({
+      kind: 'error',
+      actor: PC_ACTOR,
+      track: null,
+      position: null,
+      speed: null,
+      detail: `操作画面が終了しました: ${details.reason}`,
+    })
+    remote.resetHost()
+  })
   if (process.env.ELECTRON_RENDERER_URL) void current.loadURL(rendererUrl)
   else void current.loadFile(rendererFile)
 }
@@ -153,7 +170,17 @@ app.on('before-quit', (event) => {
     .then(() => library.stopImport())
     .then(() => library.stopBackup())
     .then(() => remote.close())
+    .then(() => history.flush())
     .finally(() => {
+      history.record({
+        kind: 'session',
+        actor: PC_ACTOR,
+        track: null,
+        position: null,
+        speed: null,
+        detail: 'アプリを終了しました',
+      })
+      history.close()
       library.close()
       app.quit()
     })

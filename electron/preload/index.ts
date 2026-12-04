@@ -5,6 +5,11 @@ import type { LibraryApi } from '../../shared/types'
 import type { RemoteStatus, RemoteRequest } from '../../shared/remote'
 
 const api: LibraryApi = {
+  recordHistory: (input) => ipcRenderer.invoke('history:record', input),
+  getHistory: (filter) => ipcRenderer.invoke('history:list', filter),
+  setHistoryEnabled: (enabled) =>
+    ipcRenderer.invoke('history:enabled', enabled),
+  exportHistory: (filter) => ipcRenderer.invoke('history:export', filter),
   getRemoteStatus: () => ipcRenderer.invoke('remote:status'),
   startRemote: () => ipcRenderer.invoke('remote:start'),
   disconnectRemote: () => ipcRenderer.invoke('remote:disconnect'),

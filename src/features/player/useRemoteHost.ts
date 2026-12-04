@@ -12,6 +12,7 @@ import {
   type QueueEntry,
 } from '../../../shared/queue'
 import { errorMessage } from '../../utils/errors'
+import { recordHistory, withHistoryActor } from './history'
 
 export function useRemoteHost(
   player: PlayerState,
@@ -57,14 +58,30 @@ export function useRemoteHost(
       })
       .catch(() => {})
     const offCommand = api.onRemoteCommand((request) => {
+      const actor = {
+        kind: 'remote' as const,
+        name: statusRef.current.controllerName ?? '登録端末',
+      }
       void execute(request)
         .then(
           () => api.completeRemoteCommand({ id: request.id }),
-          (error: unknown) =>
-            api.completeRemoteCommand({
+          (error: unknown) => {
+            recordHistory({
+              kind: 'error',
+              actor,
+              track: null,
+              position: null,
+              speed: null,
+              detail: `${request.command.type}: ${errorMessage(error)}`.slice(
+                0,
+                2000,
+              ),
+            })
+            return api.completeRemoteCommand({
               id: request.id,
               error: errorMessage(error).slice(0, 1000),
-            }),
+            })
+          },
         )
         .catch(() => {})
     })
@@ -75,6 +92,15 @@ export function useRemoteHost(
         !statusRef.current.controlled
       )
         throw new Error('接続が解除されました。')
+      return withHistoryActor(
+        {
+          kind: 'remote',
+          name: statusRef.current.controllerName ?? '登録端末',
+        },
+        () => executeAction(request),
+      )
+    }
+    async function executeAction(request: RemoteRequest) {
       const {
         player: p,
         library: data,

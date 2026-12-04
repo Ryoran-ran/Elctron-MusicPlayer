@@ -5,6 +5,7 @@ import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
 import type { AudioImportDraft, ImportProgress } from './import'
 import type { BackupInfo, BackupProgress, RestoreResult } from './backup'
 import type { AlbumGroup, AlbumGroupDetails } from './groups'
+import type { HistoryInput, HistoryFilter, HistoryPage } from './history'
 import type {
   RemoteStatus,
   RemotePlayback,
@@ -81,6 +82,10 @@ export interface AppState {
 }
 
 export interface LibraryApi {
+  recordHistory(input: HistoryInput): Promise<boolean>
+  getHistory(filter: HistoryFilter): Promise<HistoryPage>
+  setHistoryEnabled(enabled: boolean): Promise<HistoryPage>
+  exportHistory(filter: HistoryFilter): Promise<{ count: number } | null>
   getRemoteStatus(): Promise<RemoteStatus>
   startRemote(): Promise<RemoteStatus>
   disconnectRemote(): Promise<RemoteStatus>
