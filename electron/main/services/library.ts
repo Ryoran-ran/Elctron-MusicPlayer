@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { realpath, stat, mkdir, writeFile } from 'node:fs/promises'
+import { realpath, stat, mkdir, writeFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { openDatabase } from '../database'
@@ -8,15 +8,49 @@ import { LibraryRepository } from '../repositories/library'
 import { safePath, validateDatabaseFiles } from './paths'
 import { scanLibrary } from './scanner'
 import type { LibrarySnapshot } from '../../../shared/types'
-import { prepareAudioImport } from './importer'
+import {
+  discoverAudioImport,
+  prepareAudioImport,
+  type PreparedImport,
+} from './importer'
+import { ImportTask, isImportAborted } from './import-task'
+import type { AudioImportDraft, ImportProgress } from '../../../shared/import'
+import type {
+  BackupInfo,
+  BackupProgress,
+  RestoreResult,
+} from '../../../shared/backup'
+import {
+  BackupTask,
+  createLibraryBackup,
+  inspectLibraryBackup,
+  backupInfo,
+  prepareBackupRestore,
+  prepareRecovery,
+  beginRestoreSwap,
+  finishRestoreSwap,
+  recoverInterruptedRestore,
+  type BackupManifest,
+} from './backup'
 import {
   albumDetailsSchema,
   idSchema,
   trackDetailsSchema,
   coverAdjustmentSchema,
+  queueSchema,
+  playlistDetailsSchema,
+  playlistQueueModeSchema,
+  importAlbumNamesSchema,
+  groupDetailsSchema,
 } from '../../../shared/validation'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
+import type { QueueEntry } from '../../../shared/queue'
+import type {
+  PlaylistDetails,
+  PlaylistQueueMode,
+} from '../../../shared/playlists'
+import type { AlbumGroupDetails } from '../../../shared/groups'
 
 export class LibraryService {
   private db: Database.Database | null = null
@@ -25,6 +59,209 @@ export class LibraryService {
   private token = ''
   private busy = false
   private warnings: string[] = []
+  private importTask: ImportTask | null = null
+  private importFinished: Promise<void> | null = null
+  private importListeners = new Set<(progress: ImportProgress | null) => void>()
+  private audioImportDraft: {
+    draft: AudioImportDraft
+    token: string
+    paths: string[]
+    folders: string[]
+  } | null = null
+
+  private backupTask: BackupTask | null = null
+  private backupFinished: Promise<void> | null = null
+  private backupListeners = new Set<(progress: BackupProgress | null) => void>()
+  private backupLocations = new Map<string, string>()
+  private selectedBackup: {
+    id: string
+    root: string
+    source: string
+    token: string
+    manifest: BackupManifest
+  } | null = null
+
+  getBackupProgress(): BackupProgress | null {
+    return this.backupTask ? { ...this.backupTask.progress } : null
+  }
+  onBackupProgress(
+    listener: (progress: BackupProgress | null) => void,
+  ): () => void {
+    this.backupListeners.add(listener)
+    return () => {
+      this.backupListeners.delete(listener)
+    }
+  }
+  cancelBackup(id: string): boolean {
+    return this.backupTask?.progress.id === id
+      ? this.backupTask.cancel()
+      : false
+  }
+  async stopBackup(): Promise<void> {
+    this.backupTask?.cancel()
+    await this.backupFinished
+  }
+  private async backupOperation<T>(
+    operation: BackupProgress['operation'],
+    action: (task: BackupTask) => Promise<T>,
+  ): Promise<T | null> {
+    return this.exclusive(async () => {
+      const notify = (progress: BackupProgress | null) => {
+        for (const listener of this.backupListeners)
+          listener(progress ? { ...progress } : null)
+      }
+      const task = new BackupTask(operation, notify)
+      this.backupTask = task
+      let finish!: () => void
+      this.backupFinished = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      try {
+        task.update({}, true)
+        task.check()
+        return await action(task)
+      } catch (error) {
+        if (isImportAborted(error, task.signal)) return null
+        throw error
+      } finally {
+        this.backupTask = null
+        this.backupFinished = null
+        finish()
+        notify(null)
+      }
+    })
+  }
+  createBackup(parent: string): Promise<BackupInfo | null> {
+    return this.backupOperation('backup', async (task) => {
+      this.requireRepository()
+      const saved = await createLibraryBackup(this.root, this.db!, parent, task)
+      this.backupLocations.set(saved.id, saved.path)
+      return saved
+    })
+  }
+  inspectBackup(
+    source: string,
+    rootOverride?: string,
+  ): Promise<BackupInfo | null> {
+    return this.backupOperation('inspect', async (task) => {
+      this.selectedBackup = null
+      const root = this.root || rootOverride
+      if (!root) throw new Error('ライブラリの保存先が不明です。')
+      const checked = await inspectLibraryBackup(source, root, task)
+      const id = randomUUID()
+      this.selectedBackup = {
+        id,
+        root: await realpath(root),
+        source: checked.root,
+        manifest: checked.manifest,
+        token: this.token,
+      }
+      return backupInfo(checked.manifest, checked.root, id)
+    })
+  }
+  async backupDirectory(id: string): Promise<string> {
+    const location = this.backupLocations.get(id)
+    if (!location) throw new Error('バックアップの保存先が見つかりません。')
+    if (!(await stat(await safePath(location, '.'))).isDirectory())
+      throw new Error('保存先が見つかりません。')
+    if ((await realpath(location)) !== location)
+      throw new Error('保存先が変更されています。')
+    return location
+  }
+  restoreBackup(id: string): Promise<RestoreResult | null> {
+    return this.backupOperation('restore', async (task) => {
+      const chosen = this.selectedBackup
+      if (!chosen || chosen.id !== id || chosen.token !== this.token)
+        throw new Error('復元するバックアップを選び直してください。')
+      const root = chosen.root
+      const wasOpen = this.db !== null
+      const oldToken = this.token
+      const oldWarnings = this.warnings
+      const prepared = await prepareBackupRestore(
+        chosen.source,
+        chosen.manifest,
+        root,
+        task,
+      )
+      let cleanup = true
+      try {
+        const recoveryManifest = this.db
+          ? await prepareRecovery(root, this.db, task)
+          : null
+        task.check()
+        try {
+          const recovery = await beginRestoreSwap(
+            root,
+            prepared.stage,
+            recoveryManifest,
+            task,
+            () => {
+              this.db?.pragma('wal_checkpoint(TRUNCATE)')
+              this.close()
+            },
+          )
+          this.db = openDatabase(path.join(root, 'library.sqlite'))
+          this.repository = new LibraryRepository(this.db)
+          this.root = root
+          this.token = randomUUID()
+          this.warnings = prepared.warnings
+          const snapshot = this.snapshot()
+          await finishRestoreSwap(root)
+          this.selectedBackup = null
+          this.backupLocations.set(recovery.id, recovery.path)
+          return { library: snapshot, recovery }
+        } catch (error) {
+          this.close()
+          try {
+            await recoverInterruptedRestore(root, true, prepared.stage)
+            if (wasOpen) {
+              this.db = openDatabase(path.join(root, 'library.sqlite'))
+              this.repository = new LibraryRepository(this.db)
+            }
+            this.token = oldToken
+            this.warnings = oldWarnings
+          } catch {
+            cleanup = false
+            throw new Error(
+              `復元を完了できませんでした。元のデータと一時フォルダを保持しています。保存先を確認してください: ${path.dirname(root)}`,
+            )
+          }
+          throw error
+        }
+      } finally {
+        if (cleanup) await rm(prepared.stage, { recursive: true, force: true })
+      }
+    })
+  }
+
+  getImportProgress(): ImportProgress | null {
+    return this.importTask ? { ...this.importTask.progress } : null
+  }
+
+  onImportProgress(
+    listener: (progress: ImportProgress | null) => void,
+  ): () => void {
+    this.importListeners.add(listener)
+    return () => {
+      this.importListeners.delete(listener)
+    }
+  }
+
+  private reportImport(progress: ImportProgress | null): void {
+    for (const listener of this.importListeners)
+      listener(progress ? { ...progress } : null)
+  }
+
+  cancelImport(id: string): boolean {
+    return this.importTask?.progress.id === id
+      ? this.importTask.cancel()
+      : false
+  }
+
+  async stopImport(): Promise<void> {
+    this.importTask?.cancel()
+    await this.importFinished
+  }
 
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     if (this.busy) throw new Error('読み込み中です。完了までお待ちください。')
@@ -96,6 +333,65 @@ export class LibraryService {
     })
   }
 
+  savePlaylist(
+    id: number | null,
+    details: PlaylistDetails,
+  ): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().savePlaylist(
+        id === null ? null : idSchema.parse(id),
+        playlistDetailsSchema.parse(details),
+      )
+      return this.snapshot()
+    })
+  }
+
+  deletePlaylist(id: number): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().deletePlaylist(idSchema.parse(id))
+      return this.snapshot()
+    })
+  }
+
+  saveGroup(
+    id: number | null,
+    details: AlbumGroupDetails,
+  ): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      const parsed = groupDetailsSchema.safeParse(details)
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+      this.requireRepository().saveGroup(
+        id === null ? null : idSchema.parse(id),
+        parsed.data,
+      )
+      return this.snapshot()
+    })
+  }
+
+  deleteGroup(id: number): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().deleteGroup(idSchema.parse(id))
+      return this.snapshot()
+    })
+  }
+
+  queuePlaylist(id: number, mode: PlaylistQueueMode): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().queuePlaylist(
+        idSchema.parse(id),
+        playlistQueueModeSchema.parse(mode),
+      )
+      return this.snapshot()
+    })
+  }
+
+  saveQueue(entries: QueueEntry[]): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      this.requireRepository().saveQueue(queueSchema.parse(entries))
+      return this.snapshot()
+    })
+  }
+
   deleteTrack(id: number): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       this.requireRepository().deleteTrack(idSchema.parse(id))
@@ -127,9 +423,103 @@ export class LibraryService {
     })
   }
 
+  async prepareAudioImportDraft(
+    paths: string[],
+    albumId?: number,
+  ): Promise<AudioImportDraft | null> {
+    return this.exclusive(async () => {
+      const repository = this.requireRepository()
+      const target =
+        albumId === undefined
+          ? null
+          : repository.importTarget(idSchema.parse(albumId))
+      if (albumId !== undefined && !target)
+        throw new Error('曲を追加するアルバムが見つかりません。')
+      this.audioImportDraft = null
+      const task = new ImportTask((progress) => this.reportImport(progress))
+      this.importTask = task
+      let finish!: () => void
+      this.importFinished = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      try {
+        task.update({}, true)
+        const { groups } = await discoverAudioImport(this.root, paths, task)
+        task.check()
+        const draft: AudioImportDraft = {
+          id: randomUUID(),
+          albumId,
+          albums: [...groups.values()].map((group) => {
+            const first = [...group.audio].sort((a, b) =>
+              a.localeCompare(b, 'ja', { numeric: true }),
+            )[0]
+            return {
+              title: (
+                target?.title ??
+                (group.fromDirectory
+                  ? path.basename(group.folder)
+                  : path.basename(first, path.extname(first)))
+              ).slice(0, 200),
+              source: group.fromDirectory ? path.basename(group.folder) : first,
+              fileCount: group.audio.size,
+            }
+          }),
+        }
+        this.audioImportDraft = {
+          draft,
+          token: this.token,
+          paths: [...paths],
+          folders: [...groups.keys()],
+        }
+        return draft
+      } catch (error) {
+        if (isImportAborted(error, task.signal)) return null
+        throw error
+      } finally {
+        this.importTask = null
+        this.importFinished = null
+        this.reportImport(null)
+        finish()
+      }
+    })
+  }
+
+  discardAudioImport(id: string): void {
+    if (this.audioImportDraft?.draft.id === id) this.audioImportDraft = null
+  }
+
+  async confirmAudioImport(
+    id: string,
+    names: string[],
+  ): Promise<LibrarySnapshot> {
+    const selected = this.audioImportDraft
+    if (!selected || selected.draft.id !== id || selected.token !== this.token)
+      throw new Error(
+        '取り込みの選択が無効になりました。もう一度選択してください。',
+      )
+    const parsed = importAlbumNamesSchema.safeParse(names)
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+    if (parsed.data.length !== selected.folders.length)
+      throw new Error('アルバム名の数が一致しません。')
+    this.audioImportDraft = null
+    return this.importAudio(
+      selected.paths,
+      selected.draft.albumId,
+      selected.draft.albumId === undefined
+        ? new Map(
+            selected.folders.map((folder, index) => [
+              folder,
+              parsed.data[index],
+            ]),
+          )
+        : undefined,
+    )
+  }
+
   async importAudio(
     selectedPaths: string[],
     albumId?: number,
+    albumNames?: Map<string, string>,
   ): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       const repository = this.requireRepository()
@@ -139,14 +529,25 @@ export class LibraryService {
           : repository.importTarget(idSchema.parse(albumId))
       if (albumId !== undefined && !target)
         throw new Error('曲を追加するアルバムが見つかりません。')
-      const prepared = await prepareAudioImport(
-        this.root,
-        selectedPaths,
-        repository,
-        target ?? undefined,
-      )
+      const task = new ImportTask((progress) => this.reportImport(progress))
+      this.importTask = task
+      let finish!: () => void
+      this.importFinished = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      let prepared: PreparedImport | undefined
       let committed = false
       try {
+        task.update({}, true)
+        task.check()
+        prepared = await prepareAudioImport(
+          this.root,
+          selectedPaths,
+          repository,
+          target ?? undefined,
+          task,
+          albumNames,
+        )
         await prepared.publish()
         const existingPaths = new Set(repository.allFilePaths())
         const previousAlbum = target
@@ -159,7 +560,28 @@ export class LibraryService {
             ...(previousAlbum?.deletedTracks ?? []),
           ].map((track) => track.trackNumber),
         )
-        const result = await scanLibrary(this.root, existingPaths)
+        const totalToAnalyze = new Set(
+          prepared.files
+            .map((file) => file.filePath)
+            .filter((file) => !existingPaths.has(file)),
+        ).size
+        task.update(
+          { phase: 'analyzing', currentFile: null, totalToAnalyze },
+          true,
+        )
+        task.check()
+        const result = await scanLibrary(this.root, existingPaths, {
+          signal: task.signal,
+          onMetadata: (file, done) =>
+            task.update({
+              currentFile: file,
+              analyzedFiles: task.progress.analyzedFiles + (done ? 1 : 0),
+              totalToAnalyze: Math.max(
+                task.progress.totalToAnalyze,
+                task.progress.analyzedFiles + 1,
+              ),
+            }),
+        })
         for (const album of result.albums) {
           album.title = prepared.titles.get(album.folderPath) ?? album.title
           for (const track of album.tracks) {
@@ -178,6 +600,11 @@ export class LibraryService {
             }
           }
         }
+        task.check()
+        task.update(
+          { phase: 'committing', currentFile: null, canCancel: false },
+          true,
+        )
         repository.commitImport(result.albums, prepared.sources, prepared.files)
         committed = true
         this.warnings = [...prepared.warnings, ...result.warnings]
@@ -188,10 +615,23 @@ export class LibraryService {
         }
         return snapshot
       } catch (error) {
-        if (!committed) await prepared.rollback()
+        task.update({ canCancel: false }, true)
+        if (prepared && !committed) await prepared.rollback()
+        if (isImportAborted(error, task.signal)) {
+          const snapshot = this.snapshot()
+          snapshot.importSummary = { imported: 0, skipped: 0, cancelled: true }
+          return snapshot
+        }
         throw error
       } finally {
-        await prepared.cleanup()
+        try {
+          await prepared?.cleanup()
+        } finally {
+          this.importTask = null
+          this.importFinished = null
+          finish()
+          this.reportImport(null)
+        }
       }
     })
   }
@@ -205,6 +645,9 @@ export class LibraryService {
       root: this.root,
       token: this.token,
       albums,
+      queue: this.requireRepository().queue(),
+      playlists: this.requireRepository().playlists(),
+      groups: this.requireRepository().groups(),
       warnings: [
         ...this.warnings,
         ...(missing

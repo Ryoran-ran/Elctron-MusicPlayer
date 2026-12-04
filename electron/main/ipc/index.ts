@@ -1,10 +1,13 @@
 import {
+  app,
   dialog,
   ipcMain,
   shell,
   type BrowserWindow,
   type IpcMainInvokeEvent,
 } from 'electron'
+import { version } from '../../../package.json'
+import { UpdateService } from '../services/updates'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -12,6 +15,10 @@ import {
   idSchema,
   trackDetailsSchema,
   coverAdjustmentSchema,
+  queueSchema,
+  playlistDetailsSchema,
+  playlistQueueModeSchema,
+  groupDetailsSchema,
 } from '../../../shared/validation'
 import type { LibraryService } from '../services/library'
 import type { PreferenceStore } from '../services/preferences'
@@ -19,6 +26,33 @@ import type { AppState } from '../../../shared/types'
 import { MAX_IMAGE_BYTES, prepareCover } from '../services/images'
 import { prepareManagedLibrary } from '../services/managed-library'
 import { exists } from '../services/importer'
+import { z } from 'zod'
+import { recoverInterruptedRestore } from '../services/backup'
+import type { RemoteServer } from '../services/remote'
+import { remotePlaybackSchema } from '../../../shared/remote'
+import type { HistoryStore } from '../services/history'
+import {
+  historyInputSchema,
+  historyFilterSchema,
+  PC_ACTOR,
+} from '../../../shared/history'
+
+const updates = new UpdateService(version)
+
+const HISTORY_OPERATIONS: Record<string, string> = {
+  'queue:save': 'キューを編集',
+  'playlist:queue': 'プレイリストをキューへ追加・再生',
+  'album:update': 'アルバム情報を編集',
+  'track:update': '曲の情報を編集',
+  'track:delete': '曲をライブラリから削除',
+  'track:restore': '曲を復元',
+  'playlist:save': 'プレイリストを保存',
+  'playlist:delete': 'プレイリストを削除',
+  'group:save': 'グループを保存',
+  'group:delete': 'グループを削除',
+  'library:confirm-audio-import': '音源を取り込み',
+  'backup:restore': 'バックアップから復元',
+}
 
 export function registerIpc(
   window: BrowserWindow,
@@ -26,6 +60,8 @@ export function registerIpc(
   preferences: PreferenceStore,
   rendererUrl: string,
   managedRoot: string,
+  remote: RemoteServer,
+  history: HistoryStore,
 ): void {
   function trusted(event: IpcMainInvokeEvent): void {
     if (
@@ -43,9 +79,46 @@ export function registerIpc(
     ipcMain.removeHandler(channel)
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       trusted(event)
+      const actor =
+        remote.status().controlled &&
+        (channel === 'queue:save' || channel === 'playlist:queue')
+          ? {
+              kind: 'remote' as const,
+              name: remote.status().controllerName ?? '登録端末',
+            }
+          : PC_ACTOR
       try {
-        return await operation(...args)
+        const result = await operation(...args)
+        if (
+          result &&
+          typeof result === 'object' &&
+          ('albums' in result || 'library' in result)
+        )
+          remote.libraryChanged()
+        if (HISTORY_OPERATIONS[channel])
+          history.record({
+            kind: 'operation',
+            actor,
+            track: null,
+            position: null,
+            speed: null,
+            detail: HISTORY_OPERATIONS[channel],
+          })
+        return result
       } catch (error) {
+        if (!channel.startsWith('history:'))
+          history.record({
+            kind: 'error',
+            actor,
+            track: null,
+            position: null,
+            speed: null,
+            detail:
+              `${channel}: ${error instanceof Error ? error.message : '操作に失敗しました。'}`.slice(
+                0,
+                2000,
+              ),
+          })
         console.error(`[${channel}]`, error)
         throw new Error(
           error instanceof Error ? error.message : '操作に失敗しました。',
@@ -54,9 +127,117 @@ export function registerIpc(
     })
   }
 
+  handle('updates:info', () => ({
+    currentVersion: app.isPackaged ? app.getVersion() : version,
+    architecture: process.arch,
+    packaged: app.isPackaged,
+  }))
+  handle('updates:check', () => updates.check())
+  handle('updates:open', () => shell.openExternal(updates.url))
+
+  handle('history:record', (input) =>
+    history.record(historyInputSchema.parse(input)),
+  )
+  handle('history:list', (input) =>
+    history.list(historyFilterSchema.parse(input)),
+  )
+  handle('history:enabled', (value) =>
+    history.setEnabled(z.boolean().parse(value)),
+  )
+  handle('history:export', async (input) => {
+    const filter = historyFilterSchema.parse(input)
+    const result = await dialog.showSaveDialog(window, {
+      title: '使用履歴を書き出す',
+      defaultPath: `Dance-Music-history-${new Date().toLocaleDateString('sv-SE')}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    })
+    if (result.canceled || !result.filePath) return null
+    return { count: await history.exportCSV(result.filePath, filter) }
+  })
+
+  const offRemote = remote.subscribe((status) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send('remote:status', status)
+  })
+  window.once('closed', offRemote)
+  handle('remote:status', () => remote.status())
+  handle('remote:start', () => remote.start())
+  handle('remote:disconnect', () => remote.disconnect())
+  handle('remote:stop', () => remote.stop())
+  handle('remote:forget', (id) => remote.forget(z.uuid().parse(id)))
+  handle('remote:rename', (id, name) => remote.rename(z.uuid().parse(id), name))
+  handle('remote:publish', (state) =>
+    remote.publish(remotePlaybackSchema.parse(state)),
+  )
+  handle('remote:complete', (result) =>
+    remote.complete(
+      z
+        .object({ id: z.uuid(), error: z.string().max(1000).optional() })
+        .strict()
+        .parse(result),
+    ),
+  )
+
+  const unsubscribeImport = library.onImportProgress((progress) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send('library:import-progress', progress)
+  })
+  window.once('closed', unsubscribeImport)
+  handle('library:import-progress', () => library.getImportProgress())
+  handle('library:cancel-import', (id) =>
+    library.cancelImport(z.uuid().parse(id)),
+  )
+
+  const unsubscribeBackup = library.onBackupProgress((progress) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+      window.webContents.send('backup:progress', progress)
+  })
+  window.once('closed', unsubscribeBackup)
+  handle('backup:progress', () => library.getBackupProgress())
+  handle('backup:cancel', (id) => library.cancelBackup(z.uuid().parse(id)))
+  handle('backup:create', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: 'バックアップの保存先を選択',
+      buttonLabel: 'ここにバックアップを作成',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return library.createBackup(result.filePaths[0])
+  })
+  handle('backup:choose', async () => {
+    const result = await dialog.showOpenDialog(window, {
+      title: '復元するバックアップフォルダを選択',
+      buttonLabel: 'このバックアップを確認',
+      properties: ['openDirectory'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return library.inspectBackup(result.filePaths[0], managedRoot)
+  })
+  handle('backup:restore', async (id) => {
+    const result = await library.restoreBackup(z.uuid().parse(id))
+    if (result) {
+      opened = true
+      preferences.values.libraryRoot = result.library.root
+      await preferences.save().catch(() => {
+        result.library.warnings.push('保存先の設定を保存できませんでした。')
+      })
+    }
+    return result
+  })
+  handle('backup:open-folder', async (id) => {
+    const error = await shell.openPath(
+      await library.backupDirectory(z.uuid().parse(id)),
+    )
+    if (error)
+      throw new Error(
+        'バックアップのフォルダを開けませんでした。Finderで保存先を確認してください。',
+      )
+  })
+
   let initialState: Promise<AppState> | null = null
   let opened = false
   async function openManaged(previousRoot: string | null) {
+    await recoverInterruptedRestore(managedRoot)
     const migrated = await prepareManagedLibrary(managedRoot, previousRoot)
     const snapshot = await library.open(managedRoot)
     opened = true
@@ -128,6 +309,63 @@ export function registerIpc(
     return library.importAudio(result.filePaths)
   })
   handle('library:rescan', () => library.rescan())
+  handle('library:choose-audio-import', async () => {
+    await initialState
+    const result = await dialog.showOpenDialog(window, {
+      title: '音源ファイルまたはCDフォルダを取り込む',
+      properties: ['openFile', 'openDirectory', 'multiSelections'],
+      filters: [{ name: '音源', extensions: ['mp3', 'wav', 'm4a'] }],
+      buttonLabel: '選択する',
+    })
+    if (result.canceled || !result.filePaths.length) return null
+    return library.prepareAudioImportDraft(result.filePaths)
+  })
+  handle('library:prepare-audio-import', async (input, albumId) => {
+    await initialState
+    const paths = z
+      .array(z.string().min(1).max(32768))
+      .min(1)
+      .max(20000)
+      .parse(input)
+    return library.prepareAudioImportDraft(
+      paths,
+      albumId === undefined ? undefined : idSchema.parse(albumId),
+    )
+  })
+  handle('library:confirm-audio-import', (id, names) =>
+    library.confirmAudioImport(
+      z.uuid().parse(id),
+      z.array(z.string()).parse(names),
+    ),
+  )
+  handle('library:discard-audio-import', (id) =>
+    library.discardAudioImport(z.uuid().parse(id)),
+  )
+  handle('playlist:save', (id, details) =>
+    library.savePlaylist(
+      id === null ? null : idSchema.parse(id),
+      playlistDetailsSchema.parse(details),
+    ),
+  )
+  handle('playlist:delete', (id) => library.deletePlaylist(idSchema.parse(id)))
+  handle('group:save', (id, details) => {
+    const parsed = groupDetailsSchema.safeParse(details)
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message)
+    return library.saveGroup(
+      id === null ? null : idSchema.parse(id),
+      parsed.data,
+    )
+  })
+  handle('group:delete', (id) => library.deleteGroup(idSchema.parse(id)))
+  handle('playlist:queue', (id, mode) =>
+    library.queuePlaylist(
+      idSchema.parse(id),
+      playlistQueueModeSchema.parse(mode),
+    ),
+  )
+  handle('queue:save', (entries) =>
+    library.saveQueue(queueSchema.parse(entries)),
+  )
   handle('album:update', (id, details) => {
     const parsed = albumDetailsSchema.safeParse(details)
     if (!parsed.success) throw new Error(parsed.error.issues[0].message)

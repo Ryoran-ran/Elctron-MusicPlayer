@@ -19,12 +19,17 @@
     "postinstall": "node scripts/setup.mjs",
     "test": "node scripts/test.mjs",
     "test:e2e": "npm run build && playwright test",
-    "fixtures": "node scripts/create-fixtures.mjs"
+    "fixtures": "node scripts/create-fixtures.mjs",
+    "icons": "node scripts/create-icons.mjs",
+    "release:check": "node scripts/check-release.mjs",
+    "dist:mac": "npm run release:check && npm run build && electron-builder --mac --publish never -c.mac.identity=-",
+    "test:packaged": "node scripts/test-packaged.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "lucide-react": "^0.468.0",
     "music-metadata": "^11.0.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sharp": "^0.35.5",
@@ -35,10 +40,12 @@
     "@playwright/test": "^1.56.0",
     "@types/better-sqlite3": "^7.6.0",
     "@types/node": "^24.0.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.0.0",
     "electron": "^45.5.0",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
@@ -51,5 +58,10 @@
   "allowScripts": {
     "esbuild@0.28.2": true,
     "sharp@0.35.5": true
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ryoran-ran/Elctron-MusicPlayer.git"
+  },
+  "author": "Ryoran-ran"
 }

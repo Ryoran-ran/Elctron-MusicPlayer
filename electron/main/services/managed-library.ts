@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
 import { lstat, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { openDatabase } from '../database'
+import { DATABASE_VERSION, openDatabase } from '../database'
 import { LibraryRepository, type ImportedFile } from '../repositories/library'
 import { copyAndHash, exists, sourceKey, NoAudioFilesError } from './importer'
 import { LibraryService } from './library'
@@ -69,7 +69,7 @@ export async function prepareManagedLibrary(
           const version = original.pragma('user_version', {
             simple: true,
           }) as number
-          if (version < 1 || version > 5)
+          if (version < 1 || version > DATABASE_VERSION)
             throw new Error('以前のライブラリDBの形式に対応していません。')
           await original.backup(path.join(staging, 'library.sqlite'))
         } finally {

@@ -24,10 +24,15 @@ const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
 export async function scanLibrary(
   root: string,
   existingPaths = new Set<string>(),
+  options?: {
+    signal: AbortSignal
+    onMetadata: (file: string, done: boolean) => void
+  },
 ): Promise<{ albums: ScannedAlbum[]; warnings: string[] }> {
   const albums: ScannedAlbum[] = []
   const warnings: string[] = []
   async function visit(folder: string): Promise<void> {
+    options?.signal.throwIfAborted()
     // A failed directory read aborts the scan, preventing false missing-file updates.
     const entries = (await readdir(folder, { withFileTypes: true })).sort(
       (a, b) => collator.compare(a.name, b.name),
@@ -41,6 +46,7 @@ export async function scanLibrary(
       const tracks: ScannedTrack[] = []
       let artist = ''
       for (const [index, file] of files.entries()) {
+        options?.signal.throwIfAborted()
         const absolute = path.join(folder, file.name)
         const filePath = relativePath(root, absolute)
         const fallback = path.basename(file.name, path.extname(file.name))
@@ -54,6 +60,8 @@ export async function scanLibrary(
         }
         // Existing metadata is retained, so repeat scans need no metadata decoding.
         if (!existingPaths.has(filePath)) {
+          options?.onMetadata(file.name, false)
+          options?.signal.throwIfAborted()
           try {
             const safe = await safePath(root, filePath)
             const metadata = await parseFile(safe, {
@@ -69,11 +77,14 @@ export async function scanLibrary(
               duration && Number.isFinite(duration) ? duration : null
             artist ||= metadata.common.albumartist?.trim() || track.artist
           } catch {
+            options?.signal.throwIfAborted()
             warnings.push(
               `${filePath}: 曲情報を取得できませんでした。ファイル名で登録しました。`,
             )
           }
         }
+        options?.signal.throwIfAborted()
+        if (!existingPaths.has(filePath)) options?.onMetadata(file.name, true)
         tracks.push(track)
       }
       const cover = entries.find(
@@ -90,6 +101,7 @@ export async function scanLibrary(
       })
     }
     for (const entry of entries) {
+      options?.signal.throwIfAborted()
       if (
         entry.isDirectory() &&
         !['.dance-covers', '.dance-imports'].includes(entry.name)
@@ -101,5 +113,6 @@ export async function scanLibrary(
     }
   }
   await visit(root)
+  options?.signal.throwIfAborted()
   return { albums, warnings }
 }

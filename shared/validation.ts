@@ -1,6 +1,16 @@
 import { z } from 'zod'
-import { normalizeSpeed, PLAYBACK_MODES, SPEED_STEP } from './playback'
+import {
+  normalizeSpeed,
+  PLAYBACK_MODES,
+  SPEED_STEP,
+  MAX_PLAYBACK_DELAY,
+  MAX_FADE_OUT_AFTER,
+  DEFAULT_FADE_OUT_AFTER,
+} from './playback'
 import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
+import { MAX_QUEUE_LENGTH } from './queue'
+import { normalizePlaylistName } from './playlists'
+import { MAX_GROUP_ALBUMS, normalizeGroupName } from './groups'
 
 export const tagsSchema = z
   .array(
@@ -22,11 +32,86 @@ export const tagsSchema = z
   .transform(uniqueTags)
 
 export const idSchema = z.number().int().positive().safe()
+export const groupDetailsSchema = z
+  .object({
+    name: z
+      .string()
+      .transform(normalizeGroupName)
+      .pipe(
+        z
+          .string()
+          .min(1, 'グループ名を入力してください。')
+          .max(100, 'グループ名は100文字以内にしてください。')
+          .regex(/^[^\p{Cc}]+$/u, 'グループ名に制御文字は使えません。'),
+      ),
+    albumIds: z
+      .array(idSchema)
+      .max(
+        MAX_GROUP_ALBUMS,
+        `グループは${MAX_GROUP_ALBUMS}枚まで登録できます。`,
+      )
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        '同じアルバムを重複して登録できません。',
+      ),
+  })
+  .strict()
+export const importAlbumNamesSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1, 'アルバム名を入力してください。')
+      .max(200, 'アルバム名は200文字以内にしてください。'),
+  )
+  .min(1)
+export const playlistDetailsSchema = z
+  .object({
+    name: z
+      .string()
+      .transform(normalizePlaylistName)
+      .pipe(
+        z
+          .string()
+          .min(1, 'プレイリスト名を入力してください。')
+          .max(100, 'プレイリスト名は100文字以内にしてください。')
+          .regex(/^[^\p{Cc}]+$/u, 'プレイリスト名に制御文字は使えません。'),
+      ),
+    entries: z
+      .array(z.object({ id: z.uuid(), trackId: idSchema }).strict())
+      .max(
+        MAX_QUEUE_LENGTH,
+        `プレイリストは${MAX_QUEUE_LENGTH}曲まで登録できます。`,
+      )
+      .refine(
+        (entries) =>
+          new Set(entries.map((entry) => entry.id)).size === entries.length,
+        '項目IDが重複しています。',
+      ),
+  })
+  .strict()
+export const playlistQueueModeSchema = z.enum(['append', 'replace'])
+export const queueSchema = z
+  .array(
+    z
+      .object({
+        id: z.uuid(),
+        trackId: idSchema,
+      })
+      .strict(),
+  )
+  .max(MAX_QUEUE_LENGTH, `再生キューは${MAX_QUEUE_LENGTH}曲まで登録できます。`)
+  .refine(
+    (entries) =>
+      new Set(entries.map((entry) => entry.id)).size === entries.length,
+    'キュー内の項目IDが重複しています。',
+  )
 export const coverAdjustmentSchema = z
   .object({
     x: z.number().min(0).max(100),
     y: z.number().min(0).max(100),
     zoom: z.number().min(1).max(3),
+    rotation: z.number().min(-180).max(180).default(0),
   })
   .strict()
 export const albumDetailsSchema = z
@@ -70,23 +155,54 @@ export const playbackPreferencesSchema = z
     volume: z.number().min(0).max(1),
     speed: z.number().int().min(50).max(150).multipleOf(SPEED_STEP),
     playbackMode: z.enum(PLAYBACK_MODES),
+    startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).optional(),
+    trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).optional(),
+    startDelayEnabled: z.boolean().optional(),
+    trackGapEnabled: z.boolean().optional(),
+    selectOnly: z.boolean().optional(),
+    fadeOutEnabled: z.boolean().optional(),
+    fadeOutAfter: z.number().int().min(1).max(MAX_FADE_OUT_AFTER).optional(),
   })
   .strict()
 
-export const preferencesSchema = playbackPreferencesSchema.extend({
-  playbackMode: z.enum(PLAYBACK_MODES).default('single'),
-  // Preserve other saved preferences when upgrading from 1% increments.
-  speed: z.number().int().min(50).max(150).transform(normalizeSpeed),
-  libraryRoot: z.string().nullable(),
-  width: z.number().int().min(920).max(7680),
-  height: z.number().int().min(640).max(4320),
-})
+export const preferencesSchema = playbackPreferencesSchema
+  .extend({
+    playbackMode: z.enum(PLAYBACK_MODES).default('single'),
+    startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
+    trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
+    selectOnly: z.boolean().default(false),
+    fadeOutEnabled: z.boolean().default(false),
+    fadeOutAfter: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_FADE_OUT_AFTER)
+      .default(DEFAULT_FADE_OUT_AFTER),
+    // Preserve other saved preferences when upgrading from 1% increments.
+    speed: z.number().int().min(50).max(150).transform(normalizeSpeed),
+    libraryRoot: z.string().nullable(),
+    width: z.number().int().min(920).max(7680),
+    height: z.number().int().min(640).max(4320),
+  })
+  .transform((values) => ({
+    ...values,
+    // Preserve the behavior of profiles saved before the explicit switches.
+    startDelayEnabled: values.startDelayEnabled ?? values.startDelay > 0,
+    trackGapEnabled: values.trackGapEnabled ?? values.trackGap > 0,
+  }))
 
 export const defaultPreferences = {
   libraryRoot: null,
   volume: 0.8,
   speed: 100,
   playbackMode: 'single' as const,
+  startDelay: 0,
+  trackGap: 0,
+  startDelayEnabled: false,
+  trackGapEnabled: false,
+  selectOnly: false,
+  fadeOutEnabled: false,
+  fadeOutAfter: DEFAULT_FADE_OUT_AFTER,
   width: 1280,
   height: 860,
 }

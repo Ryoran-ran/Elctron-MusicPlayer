@@ -1,12 +1,16 @@
-import { app, BrowserWindow, protocol, session } from 'electron'
+import { app, BrowserWindow, nativeImage, protocol, session } from 'electron'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LibraryService } from './services/library'
 import { PreferenceStore } from './services/preferences'
 import { mediaResponse } from './services/media'
 import { registerIpc } from './ipc'
+import { RemoteServer } from './services/remote'
+import { HistoryStore } from './services/history'
+import { PC_ACTOR } from '../../shared/history'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
+const iconPath = path.join(directory, '../renderer/assets/app-icon-512.png')
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'dance-media',
@@ -23,6 +27,21 @@ const library = new LibraryService()
 let window: BrowserWindow | null = null
 let preferences: PreferenceStore
 let quitting = false
+const history = new HistoryStore(
+  path.join(app.getPath('userData'), 'history.sqlite'),
+)
+const remote = new RemoteServer({
+  staticRoot: path.join(directory, '../renderer'),
+  storagePath: path.join(app.getPath('userData'), 'remote-devices.json'),
+  library: () => library.snapshot(),
+  coverPath: (id, expectedPath, token) =>
+    library.mediaPath(token, 'cover', id, expectedPath),
+  command: (request) => {
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed())
+      throw new Error('操作画面が開いていません。')
+    window.webContents.send('remote:command', request)
+  },
+})
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
@@ -35,6 +54,8 @@ else {
     .then(async () => {
       preferences = new PreferenceStore(app.getPath('userData'))
       await preferences.load()
+      await history.initialize()
+      await remote.initialize().catch(console.error)
       protocol.handle('dance-media', (request) =>
         mediaResponse(request, library),
       )
@@ -42,7 +63,11 @@ else {
         (_contents, _permission, callback) => callback(false),
       )
       session.defaultSession.setPermissionCheckHandler(() => false)
-      // Production runtime never needs an Internet connection.
+      if (process.platform === 'darwin') {
+        const icon = nativeImage.createFromPath(iconPath)
+        if (!icon.isEmpty()) app.dock?.setIcon(icon)
+      }
+      // Renderer stays offline; explicit release checks use Main process fetch.
       if (app.isPackaged || !process.env.ELECTRON_RENDERER_URL) {
         session.defaultSession.webRequest.onBeforeRequest(
           (details, callback) => {
@@ -72,6 +97,7 @@ function createWindow(): void {
     minWidth: 920,
     minHeight: 640,
     title: 'Dance Music Library',
+    icon: iconPath,
     backgroundColor: '#f7f8fc',
     webPreferences: {
       preload: path.join(directory, '../preload/index.cjs'),
@@ -93,6 +119,8 @@ function createWindow(): void {
     preferences,
     rendererUrl,
     path.join(app.getPath('userData'), 'Library'),
+    remote,
+    history,
   )
   const captureWindowSize = () => {
     if (!current.isMaximized() && !current.isFullScreen()) {
@@ -106,7 +134,20 @@ function createWindow(): void {
     if (!quitting) void preferences.save().catch(console.error)
   })
   current.on('closed', () => {
+    remote.resetHost()
     window = null
+  })
+  current.webContents.on('did-start-loading', () => remote.resetHost())
+  current.webContents.on('render-process-gone', (_event, details) => {
+    history.record({
+      kind: 'error',
+      actor: PC_ACTOR,
+      track: null,
+      position: null,
+      speed: null,
+      detail: `操作画面が終了しました: ${details.reason}`,
+    })
+    remote.resetHost()
   })
   if (process.env.ELECTRON_RENDERER_URL) void current.loadURL(rendererUrl)
   else void current.loadFile(rendererFile)
@@ -126,7 +167,20 @@ app.on('before-quit', (event) => {
   }
   void (preferences?.save() ?? Promise.resolve())
     .catch(console.error)
+    .then(() => library.stopImport())
+    .then(() => library.stopBackup())
+    .then(() => remote.close())
+    .then(() => history.flush())
     .finally(() => {
+      history.record({
+        kind: 'session',
+        actor: PC_ACTOR,
+        track: null,
+        position: null,
+        speed: null,
+        detail: 'アプリを終了しました',
+      })
+      history.close()
       library.close()
       app.quit()
     })

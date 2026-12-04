@@ -1,9 +1,14 @@
+import { version } from '../package.json'
+import { UpdatePanel } from './components/UpdatePanel'
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Archive,
   ArrowLeft,
   ArrowUpRight,
   Disc3,
   FolderOpen,
+  Folder,
   Grid2X2,
   ImagePlus,
   Library,
@@ -12,13 +17,18 @@ import {
   Play,
   RefreshCw,
   X,
-  ShieldCheck,
   Download,
   Pencil,
   Plus,
   Trash2,
   RotateCcw,
   Move,
+  ListMusic,
+  ListPlus,
+  Clock,
+  Tablet,
+  Unplug,
+  History,
 } from 'lucide-react'
 import type {
   Album,
@@ -29,10 +39,50 @@ import type {
   TrackDetails,
 } from '../shared/types'
 import { Cover } from './components/Cover'
+import { HistoryPanel } from './components/HistoryPanel'
+import type { HistoryActor } from '../shared/history'
+import {
+  historyActor,
+  recordHistory,
+  withHistoryActor,
+} from './features/player/history'
+import { AppIcon } from './components/AppIcon'
+import { BackupPanel } from './components/BackupPanel'
+import type { BackupProgress, RestoreResult } from '../shared/backup'
+import { ImportProgressPanel } from './components/ImportProgress'
+import { AudioDropZone } from './components/AudioDropZone'
+import { AudioImportDialog } from './components/AudioImportDialog'
+import {
+  GroupsView,
+  GroupEditor,
+  GroupDeletion,
+  type GroupEditorDraft,
+} from './components/Groups'
+import type { AlbumGroup, AlbumGroupDetails } from '../shared/groups'
+import type { AudioImportDraft, ImportProgress } from '../shared/import'
 import { Player, formatTime } from './components/Player'
 import { usePlayer } from './features/player/usePlayer'
+import { usePlaybackShortcuts } from './features/player/usePlaybackShortcuts'
+import { useRemoteHost } from './features/player/useRemoteHost'
+import { RemoteConnection } from './components/RemoteConnection'
 import { AlbumEditor } from './components/AlbumEditor'
 import { CoverEditor } from './components/CoverEditor'
+import { QueuePanel } from './components/QueuePanel'
+import {
+  PlaylistAddDialog,
+  PlaylistDeleteDialog,
+  PlaylistNameDialog,
+  PlaylistView,
+} from './components/Playlists'
+import type {
+  Playlist,
+  PlaylistDetails,
+  PlaylistQueueMode,
+} from '../shared/playlists'
+import { resolvePlaylist } from '../shared/playlists'
+import { TrackMenu, type TrackMenuItem } from './components/TrackMenu'
+import { ReservationDialog, ReservationStatus } from './components/Reservations'
+import { MAX_QUEUE_LENGTH, type QueueEntry } from '../shared/queue'
 import type { CoverAdjustment } from '../shared/cover'
 import {
   TrackEditor,
@@ -46,7 +96,46 @@ import { albumMatchesTags, trackMatchesTags, uniqueTags } from '../shared/tags'
 export default function App() {
   const [library, setLibrary] = useState<LibrarySnapshot | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [busy, setBusy] = useState(true)
+  const [busyState, setBusy] = useState(true)
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(
+    null,
+  )
+  const [audioImportDraft, setAudioImportDraft] =
+    useState<AudioImportDraft | null>(null)
+  const preparingAudio = useRef(false)
+  const [cancellingImportId, setCancellingImportId] = useState<string | null>(
+    null,
+  )
+  const [backupProgress, setBackupProgress] = useState<BackupProgress | null>(
+    null,
+  )
+  const [showBackup, setShowBackup] = useState(false)
+  const [showUpdates, setShowUpdates] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  useEffect(() => {
+    const record = (detail: string) =>
+      recordHistory({
+        kind: 'error',
+        track: null,
+        position: null,
+        speed: null,
+        detail: detail.slice(0, 2000),
+      })
+    const error = (event: ErrorEvent) =>
+      record(event.message || '画面で予期しないエラーが発生しました。')
+    const rejection = (event: PromiseRejectionEvent) =>
+      record(errorMessage(event.reason))
+    window.addEventListener('error', error)
+    window.addEventListener('unhandledrejection', rejection)
+    return () => {
+      window.removeEventListener('error', error)
+      window.removeEventListener('unhandledrejection', rejection)
+    }
+  }, [])
+  const [showRemote, setShowRemote] = useState<'connect' | 'devices' | null>(
+    null,
+  )
+  const busy = busyState || importProgress !== null || backupProgress !== null
   const [ready, setReady] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [importSummary, setImportSummary] = useState<string | null>(null)
@@ -57,14 +146,84 @@ export default function App() {
   const [editingTrack, setEditingTrack] = useState<Track | null>(null)
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
+  const [showQueue, setShowQueue] = useState(false)
+  const [showPlaylists, setShowPlaylists] = useState(false)
+  const [showGroups, setShowGroups] = useState(false)
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
+  const [groupDraft, setGroupDraft] = useState<GroupEditorDraft | null>(null)
+  const [deletingGroup, setDeletingGroup] = useState<AlbumGroup | null>(null)
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(
+    null,
+  )
+  const [playlistDraft, setPlaylistDraft] = useState<{
+    id: number | null
+    details: PlaylistDetails
+  } | null>(null)
+  const [addingToPlaylist, setAddingToPlaylist] = useState<{
+    trackIds?: number[]
+    playlistId?: number
+  } | null>(null)
+  const [deletingPlaylist, setDeletingPlaylist] = useState<Playlist | null>(
+    null,
+  )
+  const [selectingTracks, setSelectingTracks] = useState(false)
+  const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([])
+  const [pendingQueuePlay, setPendingQueuePlay] = useState<{
+    id: string
+    autoplay: boolean
+    actor: HistoryActor
+  } | null>(null)
+  const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
   const reportError = useCallback((message: string) => setNotice(message), [])
   const player = usePlayer(reportError, library)
-  const { restore, clear } = player
+  const remote = useRemoteHost(
+    player,
+    library,
+    ready,
+    busy,
+    (id, entryId, autoplay) => queuePlaylist(id, 'replace', entryId, autoplay),
+    (entries) => commitChange(() => window.libraryApi.saveQueue(entries)),
+  )
+  usePlaybackShortcuts(
+    ready && player.selection !== null && !remote.status.controlled,
+    player.toggle,
+    player.stop,
+  )
+  const { restore, clear, playQueue } = player
+  useEffect(() => {
+    if (!remote.status.controlled) return
+    setShowBackup(false)
+    setShowHistory(false)
+    setShowQueue(false)
+    setEnlarged(false)
+    setEditingAlbum(null)
+    setAdjustingCover(null)
+    setEditingTrack(null)
+    setDeletingTrack(null)
+    setShowDeleted(false)
+    setPlaylistDraft(null)
+    setAddingToPlaylist(null)
+    setDeletingPlaylist(null)
+    setReservingTrackId(null)
+    setGroupDraft(null)
+    setDeletingGroup(null)
+    setAudioImportDraft(null)
+  }, [remote.status.controlled])
   const selected =
     library?.albums.find((album) => album.id === selectedId) ?? null
+  const selectedPlaylist = library?.playlists.find(
+    (item) => item.id === selectedPlaylistId,
+  )
+  const selectedGroup = library?.groups.find(
+    (group) => group.id === selectedGroupId,
+  )
+  const pickedTracks =
+    selected?.tracks.filter(
+      (track) => selectedTrackIds.includes(track.id) && !track.missing,
+    ) ?? []
   const trackCount =
     library?.albums.reduce((count, album) => count + album.tracks.length, 0) ??
     0
@@ -112,7 +271,38 @@ export default function App() {
     }
     const methods: (keyof LibraryApi)[] = [
       'initialize',
+      'getUpdateInfo',
+      'checkForUpdates',
+      'openReleasePage',
+      'recordHistory',
+      'getHistory',
+      'setHistoryEnabled',
+      'exportHistory',
+      'getRemoteStatus',
+      'startRemote',
+      'disconnectRemote',
+      'stopRemote',
+      'forgetRemoteDevice',
+      'renameRemoteDevice',
+      'onRemoteStatus',
+      'publishRemotePlayback',
+      'onRemoteCommand',
+      'completeRemoteCommand',
       'importAudio',
+      'chooseAudioImport',
+      'prepareDroppedAudio',
+      'confirmAudioImport',
+      'discardAudioImport',
+      'getImportProgress',
+      'onImportProgress',
+      'cancelImport',
+      'createBackup',
+      'chooseBackup',
+      'restoreBackup',
+      'openBackupFolder',
+      'getBackupProgress',
+      'onBackupProgress',
+      'cancelBackup',
       'updateAlbum',
       'addTracks',
       'updateTrack',
@@ -124,6 +314,12 @@ export default function App() {
       'chooseCover',
       'importCover',
       'adjustCover',
+      'saveQueue',
+      'savePlaylist',
+      'deletePlaylist',
+      'saveGroup',
+      'deleteGroup',
+      'queuePlaylist',
       'savePreferences',
     ]
     if (
@@ -135,10 +331,31 @@ export default function App() {
       setBusy(false)
       return
     }
-    void window.libraryApi
-      .initialize()
-      .then((state) => {
+    let receivedProgress = false
+    const unsubscribeImport = window.libraryApi.onImportProgress((progress) => {
+      receivedProgress = true
+      if (active) setImportProgress(progress)
+    })
+    let receivedBackup = false
+    const unsubscribeBackup = window.libraryApi.onBackupProgress((progress) => {
+      receivedBackup = true
+      if (active) {
+        setBackupProgress(progress)
+        if (progress) setShowBackup(true)
+      }
+    })
+    void Promise.all([
+      window.libraryApi.initialize(),
+      window.libraryApi.getImportProgress(),
+      window.libraryApi.getBackupProgress(),
+    ])
+      .then(([state, progress, backup]) => {
         if (!active) return
+        if (!receivedProgress) setImportProgress(progress)
+        if (!receivedBackup) {
+          setBackupProgress(backup)
+          if (backup) setShowBackup(true)
+        }
         setLibrary(state.library)
         restore(state.preferences)
         setNotice(state.notice)
@@ -152,6 +369,8 @@ export default function App() {
       })
     return () => {
       active = false
+      unsubscribeImport()
+      unsubscribeBackup()
     }
   }, [restore])
 
@@ -162,14 +381,66 @@ export default function App() {
         speed: player.speed,
         volume: player.volume,
         playbackMode: player.playbackMode,
+        startDelay: player.startDelay,
+        trackGap: player.trackGap,
+        startDelayEnabled: player.startDelayEnabled,
+        trackGapEnabled: player.trackGapEnabled,
+        selectOnly: player.selectOnly,
+        fadeOutEnabled: player.fadeOutEnabled,
+        fadeOutAfter: player.fadeOutAfter,
       })
       .catch(() => setNotice('再生設定を保存できませんでした。'))
-  }, [player.speed, player.volume, player.playbackMode, ready])
+  }, [
+    player.speed,
+    player.volume,
+    player.playbackMode,
+    player.startDelay,
+    player.trackGap,
+    player.startDelayEnabled,
+    player.trackGapEnabled,
+    player.selectOnly,
+    player.fadeOutEnabled,
+    player.fadeOutAfter,
+    ready,
+  ])
 
   useEffect(() => {
-    if (!selectedId && scrollRef.current)
+    if (!selectedId && !showGroups && scrollRef.current)
       scrollRef.current.scrollTop = shelfScroll.current
-  }, [selectedId])
+  }, [selectedId, showPlaylists, showGroups])
+
+  useEffect(() => {
+    if (
+      !pendingQueuePlay ||
+      !library?.queue.some((entry) => entry.id === pendingQueuePlay.id)
+    )
+      return
+    withHistoryActor(pendingQueuePlay.actor, () =>
+      playQueue(pendingQueuePlay.id, pendingQueuePlay.autoplay),
+    )
+    setPendingQueuePlay(null)
+  }, [library, pendingQueuePlay, playQueue])
+
+  function acceptImportSnapshot(snapshot: LibrarySnapshot | null) {
+    if (snapshot) {
+      if (snapshot.token !== library?.token) {
+        clear()
+        setTagFilters([])
+        setSelectedId(null)
+        setSelectedGroupId(null)
+        setShowGroups(false)
+        shelfScroll.current = 0
+      }
+      setLibrary(snapshot)
+      if (snapshot.importSummary) {
+        setImportSummary(
+          snapshot.importSummary.cancelled
+            ? '取り込みを中止しました。今回の音源は追加していません。元の音源と既存のライブラリはそのままです。'
+            : `${snapshot.importSummary.imported}曲をアプリに保存しました。${snapshot.importSummary.skipped}曲は取り込み済みのためスキップしました。`,
+        )
+      }
+    }
+  }
 
   async function operation(action: () => Promise<LibrarySnapshot | null>) {
     if (busy || !ready) return
@@ -178,20 +449,7 @@ export default function App() {
     setImportSummary(null)
     try {
       const snapshot = await action()
-      if (snapshot) {
-        if (snapshot.token !== library?.token) {
-          clear()
-          setTagFilters([])
-          setSelectedId(null)
-          shelfScroll.current = 0
-        }
-        setLibrary(snapshot)
-        if (snapshot.importSummary) {
-          setImportSummary(
-            `${snapshot.importSummary.imported}曲をアプリに保存しました。${snapshot.importSummary.skipped}曲は取り込み済みのためスキップしました。`,
-          )
-        }
-      }
+      acceptImportSnapshot(snapshot)
     } catch (error) {
       setNotice(errorMessage(error))
     } finally {
@@ -199,11 +457,138 @@ export default function App() {
     }
   }
 
-  function openAlbum(album: Album) {
-    if (selectedId === null)
+  async function cancelAudioImport() {
+    if (!importProgress?.canCancel || cancellingImportId) return
+    setCancellingImportId(importProgress.id)
+    try {
+      await window.libraryApi.cancelImport(importProgress.id)
+    } catch (error) {
+      setNotice(errorMessage(error))
+    } finally {
+      setCancellingImportId(null)
+    }
+  }
+
+  async function beginAudioImport(files?: File[], albumId?: number) {
+    if (busy || !ready || audioImportDraft || preparingAudio.current) return
+    if (!library && !files) {
+      await operation(() => window.libraryApi.importAudio())
+      return
+    }
+    preparingAudio.current = true
+    setBusy(true)
+    setNotice(null)
+    setImportSummary(null)
+    try {
+      const draft = files
+        ? await window.libraryApi.prepareDroppedAudio(files, albumId)
+        : await window.libraryApi.chooseAudioImport()
+      if (!draft) return
+      if (draft.albumId !== undefined) {
+        acceptImportSnapshot(
+          await window.libraryApi.confirmAudioImport(
+            draft.id,
+            draft.albums.map((album) => album.title),
+          ),
+        )
+      } else setAudioImportDraft(draft)
+    } catch (error) {
+      setNotice(errorMessage(error))
+    } finally {
+      preparingAudio.current = false
+      setBusy(false)
+    }
+  }
+
+  function closeAudioImport() {
+    if (audioImportDraft)
+      void window.libraryApi
+        .discardAudioImport(audioImportDraft.id)
+        .catch((error: unknown) => setNotice(errorMessage(error)))
+    setAudioImportDraft(null)
+  }
+
+  function acceptRestoredLibrary(result: RestoreResult) {
+    clear()
+    setLibrary(result.library)
+    setSelectedId(null)
+    setShowPlaylists(false)
+    setShowGroups(false)
+    setSelectedGroupId(null)
+    setGroupDraft(null)
+    setDeletingGroup(null)
+    setSelectedPlaylistId(null)
+    setTagFilters([])
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
+    setPendingQueuePlay(null)
+    setReservingTrackId(null)
+    setNotice(null)
+    setImportSummary(null)
+    shelfScroll.current = 0
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  function openAlbum(album: Album, fromGroup = false) {
+    if (selectedId === null && !showPlaylists && !showGroups)
       shelfScroll.current = scrollRef.current?.scrollTop ?? 0
+    setShowPlaylists(false)
+    setShowGroups(false)
+    if (!fromGroup) setSelectedGroupId(null)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
     setSelectedId(album.id)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  function openPlaylist(id: number | null) {
+    if (!showPlaylists && !showGroups && selectedId === null)
+      shelfScroll.current = scrollRef.current?.scrollTop ?? 0
+    setShowPlaylists(true)
+    setShowGroups(false)
+    setSelectedGroupId(null)
+    setSelectedPlaylistId(id)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  function openShelf() {
+    setShowPlaylists(false)
+    setShowGroups(false)
+    setSelectedGroupId(null)
+    setSelectedId(null)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
+  }
+
+  function openGroup(id: number | null) {
+    if (selectedId === null && !showPlaylists && !showGroups)
+      shelfScroll.current = scrollRef.current?.scrollTop ?? 0
+    if (selectedGroupId !== id) setTagFilters([])
+    setShowGroups(true)
+    setShowPlaylists(false)
+    setSelectedGroupId(id)
+    setSelectedId(null)
+    setSelectingTracks(false)
+    setSelectedTrackIds([])
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  async function saveGroup(
+    id: number | null,
+    details: AlbumGroupDetails,
+  ): Promise<void> {
+    await commitChange(async () => {
+      const snapshot = await window.libraryApi.saveGroup(id, details)
+      if (id === null) {
+        const created = snapshot.groups.find(
+          (group) => group.name === details.name,
+        )
+        if (created) openGroup(created.id)
+      }
+      return snapshot
+    })
   }
 
   function openPlayingAlbum() {
@@ -229,6 +614,128 @@ export default function App() {
     }
   }
 
+  function trackMenuItems(track: Track): TrackMenuItem[] {
+    const unavailable = track.missing || !!track.deletedAt
+    return [
+      {
+        label: '情報を編集',
+        ariaLabel: `${track.title}の情報を編集`,
+        icon: <Pencil size={16} />,
+        disabled: !!track.deletedAt,
+        onSelect: () => setEditingTrack(track),
+      },
+      {
+        label: 'キューに追加',
+        ariaLabel: `${track.title}をキューに追加`,
+        icon: <ListPlus size={16} />,
+        disabled: unavailable,
+        onSelect: () => void enqueue([track]),
+      },
+      {
+        label: 'プレイリストに追加…',
+        ariaLabel: `${track.title}をプレイリストに追加`,
+        icon: <ListMusic size={16} />,
+        disabled: unavailable,
+        onSelect: () =>
+          setAddingToPlaylist({
+            trackIds: [track.id],
+            playlistId: selectedPlaylistId ?? undefined,
+          }),
+      },
+      {
+        label: '再生予約…',
+        ariaLabel: `${track.title}の再生予約`,
+        icon: <Clock size={16} />,
+        disabled: unavailable || !player.selection,
+        title: player.selection
+          ? '次に再生・最後の曲として予約'
+          : '曲を再生してから予約できます',
+        onSelect: () => setReservingTrackId(track.id),
+      },
+      {
+        label: 'Finderで表示',
+        ariaLabel: `${track.title}をFinderで表示`,
+        icon: <FolderOpen size={16} />,
+        disabled: unavailable,
+        onSelect: () =>
+          void openSavedLocation(() =>
+            window.libraryApi.showTrackInFolder(track.id),
+          ),
+      },
+    ]
+  }
+
+  function renderTrackMenu(track: Track) {
+    return (
+      <TrackMenu
+        label={`${track.title}のその他の操作`}
+        disabled={busy || !ready}
+        items={[
+          ...trackMenuItems(track),
+          {
+            label: '曲を削除…',
+            ariaLabel: `${track.title}を削除`,
+            icon: <Trash2 size={16} />,
+            danger: true,
+            onSelect: () => setDeletingTrack(track),
+          },
+        ]}
+      />
+    )
+  }
+
+  async function savePlaylist(
+    id: number | null,
+    details: PlaylistDetails,
+  ): Promise<void> {
+    const existing = new Set(library?.playlists.map((item) => item.id) ?? [])
+    await commitChange(async () => {
+      const next = await window.libraryApi.savePlaylist(id, details)
+      const created = next.playlists.find((item) => !existing.has(item.id))
+      if (id !== null) setSelectedPlaylistId(id)
+      else if (created) setSelectedPlaylistId(created.id)
+      return next
+    })
+  }
+
+  async function queuePlaylist(
+    id: number,
+    mode: PlaylistQueueMode,
+    entryId?: string,
+    autoplay = true,
+  ): Promise<void> {
+    const playlist = library?.playlists.find((item) => item.id === id)
+    const actor = historyActor()
+    const playable =
+      library && playlist
+        ? resolvePlaylist(library, playlist).filter(
+            (entry) => !entry.track.missing && !entry.track.deletedAt,
+          )
+        : []
+    const start = entryId
+      ? Math.max(
+          0,
+          playable.findIndex((entry) => entry.id === entryId),
+        )
+      : 0
+    await commitChange(async () => {
+      const next = await window.libraryApi.queuePlaylist(id, mode)
+      if (mode === 'replace') {
+        const id = next.queue[start]?.id
+        setPendingQueuePlay(id ? { id, autoplay, actor } : null)
+      }
+      return next
+    })
+  }
+
+  async function removePlaylist(): Promise<void> {
+    if (!deletingPlaylist) return
+    await commitChange(() =>
+      window.libraryApi.deletePlaylist(deletingPlaylist.id),
+    )
+    if (selectedPlaylistId === deletingPlaylist.id) setSelectedPlaylistId(null)
+  }
+
   async function openSavedLocation(action: () => Promise<void>) {
     if (busy || !ready) return
     try {
@@ -236,6 +743,37 @@ export default function App() {
     } catch (error) {
       setNotice(errorMessage(error))
     }
+  }
+
+  async function saveQueue(entries: QueueEntry[]): Promise<void> {
+    if (busy || !ready) return
+    try {
+      await commitChange(() => window.libraryApi.saveQueue(entries))
+    } catch (error) {
+      setNotice(errorMessage(error))
+    }
+  }
+
+  async function enqueue(tracks: Track[]): Promise<void> {
+    if (!library || busy || !ready) return
+    const playable = tracks.filter((track) => !track.missing)
+    if (!playable.length) {
+      setNotice('キューに追加できる曲がありません。')
+      return
+    }
+    if (library.queue.length + playable.length > MAX_QUEUE_LENGTH) {
+      setNotice(
+        `再生キューは${MAX_QUEUE_LENGTH}曲まで登録できます。曲を減らしてから追加してください。`,
+      )
+      return
+    }
+    await saveQueue([
+      ...library.queue,
+      ...playable.map((track) => ({
+        id: crypto.randomUUID(),
+        trackId: track.id,
+      })),
+    ])
   }
 
   async function saveAlbum(details: AlbumDetails): Promise<void> {
@@ -269,6 +807,7 @@ export default function App() {
 
   async function dropCover(event: React.DragEvent) {
     event.preventDefault()
+    event.stopPropagation()
     setDragging(false)
     if (!selected || busy) return
     const files = Array.from(event.dataTransfer.files)
@@ -293,13 +832,24 @@ export default function App() {
   return (
     <div
       className="app"
+      inert={remote.status.controlled}
+      onClickCapture={(event) => {
+        if (
+          remote.status.controlled &&
+          event.target instanceof Element &&
+          event.target.closest('.app')
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => event.preventDefault()}
     >
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">
-            <Disc3 size={25} />
+            <AppIcon size={42} />
           </div>
           <div>
             <strong>Dance Music</strong>
@@ -307,39 +857,75 @@ export default function App() {
           </div>
         </div>
         <div className="sidebar-section-label">マイライブラリ</div>
-        <button className="nav-item active" onClick={() => setSelectedId(null)}>
+        <button
+          className={`nav-item ${!showPlaylists && !showGroups && !selectedGroup ? 'active' : ''}`}
+          aria-current={
+            !showPlaylists && !showGroups && !selectedGroup ? 'page' : undefined
+          }
+          onClick={openShelf}
+        >
           <Library size={19} />
           <span>CD棚</span>
           <span className="nav-count">{library?.albums.length ?? 0}</span>
+        </button>
+        <button
+          className={`nav-item ${showPlaylists ? 'active' : ''}`}
+          aria-current={showPlaylists ? 'page' : undefined}
+          disabled={busy || !ready || !library}
+          onClick={() => openPlaylist(null)}
+        >
+          <ListMusic size={19} />
+          <span>プレイリスト</span>
+          <span className="nav-count">{library?.playlists?.length ?? 0}</span>
+        </button>
+        <button
+          className={`nav-item ${showGroups || selectedGroup ? 'active' : ''}`}
+          aria-current={showGroups || selectedGroup ? 'page' : undefined}
+          disabled={busy || !ready || !library}
+          onClick={() => openGroup(null)}
+        >
+          <Folder size={19} />
+          <span>グループ</span>
+          <span className="nav-count">{library?.groups.length ?? 0}</span>
         </button>
         <div className="sidebar-library">
           <span className="status-dot" />
           <span>ローカルライブラリ</span>
         </div>
         <div className="sidebar-bottom">
-          <div className="offline-note">
-            <ShieldCheck size={19} />
-            <div>
-              <strong>いつもの音楽を、手元に。</strong>
-              <p>
-                インターネット接続なしで
-                <br />
-                音楽を楽しめます。
-              </p>
-            </div>
-          </div>
           <button
             className="nav-item"
             disabled={busy || !ready}
-            onClick={() =>
-              void operation(() => window.libraryApi.importAudio())
-            }
+            onClick={() => void beginAudioImport()}
           >
             <Download size={19} />
             <span>音源を追加</span>
             <ArrowUpRight size={15} />
           </button>
-          <span className="version">Dance Music Library · v0.1.0</span>
+          <button
+            className="nav-item"
+            disabled={!ready || (busy && !backupProgress)}
+            onClick={() => setShowBackup(true)}
+          >
+            <Archive size={19} />
+            <span>バックアップ</span>
+          </button>
+          <button
+            className="nav-item"
+            disabled={!ready}
+            onClick={() => setShowHistory(true)}
+          >
+            <History size={19} />
+            <span>使用履歴</span>
+          </button>
+          <button
+            className="version"
+            aria-label="アプリのバージョン・更新"
+            disabled={!ready}
+            onClick={() => setShowUpdates(true)}
+          >
+            Dance Music Library · v{version}
+          </button>
         </div>
       </aside>
       <div className="workspace">
@@ -347,13 +933,53 @@ export default function App() {
           <div className="breadcrumb">
             <span>ライブラリ</span>
             <span>/</span>
-            <strong>{selected ? selected.title : 'CD棚'}</strong>
+            <strong>
+              {showPlaylists
+                ? (selectedPlaylist?.name ?? 'プレイリスト')
+                : showGroups
+                  ? (selectedGroup?.name ?? 'グループ')
+                  : selectedGroup
+                    ? `${selectedGroup.name} / ${selected?.title ?? ''}`
+                    : (selected?.title ?? 'CD棚')}
+            </strong>
           </div>
-          <span className="local-badge">
-            <span className="status-dot" /> ローカル保存
-          </span>
+          <div className="topbar-actions">
+            <button
+              className="queue-open"
+              disabled={!ready || busy}
+              onClick={() => setShowRemote('connect')}
+              aria-label="タブレット接続"
+            >
+              <Tablet size={17} />
+              タブレット接続
+            </button>
+            <button
+              className="queue-open"
+              disabled={!ready || !library}
+              onClick={() => setShowQueue(true)}
+              aria-label={`再生キューを開く（${player.queue.length}曲）`}
+            >
+              <ListMusic size={17} /> 再生キュー{' '}
+              <span>{player.queue.length}</span>
+            </button>
+            <span className="local-badge">
+              <span className="status-dot" /> ローカル保存
+            </span>
+          </div>
         </header>
+        <ReservationStatus
+          player={player}
+          busy={busy || !ready}
+          onChange={setReservingTrackId}
+        />
         <main ref={scrollRef} className="main-content" aria-busy={busy}>
+          {importProgress && (
+            <ImportProgressPanel
+              progress={importProgress}
+              cancelling={cancellingImportId === importProgress.id}
+              onCancel={() => void cancelAudioImport()}
+            />
+          )}
           {importSummary && (
             <div className="import-summary" role="status">
               <span>{importSummary}</span>
@@ -393,10 +1019,70 @@ export default function App() {
               )}
             </details>
           )}
-          {selected && library ? (
+          {showGroups && library ? (
+            <GroupsView
+              key={selectedGroupId ?? 'groups'}
+              library={library}
+              selectedId={selectedGroupId}
+              busy={busy || !ready}
+              tags={tagFilters}
+              onTags={setTagFilters}
+              onSelect={openGroup}
+              onOpenAlbum={(album) => openAlbum(album, true)}
+              onNew={() =>
+                setGroupDraft({
+                  id: null,
+                  details: { name: '', albumIds: [] },
+                  mode: 'create',
+                })
+              }
+              onEdit={(group, mode) =>
+                setGroupDraft({
+                  id: group.id,
+                  details: { name: group.name, albumIds: group.albumIds },
+                  mode,
+                })
+              }
+              onDelete={setDeletingGroup}
+              onSave={saveGroup}
+            />
+          ) : showPlaylists && library ? (
+            <PlaylistView
+              key={selectedPlaylistId ?? 'shelf'}
+              library={library}
+              selectedId={selectedPlaylistId}
+              onSelect={openPlaylist}
+              onBack={() => openPlaylist(null)}
+              busy={busy || !ready}
+              onNew={() =>
+                setPlaylistDraft({
+                  id: null,
+                  details: { name: '', entries: [] },
+                })
+              }
+              onRename={(playlist) =>
+                setPlaylistDraft({
+                  id: playlist.id,
+                  details: { name: playlist.name, entries: playlist.entries },
+                })
+              }
+              onAdd={(id) => setAddingToPlaylist({ playlistId: id })}
+              onDelete={setDeletingPlaylist}
+              onSave={savePlaylist}
+              onQueue={queuePlaylist}
+              selectOnly={player.selectOnly}
+              trackMenuItems={trackMenuItems}
+            />
+          ) : selected && library ? (
             <>
-              <button className="back-link" onClick={() => setSelectedId(null)}>
-                <ArrowLeft size={16} /> CD棚に戻る
+              <button
+                className="back-link"
+                onClick={() =>
+                  selectedGroup ? openGroup(selectedGroup.id) : openShelf()
+                }
+              >
+                <ArrowLeft size={16} />{' '}
+                {selectedGroup ? 'グループに戻る' : 'CD棚に戻る'}
               </button>
               <section className="album-detail">
                 <div
@@ -492,151 +1178,247 @@ export default function App() {
                   </span>
                 </div>
               </section>
-              <div className="track-heading">
-                <h2>収録曲</h2>
-                <div className="track-tools">
-                  <span className="track-hint">曲を選ぶと再生します</span>
-                  <button
-                    className="button secondary"
-                    aria-label="削除した曲を表示"
-                    disabled={busy || !ready || !selected.deletedTracks.length}
-                    onClick={() => setShowDeleted(true)}
-                  >
-                    <RotateCcw size={15} /> 削除した曲 (
-                    {selected.deletedTracks.length})
-                  </button>
-                  <button
-                    className="button primary"
-                    disabled={busy || !ready}
-                    onClick={() =>
-                      void operation(() =>
-                        window.libraryApi.addTracks(selected.id),
-                      )
-                    }
-                  >
-                    <Plus size={16} /> 曲を追加
-                  </button>
+              <AudioDropZone
+                label="このアルバムに音源を追加"
+                disabled={busy || !ready || audioImportDraft !== null}
+                onFiles={(files) => void beginAudioImport(files, selected.id)}
+              >
+                <div className="track-heading">
+                  <h2>収録曲</h2>
+                  <div className="track-tools">
+                    <span className="track-hint">
+                      {player.selectOnly
+                        ? '曲名で選択し、▶で再生します'
+                        : '曲を選ぶと再生します'}
+                    </span>
+                    <button
+                      className="button secondary"
+                      disabled={busy || !ready || !selected.tracks.length}
+                      onClick={() => {
+                        setSelectingTracks(!selectingTracks)
+                        setSelectedTrackIds([])
+                      }}
+                    >
+                      {selectingTracks ? '選択を終了' : '曲を選択'}
+                    </button>
+                    <button
+                      className="button secondary"
+                      disabled={
+                        busy ||
+                        !ready ||
+                        !filteredTracks.some((track) => !track.missing)
+                      }
+                      title="表示中の再生できる曲を、表示順にキューの末尾へ追加"
+                      aria-label="表示中の曲をキューに追加"
+                      onClick={() => void enqueue(filteredTracks)}
+                    >
+                      <ListPlus size={15} /> キューに追加
+                    </button>
+                    <button
+                      className="button secondary"
+                      aria-label="削除した曲を表示"
+                      disabled={
+                        busy || !ready || !selected.deletedTracks.length
+                      }
+                      onClick={() => setShowDeleted(true)}
+                    >
+                      <RotateCcw size={15} /> 削除した曲 (
+                      {selected.deletedTracks.length})
+                    </button>
+                    <button
+                      className="button primary"
+                      disabled={busy || !ready}
+                      onClick={() =>
+                        void operation(() =>
+                          window.libraryApi.addTracks(selected.id),
+                        )
+                      }
+                    >
+                      <Plus size={16} /> 曲を追加
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <TagFilter
-                tags={allTags}
-                selected={tagFilters}
-                onChange={setTagFilters}
-              />
-              <table className="track-table">
-                <thead>
-                  <tr>
-                    <th className="number-column">#</th>
-                    <th>曲名 / アーティスト</th>
-                    <th className="time-column">時間</th>
-                    <th className="action-column">
-                      <span className="sr-only">操作</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredTracks.map((track) => {
-                    const current =
-                      player.selection?.track.id === track.id &&
-                      player.selection.token === library.token
-                    return (
-                      <tr
-                        key={track.id}
-                        className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''}`}
-                      >
-                        <td className="number-column">
-                          {current && player.playing ? (
-                            <span className="equalizer">♫</span>
-                          ) : (
-                            String(track.trackNumber).padStart(2, '0')
+                <TagFilter
+                  tags={allTags}
+                  selected={tagFilters}
+                  onChange={setTagFilters}
+                />
+                {selectingTracks && (
+                  <div
+                    className="track-selection-bar"
+                    role="group"
+                    aria-label="アルバムの曲を選択"
+                  >
+                    <strong>{pickedTracks.length}曲を選択中</strong>
+                    <button
+                      className="button secondary"
+                      disabled={busy || !ready}
+                      onClick={() =>
+                        setSelectedTrackIds((ids) => [
+                          ...new Set([
+                            ...ids,
+                            ...filteredTracks
+                              .filter((track) => !track.missing)
+                              .map((track) => track.id),
+                          ]),
+                        ])
+                      }
+                    >
+                      表示中の曲をすべて選択
+                    </button>
+                    <button
+                      className="button secondary"
+                      disabled={busy || !pickedTracks.length}
+                      onClick={() => setSelectedTrackIds([])}
+                    >
+                      選択を解除
+                    </button>
+                    <button
+                      className="button primary"
+                      disabled={busy || !ready || !pickedTracks.length}
+                      onClick={() =>
+                        setAddingToPlaylist({
+                          trackIds: pickedTracks.map((track) => track.id),
+                          playlistId: selectedPlaylistId ?? undefined,
+                        })
+                      }
+                    >
+                      <ListPlus size={15} />
+                      プレイリストに追加
+                    </button>
+                  </div>
+                )}
+                <table className="track-table">
+                  <thead>
+                    <tr>
+                      {selectingTracks && (
+                        <th className="selection-column">
+                          <span className="sr-only">選択</span>
+                        </th>
+                      )}
+                      <th className="number-column">#</th>
+                      <th>曲名 / アーティスト</th>
+                      <th className="time-column">時間</th>
+                      <th className="action-column">
+                        <span className="sr-only">操作</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredTracks.map((track) => {
+                      const current =
+                        player.selection?.track.id === track.id &&
+                        player.selection.token === library.token
+                      return (
+                        <tr
+                          key={track.id}
+                          className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''} ${selectingTracks && selectedTrackIds.includes(track.id) ? 'track-selected' : ''}`}
+                        >
+                          {selectingTracks && (
+                            <td className="selection-column">
+                              <input
+                                type="checkbox"
+                                aria-label={`${track.title}を選択`}
+                                checked={
+                                  selectedTrackIds.includes(track.id) &&
+                                  !track.missing
+                                }
+                                disabled={busy || track.missing}
+                                onChange={(event) =>
+                                  setSelectedTrackIds((ids) =>
+                                    event.target.checked
+                                      ? [...ids, track.id]
+                                      : ids.filter((id) => id !== track.id),
+                                  )
+                                }
+                              />
+                            </td>
                           )}
-                        </td>
-                        <td>
-                          <button
-                            className="track-title"
-                            onClick={() =>
-                              player.playTrack(selected, track, library.token)
-                            }
-                          >
-                            <strong>{track.title}</strong>
-                            <span>
-                              {track.missing
-                                ? 'ファイルが見つかりません'
-                                : track.artist || '—'}
-                            </span>
-                            {track.memo && (
-                              <span className="track-memo" title={track.memo}>
-                                {track.memo}
-                              </span>
+                          <td className="number-column">
+                            {current && player.playing ? (
+                              <span className="equalizer">♫</span>
+                            ) : (
+                              String(track.trackNumber).padStart(2, '0')
                             )}
-                            <TagList tags={track.tags} />
-                          </button>
-                        </td>
-                        <td className="time-column">
-                          {formatTime(track.duration)}
-                        </td>
-                        <td>
-                          <div className="track-actions">
+                          </td>
+                          <td>
                             <button
-                              className="track-play"
-                              aria-label={`${track.title}を再生`}
-                              onClick={() =>
-                                player.playTrack(selected, track, library.token)
+                              className="track-title"
+                              data-playback-shortcut
+                              aria-keyshortcuts="Space"
+                              aria-label={
+                                player.selectOnly
+                                  ? `${track.title}を選択`
+                                  : undefined
                               }
-                            >
-                              <Play size={17} fill="currentColor" />
-                            </button>
-                            <button
-                              className="icon-button"
-                              aria-label={`${track.title}の情報を編集`}
-                              title="曲の情報を編集"
-                              disabled={busy || !ready}
-                              onClick={() => setEditingTrack(track)}
-                            >
-                              <Pencil size={15} />
-                            </button>
-                            <button
-                              className="icon-button"
-                              aria-label={`${track.title}をFinderで表示`}
-                              title="Finderで音源ファイルを表示"
-                              disabled={busy || !ready || track.missing}
                               onClick={() =>
-                                void openSavedLocation(() =>
-                                  window.libraryApi.showTrackInFolder(track.id),
+                                player.selectTrack(
+                                  selected,
+                                  track,
+                                  library.token,
                                 )
                               }
                             >
-                              <FolderOpen size={15} />
+                              <strong>{track.title}</strong>
+                              <span>
+                                {track.missing
+                                  ? 'ファイルが見つかりません'
+                                  : track.artist || '—'}
+                              </span>
+                              {track.memo && (
+                                <span className="track-memo" title={track.memo}>
+                                  {track.memo}
+                                </span>
+                              )}
+                              <TagList tags={track.tags} />
                             </button>
-                            <button
-                              className="icon-button delete-track-button"
-                              aria-label={`${track.title}を削除`}
-                              title="曲を削除"
-                              disabled={busy || !ready}
-                              onClick={() => setDeletingTrack(track)}
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-              {!selected.tracks.length && (
-                <p className="empty-tracks">
-                  このアルバムには曲がありません。「曲を追加」または「削除した曲」から追加・復元できます。
-                </p>
-              )}
-              {selected.tracks.length > 0 && !filteredTracks.length && (
-                <p className="empty-tracks">
-                  選んだタグに一致する曲がありません。絞り込みをクリアするとすべての収録曲を表示します。
-                </p>
-              )}
+                          </td>
+                          <td className="time-column">
+                            {formatTime(track.duration)}
+                          </td>
+                          <td>
+                            <div className="track-actions">
+                              <button
+                                className="track-play"
+                                data-playback-shortcut
+                                aria-keyshortcuts="Space"
+                                aria-label={`${track.title}を再生`}
+                                onClick={() =>
+                                  player.playTrack(
+                                    selected,
+                                    track,
+                                    library.token,
+                                  )
+                                }
+                              >
+                                <Play size={17} fill="currentColor" />
+                              </button>
+                              {renderTrackMenu(track)}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+                {!selected.tracks.length && (
+                  <p className="empty-tracks">
+                    このアルバムには曲がありません。「曲を追加」または「削除した曲」から追加・復元できます。
+                  </p>
+                )}
+                {selected.tracks.length > 0 && !filteredTracks.length && (
+                  <p className="empty-tracks">
+                    選んだタグに一致する曲がありません。絞り込みをクリアするとすべての収録曲を表示します。
+                  </p>
+                )}
+              </AudioDropZone>
             </>
           ) : (
-            <>
+            <AudioDropZone
+              label="新しいアルバムとして取り込む"
+              disabled={busy || !ready || audioImportDraft !== null}
+              onFiles={(files) => void beginAudioImport(files)}
+            >
               <div className="page-heading">
                 <div>
                   <span className="eyebrow accent">
@@ -652,9 +1434,7 @@ export default function App() {
                     <button
                       className="button primary"
                       disabled={busy || !ready}
-                      onClick={() =>
-                        void operation(() => window.libraryApi.importAudio())
-                      }
+                      onClick={() => void beginAudioImport()}
                     >
                       <Download size={16} /> 音源を取り込む
                     </button>
@@ -708,6 +1488,7 @@ export default function App() {
                     <button
                       className="album-card"
                       key={album.id}
+                      aria-label={album.title}
                       onClick={() => openAlbum(album)}
                     >
                       <div className="album-art">
@@ -744,9 +1525,7 @@ export default function App() {
                   <button
                     className="button primary"
                     disabled={busy || !ready}
-                    onClick={() =>
-                      void operation(() => window.libraryApi.importAudio())
-                    }
+                    onClick={() => void beginAudioImport()}
                   >
                     <Download size={18} /> 音源を取り込む
                   </button>
@@ -770,9 +1549,11 @@ export default function App() {
                     <div className="tag-result" key={track.id}>
                       <button
                         className="track-title"
-                        aria-label={`${track.title}を再生`}
+                        data-playback-shortcut
+                        aria-keyshortcuts="Space"
+                        aria-label={`${track.title}を${player.selectOnly ? '選択' : '再生'}`}
                         onClick={() =>
-                          player.playTrack(album, track, library.token)
+                          player.selectTrack(album, track, library.token)
                         }
                       >
                         <strong>{track.title}</strong>
@@ -790,6 +1571,23 @@ export default function App() {
                         <ArrowUpRight size={14} />
                       </button>
                       <span>{formatTime(track.duration)}</span>
+                      <div className="track-actions">
+                        {player.selectOnly && (
+                          <button
+                            className="track-play"
+                            data-playback-shortcut
+                            aria-keyshortcuts="Space"
+                            aria-label={`${track.title}を再生`}
+                            disabled={track.missing}
+                            onClick={() =>
+                              player.playTrack(album, track, library.token)
+                            }
+                          >
+                            <Play size={17} fill="currentColor" />
+                          </button>
+                        )}
+                        {renderTrackMenu(track)}
+                      </div>
                     </div>
                   ))}
                 </section>
@@ -800,16 +1598,123 @@ export default function App() {
                   <span>アプリの保存先: {library.root}</span>
                 </div>
               )}
-            </>
+            </AudioDropZone>
           )}
-          {busy && library && (
+          {busy && library && !importProgress && (
             <div className="busy-badge" role="status">
               <LoaderCircle className="spin" size={17} /> ライブラリを更新中…
             </div>
           )}
         </main>
       </div>
-      <Player player={player} onOpenAlbum={openPlayingAlbum} />
+      <Player
+        player={player}
+        onOpenAlbum={openPlayingAlbum}
+        locked={remote.status.controlled}
+      />
+      {groupDraft && library && (
+        <GroupEditor
+          key={`${groupDraft.id ?? 'new'}:${groupDraft.mode}`}
+          draft={groupDraft}
+          library={library}
+          onSave={saveGroup}
+          onClose={() => setGroupDraft(null)}
+        />
+      )}
+      {deletingGroup && (
+        <GroupDeletion
+          group={deletingGroup}
+          onDelete={async () => {
+            await commitChange(() =>
+              window.libraryApi.deleteGroup(deletingGroup.id),
+            )
+            openGroup(null)
+          }}
+          onClose={() => setDeletingGroup(null)}
+        />
+      )}
+      {showBackup && (
+        <BackupPanel
+          library={library}
+          progress={backupProgress}
+          otherBusy={importProgress !== null}
+          onBusyChange={setBusy}
+          onStopPlayback={clear}
+          onRestored={acceptRestoredLibrary}
+          onClose={() => setShowBackup(false)}
+        />
+      )}
+      {showUpdates && <UpdatePanel onClose={() => setShowUpdates(false)} />}
+      {showHistory && <HistoryPanel onClose={() => setShowHistory(false)} />}
+      {showQueue && (
+        <QueuePanel
+          player={player}
+          busy={busy}
+          error={notice}
+          onSave={(entries) => void saveQueue(entries)}
+          onReorder={(entries) =>
+            commitChange(() => window.libraryApi.saveQueue(entries))
+          }
+          onReserve={setReservingTrackId}
+          onSavePlaylist={() => {
+            setShowQueue(false)
+            setPlaylistDraft({
+              id: null,
+              details: { name: '', entries: [...(library?.queue ?? [])] },
+            })
+          }}
+          onClose={() => setShowQueue(false)}
+        />
+      )}
+      {playlistDraft && (
+        <PlaylistNameDialog
+          key={playlistDraft.id ?? 'new'}
+          draft={playlistDraft}
+          onSave={async (id, details) => {
+            await savePlaylist(id, details)
+            setShowPlaylists(true)
+            setShowGroups(false)
+            setSelectedGroupId(null)
+            setSelectingTracks(false)
+            setSelectedTrackIds([])
+            if (scrollRef.current) scrollRef.current.scrollTop = 0
+          }}
+          onClose={() => setPlaylistDraft(null)}
+        />
+      )}
+      {addingToPlaylist && library && (
+        <PlaylistAddDialog
+          library={library}
+          initialTrackIds={addingToPlaylist.trackIds}
+          initialPlaylistId={addingToPlaylist.playlistId}
+          onSave={async (id, details) => {
+            await savePlaylist(id, details)
+            setShowPlaylists(true)
+            setShowGroups(false)
+            setSelectedGroupId(null)
+            setSelectingTracks(false)
+            setSelectedTrackIds([])
+            if (scrollRef.current) scrollRef.current.scrollTop = 0
+          }}
+          onClose={() => setAddingToPlaylist(null)}
+        />
+      )}
+      {deletingPlaylist && (
+        <PlaylistDeleteDialog
+          playlist={deletingPlaylist}
+          onDelete={removePlaylist}
+          onClose={() => setDeletingPlaylist(null)}
+        />
+      )}
+      {reservingTrackId !== null && library && (
+        <ReservationDialog
+          key={reservingTrackId}
+          library={library}
+          player={player}
+          initialTrackId={reservingTrackId}
+          onClose={() => setReservingTrackId(null)}
+        />
+      )}
       {editingTrack && (
         <TrackEditor
           key={editingTrack.id}
@@ -835,6 +1740,20 @@ export default function App() {
             commitChange(() => window.libraryApi.restoreTrack(id))
           }
           onClose={() => setShowDeleted(false)}
+        />
+      )}
+      {audioImportDraft && audioImportDraft.albumId === undefined && (
+        <AudioImportDialog
+          key={audioImportDraft.id}
+          draft={audioImportDraft}
+          onClose={closeAudioImport}
+          onConfirm={(names) => {
+            const draft = audioImportDraft
+            setAudioImportDraft(null)
+            void operation(() =>
+              window.libraryApi.confirmAudioImport(draft.id, names),
+            )
+          }}
         />
       )}
       {editingAlbum && (
@@ -883,6 +1802,46 @@ export default function App() {
             <h2>{selected.title}</h2>
           </div>
         </div>
+      )}
+      {createPortal(
+        <>
+          {remote.status.controlled && (
+            <div className="remote-lock-banner" role="status">
+              <Tablet size={20} />
+              <strong>
+                {remote.status.connected
+                  ? `${remote.status.controllerName}が操作中`
+                  : `${remote.status.controllerName}の再接続待ち`}
+              </strong>
+              <span>音楽はPCで再生しています</span>
+              <button
+                className="button secondary"
+                onClick={() => setShowRemote('devices')}
+              >
+                端末の管理
+              </button>
+              <button
+                className="button primary"
+                onClick={() =>
+                  void window.libraryApi
+                    .disconnectRemote()
+                    .catch((error: unknown) => setNotice(errorMessage(error)))
+                }
+              >
+                <Unplug size={16} />
+                接続を解除
+              </button>
+            </div>
+          )}
+          {showRemote && (
+            <RemoteConnection
+              status={remote.status}
+              initialTab={showRemote}
+              onClose={() => setShowRemote(null)}
+            />
+          )}
+        </>,
+        document.body,
       )}
     </div>
   )

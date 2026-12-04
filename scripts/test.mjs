@@ -3,8 +3,16 @@ import { spawnSync } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 await mkdir('dist-tests', { recursive: true })
 await build({
-  entryPoints: ['tests/library.test.ts'],
-  outfile: 'dist-tests/library.test.cjs',
+  entryPoints: [
+    'tests/library.test.ts',
+    'tests/backup.test.ts',
+    'tests/playback-timing.test.ts',
+    'tests/remote.test.ts',
+    'tests/history.test.ts',
+    'tests/updates.test.ts',
+  ],
+  outdir: 'dist-tests',
+  outExtension: { '.js': '.cjs' },
   bundle: true,
   platform: 'node',
   format: 'cjs',
@@ -12,7 +20,15 @@ await build({
 })
 const result = spawnSync(
   process.execPath,
-  ['--test', 'dist-tests/library.test.cjs'],
+  [
+    '--test',
+    'dist-tests/library.test.cjs',
+    'dist-tests/backup.test.cjs',
+    'dist-tests/playback-timing.test.cjs',
+    'dist-tests/remote.test.cjs',
+    'dist-tests/history.test.cjs',
+    'dist-tests/updates.test.cjs',
+  ],
   {
     stdio: 'inherit',
   },

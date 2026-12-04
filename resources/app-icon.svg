@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="140" y1="80" x2="860" y2="960" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9583EC"/>
+      <stop offset=".5" stop-color="#6D5BD0"/>
+      <stop offset="1" stop-color="#4D3AAB"/>
+    </linearGradient>
+    <linearGradient id="disc" x1="260" y1="230" x2="770" y2="830" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E9E1FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#tile)"/>
+  <rect x="34" y="34" width="956" height="956" rx="218" stroke="white" stroke-opacity=".18" stroke-width="4"/>
+  <circle cx="512" cy="512" r="290" stroke="url(#disc)" stroke-width="48"/>
+  <path d="M322 465a196 196 0 0 1 110-134M702 559a196 196 0 0 1-110 134" stroke="white" stroke-opacity=".7" stroke-width="26" stroke-linecap="round"/>
+  <path d="M466 407c-14-8-31 2-31 18v174c0 16 17 26 31 18l151-87c14-8 14-28 0-36L466 407Z" fill="white"/>
+</svg>

@@ -34,6 +34,13 @@ export default defineConfig({
           ),
       },
     ],
-    build: { rollupOptions: { input: resolve('index.html') } },
+    build: {
+      rollupOptions: {
+        input: {
+          desktop: resolve('index.html'),
+          remote: resolve('remote.html'),
+        },
+      },
+    },
   },
 })

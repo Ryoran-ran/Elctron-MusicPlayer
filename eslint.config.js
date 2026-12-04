@@ -6,6 +6,7 @@ export default tseslint.config(
   {
     ignores: [
       'out/**',
+      'release/**',
       'dist-tests/**',
       'node_modules/**',
       'test-results/**',

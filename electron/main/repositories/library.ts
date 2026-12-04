@@ -8,6 +8,17 @@ import type {
 import type { ScannedAlbum } from '../services/scanner'
 import { tagKey } from '../../../shared/tags'
 import type { CoverAdjustment } from '../../../shared/cover'
+import type { QueueEntry } from '../../../shared/queue'
+import { MAX_QUEUE_LENGTH } from '../../../shared/queue'
+import type {
+  Playlist,
+  PlaylistDetails,
+  PlaylistQueueMode,
+} from '../../../shared/playlists'
+import { normalizePlaylistName } from '../../../shared/playlists'
+import { randomUUID } from 'node:crypto'
+import type { AlbumGroup, AlbumGroupDetails } from '../../../shared/groups'
+import { normalizeGroupName } from '../../../shared/groups'
 
 export interface ImportSource {
   key: string
@@ -35,6 +46,7 @@ interface AlbumRow {
   cover_x: number
   cover_y: number
   cover_zoom: number
+  cover_rotation: number
   memo: string
 }
 interface TrackRow {
@@ -68,6 +80,219 @@ function mapTrack(t: TrackRow, tags: string[] = []): Track {
 
 export class LibraryRepository {
   constructor(private readonly db: Database.Database) {}
+
+  groups(): AlbumGroup[] {
+    const members = new Map<number, number[]>()
+    const rows = this.db
+      .prepare(
+        'SELECT group_id, album_id FROM album_group_members ORDER BY album_id',
+      )
+      .all() as { group_id: number; album_id: number }[]
+    for (const row of rows) {
+      const ids = members.get(row.group_id) ?? []
+      ids.push(row.album_id)
+      members.set(row.group_id, ids)
+    }
+    return (
+      this.db
+        .prepare(
+          'SELECT id, name FROM album_groups ORDER BY name COLLATE NOCASE, id',
+        )
+        .all() as { id: number; name: string }[]
+    ).map((group) => ({ ...group, albumIds: members.get(group.id) ?? [] }))
+  }
+
+  saveGroup(id: number | null, details: AlbumGroupDetails): void {
+    this.db.transaction(() => {
+      if (
+        id !== null &&
+        !this.db.prepare('SELECT id FROM album_groups WHERE id = ?').get(id)
+      )
+        throw new Error('グループが見つかりません。')
+      const key = normalizeGroupName(details.name).toLowerCase()
+      const duplicate = this.db
+        .prepare('SELECT id FROM album_groups WHERE name_key = ?')
+        .get(key) as { id: number } | undefined
+      if (duplicate && duplicate.id !== id)
+        throw new Error(
+          '同じ名前のグループがあります。別の名前を入力してください。',
+        )
+      const albums = new Set(
+        (
+          this.db.prepare('SELECT id FROM albums').all() as { id: number }[]
+        ).map((album) => album.id),
+      )
+      if (details.albumIds.some((albumId) => !albums.has(albumId)))
+        throw new Error('登録されていないアルバムは追加できません。')
+      const groupId =
+        id ??
+        Number(
+          this.db
+            .prepare('INSERT INTO album_groups (name, name_key) VALUES (?, ?)')
+            .run(details.name, key).lastInsertRowid,
+        )
+      if (id !== null)
+        this.db
+          .prepare(
+            'UPDATE album_groups SET name = ?, name_key = ? WHERE id = ?',
+          )
+          .run(details.name, key, id)
+      this.db
+        .prepare('DELETE FROM album_group_members WHERE group_id = ?')
+        .run(groupId)
+      const insert = this.db.prepare(
+        'INSERT INTO album_group_members (group_id, album_id) VALUES (?, ?)',
+      )
+      for (const albumId of details.albumIds) insert.run(groupId, albumId)
+    })()
+  }
+
+  deleteGroup(id: number): void {
+    if (
+      !this.db.prepare('DELETE FROM album_groups WHERE id = ?').run(id).changes
+    )
+      throw new Error('グループが見つかりません。')
+  }
+
+  playlists(): Playlist[] {
+    const entries = new Map<number, QueueEntry[]>()
+    const rows = this.db
+      .prepare(
+        'SELECT playlist_id, id, track_id AS trackId FROM playlist_entries ORDER BY position',
+      )
+      .all() as (QueueEntry & { playlist_id: number })[]
+    for (const row of rows) {
+      const list = entries.get(row.playlist_id) ?? []
+      list.push({ id: row.id, trackId: row.trackId })
+      entries.set(row.playlist_id, list)
+    }
+    return (
+      this.db
+        .prepare(
+          'SELECT id, name FROM playlists ORDER BY name COLLATE NOCASE, id',
+        )
+        .all() as { id: number; name: string }[]
+    ).map((row) => ({ ...row, entries: entries.get(row.id) ?? [] }))
+  }
+
+  savePlaylist(id: number | null, details: PlaylistDetails): void {
+    this.db.transaction(() => {
+      const previous =
+        id === null ? null : this.playlists().find((item) => item.id === id)
+      if (id !== null && !previous)
+        throw new Error('プレイリストが見つかりません。')
+      const key = normalizePlaylistName(details.name).toLowerCase()
+      const duplicate = this.db
+        .prepare('SELECT id FROM playlists WHERE name_key = ?')
+        .get(key) as { id: number } | undefined
+      if (duplicate && duplicate.id !== id)
+        throw new Error(
+          '同じ名前のプレイリストがあります。別の名前を入力してください。',
+        )
+      const tracks = new Map(
+        (
+          this.db.prepare('SELECT id, deleted_at FROM tracks').all() as {
+            id: number
+            deleted_at: string | null
+          }[]
+        ).map((track) => [track.id, track]),
+      )
+      for (const entry of details.entries) {
+        const track = tracks.get(entry.trackId)
+        if (
+          !track ||
+          (track.deleted_at &&
+            !previous?.entries.some(
+              (old) => old.id === entry.id && old.trackId === entry.trackId,
+            ))
+        )
+          throw new Error(
+            '削除済み、または登録されていない曲は追加できません。',
+          )
+      }
+      const playlistId =
+        id ??
+        Number(
+          this.db
+            .prepare('INSERT INTO playlists (name, name_key) VALUES (?, ?)')
+            .run(details.name, key).lastInsertRowid,
+        )
+      if (id !== null)
+        this.db
+          .prepare('UPDATE playlists SET name = ?, name_key = ? WHERE id = ?')
+          .run(details.name, key, id)
+      this.db
+        .prepare('DELETE FROM playlist_entries WHERE playlist_id = ?')
+        .run(playlistId)
+      const insert = this.db.prepare(
+        'INSERT INTO playlist_entries (playlist_id, id, track_id, position) VALUES (?, ?, ?, ?)',
+      )
+      details.entries.forEach((entry, position) =>
+        insert.run(playlistId, entry.id, entry.trackId, position),
+      )
+    })()
+  }
+
+  deletePlaylist(id: number): void {
+    if (!this.db.prepare('DELETE FROM playlists WHERE id = ?').run(id).changes)
+      throw new Error('プレイリストが見つかりません。')
+  }
+
+  queuePlaylist(id: number, mode: PlaylistQueueMode): void {
+    this.db.transaction(() => {
+      if (!this.db.prepare('SELECT id FROM playlists WHERE id = ?').get(id))
+        throw new Error('プレイリストが見つかりません。')
+      const tracks = this.db
+        .prepare(
+          `SELECT e.track_id AS id FROM playlist_entries e JOIN tracks t ON t.id = e.track_id
+        WHERE e.playlist_id = ? AND t.deleted_at IS NULL AND t.missing = 0 ORDER BY e.position`,
+        )
+        .all(id) as { id: number }[]
+      if (!tracks.length)
+        throw new Error('このプレイリストには再生できる曲がありません。')
+      const entries = mode === 'append' ? this.queue() : []
+      if (entries.length + tracks.length > MAX_QUEUE_LENGTH)
+        throw new Error(
+          `再生キューは${MAX_QUEUE_LENGTH}曲まで登録できます。キューを減らしてから追加してください。`,
+        )
+      this.saveQueue([
+        ...entries,
+        ...tracks.map((track) => ({ id: randomUUID(), trackId: track.id })),
+      ])
+    })()
+  }
+
+  queue(): QueueEntry[] {
+    return this.db
+      .prepare(
+        `SELECT q.id, q.track_id AS trackId FROM playback_queue q
+      JOIN tracks t ON t.id = q.track_id WHERE t.deleted_at IS NULL ORDER BY q.position`,
+      )
+      .all() as QueueEntry[]
+  }
+
+  saveQueue(entries: QueueEntry[]): void {
+    this.db.transaction(() => {
+      const active = new Set(
+        (
+          this.db
+            .prepare('SELECT id FROM tracks WHERE deleted_at IS NULL')
+            .all() as { id: number }[]
+        ).map((track) => track.id),
+      )
+      if (entries.some((entry) => !active.has(entry.trackId)))
+        throw new Error(
+          '削除済み、または見つからない曲がキューに含まれています。',
+        )
+      this.db.prepare('DELETE FROM playback_queue').run()
+      const insert = this.db.prepare(
+        'INSERT INTO playback_queue (id, track_id, position) VALUES (?, ?, ?)',
+      )
+      entries.forEach((entry, index) =>
+        insert.run(entry.id, entry.trackId, index),
+      )
+    })()
+  }
 
   private tagMap(kind: 'album' | 'track'): Map<number, string[]> {
     const tags = new Map<number, string[]>()
@@ -158,7 +383,12 @@ export class LibraryRepository {
       artist: a.artist,
       folderPath: a.folder_path,
       coverPath: a.cover_path,
-      coverAdjustment: { x: a.cover_x, y: a.cover_y, zoom: a.cover_zoom },
+      coverAdjustment: {
+        x: a.cover_x,
+        y: a.cover_y,
+        zoom: a.cover_zoom,
+        rotation: a.cover_rotation,
+      },
       memo: a.memo,
       tracks: tracksByAlbum.get(a.id) ?? [],
       deletedTracks: deletedByAlbum.get(a.id) ?? [],
@@ -191,7 +421,7 @@ export class LibraryRepository {
   setCover(id: number, relative: string): void {
     this.db
       .prepare(
-        "UPDATE albums SET cover_path = ?, cover_x = 50, cover_y = 50, cover_zoom = 1, updated_at = datetime('now') WHERE id = ?",
+        "UPDATE albums SET cover_path = ?, cover_x = 50, cover_y = 50, cover_zoom = 1, cover_rotation = 0, updated_at = datetime('now') WHERE id = ?",
       )
       .run(relative, id)
   }
@@ -203,7 +433,7 @@ export class LibraryRepository {
   ): void {
     const result = this.db
       .prepare(
-        `UPDATE albums SET cover_x = @x, cover_y = @y, cover_zoom = @zoom,
+        `UPDATE albums SET cover_x = @x, cover_y = @y, cover_zoom = @zoom, cover_rotation = @rotation,
       updated_at = datetime('now') WHERE id = @id AND cover_path = @expectedCoverPath`,
       )
       .run({ id, ...adjustment, expectedCoverPath })
@@ -275,13 +505,16 @@ export class LibraryRepository {
   }
 
   deleteTrack(id: number): void {
-    const result = this.db
-      .prepare(
-        `UPDATE tracks SET deleted_at = datetime('now'),
+    this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE tracks SET deleted_at = datetime('now'),
       updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`,
-      )
-      .run(id)
-    if (!result.changes) throw new Error('削除する曲が見つかりません。')
+        )
+        .run(id)
+      if (!result.changes) throw new Error('削除する曲が見つかりません。')
+      this.db.prepare('DELETE FROM playback_queue WHERE track_id = ?').run(id)
+    })()
   }
 
   restoreTrack(id: number, missing: boolean): void {

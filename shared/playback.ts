@@ -1,4 +1,34 @@
 export const SPEED_STEP = 5
+export const SEEK_STEP_SECONDS = 5
+export const MAX_PLAYBACK_DELAY = 120
+export const MAX_FADE_OUT_AFTER = 7200
+export const DEFAULT_FADE_OUT_AFTER = 120
+export const FADE_OUT_SECONDS = 3
+
+export interface PlaybackTimingSettings {
+  startDelay: number
+  trackGap: number
+  startDelayEnabled: boolean
+  trackGapEnabled: boolean
+}
+
+export interface PlaybackSettings extends PlaybackTimingSettings {
+  selectOnly: boolean
+  fadeOutEnabled: boolean
+  fadeOutAfter: number
+}
+
+export function normalizeFadeOutAfter(value: number): number {
+  return Number.isFinite(value)
+    ? Math.max(1, Math.min(MAX_FADE_OUT_AFTER, Math.round(value)))
+    : DEFAULT_FADE_OUT_AFTER
+}
+
+export function normalizePlaybackDelay(value: number): number {
+  return Number.isFinite(value)
+    ? Math.max(0, Math.min(MAX_PLAYBACK_DELAY, Math.round(value)))
+    : 0
+}
 
 export const PLAYBACK_MODES = [
   'single',

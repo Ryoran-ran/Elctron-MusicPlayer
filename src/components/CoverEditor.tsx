@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { LoaderCircle, RotateCcw, X } from 'lucide-react'
+import { LoaderCircle, Minus, Plus, RotateCcw, X } from 'lucide-react'
 import type { Album } from '../../shared/types'
 import { coverUrl } from '../../shared/types'
 import {
@@ -9,6 +9,54 @@ import {
 } from '../../shared/cover'
 import { coverImageStyle } from './Cover'
 import { errorMessage } from '../utils/errors'
+
+function CoverNumberInput({
+  id,
+  label,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (value: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <input
+      id={id}
+      className="cover-number"
+      type="number"
+      inputMode="decimal"
+      aria-label={`${label}を数値で入力`}
+      min={min}
+      max={max}
+      step="0.1"
+      value={draft ?? value}
+      onChange={(event) => {
+        setDraft(event.target.value)
+        const number = event.target.valueAsNumber
+        if (Number.isFinite(number) && number >= min && number <= max)
+          onChange(number)
+      }}
+      onBlur={(event) => {
+        const number = event.target.valueAsNumber
+        if (Number.isFinite(number)) onChange(number)
+        setDraft(null)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          event.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
 
 export function CoverEditor({
   album,
@@ -74,7 +122,7 @@ export function CoverEditor({
           </button>
         </div>
         <p className="editor-description">
-          画像をドラッグして位置を調整できます。拡大すると上下左右に動かせる範囲が広がります。
+          数値入力・スライダー・左右のボタンで調整できます。画像はドラッグで移動し、丸矢印で各項目をリセットできます。
         </p>
         {error && (
           <div className="notice" role="alert">
@@ -94,6 +142,8 @@ export function CoverEditor({
               )
                 return
               event.preventDefault()
+              if (document.activeElement instanceof HTMLInputElement)
+                document.activeElement.blur()
               event.currentTarget.setPointerCapture(event.pointerId)
               drag.current = {
                 id: event.pointerId,
@@ -141,7 +191,7 @@ export function CoverEditor({
               src={coverUrl(token, album.id, album.coverPath!)}
               alt={`${album.title} の位置調整プレビュー`}
               draggable={false}
-              style={coverImageStyle(adjustment)}
+              style={coverImageStyle(adjustment, imageSize)}
               onLoad={(event) =>
                 setImageSize({
                   width: event.currentTarget.naturalWidth,
@@ -159,59 +209,135 @@ export function CoverEditor({
             disabled={saving || !imageSize.width}
             className="cover-adjust-controls"
           >
-            <label htmlFor="cover-zoom">
-              拡大率 <output>{Math.round(adjustment.zoom * 100)}%</output>
-            </label>
-            <input
-              id="cover-zoom"
-              type="range"
-              min="100"
-              max="300"
-              step="5"
-              value={Math.round(adjustment.zoom * 100)}
-              onChange={(event) =>
-                setAdjustment((value) => ({
-                  ...value,
-                  zoom: Number(event.target.value) / 100,
+            {(
+              [
+                {
+                  key: 'zoom',
+                  label: '拡大率',
+                  min: 100,
+                  max: 300,
+                  step: 0.1,
+                  increment: 1,
+                  factor: 100,
+                  unit: '%',
+                },
+                {
+                  key: 'x',
+                  label: '左右の位置',
+                  min: 0,
+                  max: 100,
+                  step: 0.1,
+                  increment: 1,
+                  factor: 1,
+                  unit: '%',
+                },
+                {
+                  key: 'y',
+                  label: '上下の位置',
+                  min: 0,
+                  max: 100,
+                  step: 0.1,
+                  increment: 1,
+                  factor: 1,
+                  unit: '%',
+                },
+                {
+                  key: 'rotation',
+                  label: '傾き',
+                  min: -180,
+                  max: 180,
+                  step: 0.1,
+                  increment: 0.1,
+                  factor: 1,
+                  unit: '°',
+                },
+              ] as const
+            ).map((control) => {
+              const value =
+                Math.round(adjustment[control.key] * control.factor * 10) / 10
+              const update = (next: number) =>
+                setAdjustment((current) => ({
+                  ...current,
+                  [control.key]:
+                    Math.round(
+                      Math.max(control.min, Math.min(control.max, next)) * 10,
+                    ) /
+                    10 /
+                    control.factor,
                 }))
-              }
-            />
-            <label htmlFor="cover-x">左右の位置</label>
-            <input
-              id="cover-x"
-              type="range"
-              min="0"
-              max="100"
-              step="0.1"
-              value={adjustment.x}
-              onChange={(event) =>
-                setAdjustment((value) => ({
-                  ...value,
-                  x: Number(event.target.value),
-                }))
-              }
-            />
-            <label htmlFor="cover-y">上下の位置</label>
-            <input
-              id="cover-y"
-              type="range"
-              min="0"
-              max="100"
-              step="0.1"
-              value={adjustment.y}
-              onChange={(event) =>
-                setAdjustment((value) => ({
-                  ...value,
-                  y: Number(event.target.value),
-                }))
-              }
-            />
+              return (
+                <div className="cover-adjust-control" key={control.key}>
+                  <div className="cover-adjust-label">
+                    <label htmlFor={`cover-${control.key}-number`}>
+                      {control.label}
+                    </label>
+                    <span className="cover-number-value">
+                      <CoverNumberInput
+                        id={`cover-${control.key}-number`}
+                        label={control.label}
+                        value={value}
+                        min={control.min}
+                        max={control.max}
+                        onChange={update}
+                      />
+                      <span aria-hidden="true">{control.unit}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`${control.label}をリセット`}
+                      title={`${DEFAULT_COVER_ADJUSTMENT[control.key] * control.factor}${control.unit}に戻す`}
+                      onClick={() =>
+                        setAdjustment((current) => ({
+                          ...current,
+                          [control.key]: DEFAULT_COVER_ADJUSTMENT[control.key],
+                        }))
+                      }
+                    >
+                      <RotateCcw size={14} />
+                    </button>
+                  </div>
+                  <div className="cover-adjust-slider">
+                    <button
+                      type="button"
+                      className="cover-step"
+                      aria-label={`${control.label}を減らす`}
+                      title={`−${control.increment}${control.unit}`}
+                      disabled={value <= control.min}
+                      onClick={() => update(value - control.increment)}
+                    >
+                      <Minus size={16} />
+                    </button>
+                    <input
+                      id={`cover-${control.key}`}
+                      aria-label={control.label}
+                      type="range"
+                      min={control.min}
+                      max={control.max}
+                      step={control.step}
+                      value={value}
+                      onChange={(event) => update(Number(event.target.value))}
+                    />
+                    <button
+                      type="button"
+                      className="cover-step"
+                      aria-label={`${control.label}を増やす`}
+                      title={`＋${control.increment}${control.unit}`}
+                      disabled={value >= control.max}
+                      onClick={() => update(value + control.increment)}
+                    >
+                      <Plus size={16} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
             <button
               type="button"
               className="button secondary cover-reset"
               onClick={() => setAdjustment({ ...DEFAULT_COVER_ADJUSTMENT })}
             >
-              <RotateCcw size={14} /> 中央・100%に戻す
+              <RotateCcw size={14} /> すべてリセット
             </button>
           </fieldset>
         </div>
