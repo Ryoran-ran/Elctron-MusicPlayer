@@ -1,10 +1,13 @@
 import {
+  app,
   dialog,
   ipcMain,
   shell,
   type BrowserWindow,
   type IpcMainInvokeEvent,
 } from 'electron'
+import { version } from '../../../package.json'
+import { UpdateService } from '../services/updates'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -33,6 +36,8 @@ import {
   historyFilterSchema,
   PC_ACTOR,
 } from '../../../shared/history'
+
+const updates = new UpdateService(version)
 
 const HISTORY_OPERATIONS: Record<string, string> = {
   'queue:save': 'キューを編集',
@@ -121,6 +126,14 @@ export function registerIpc(
       }
     })
   }
+
+  handle('updates:info', () => ({
+    currentVersion: app.isPackaged ? app.getVersion() : version,
+    architecture: process.arch,
+    packaged: app.isPackaged,
+  }))
+  handle('updates:check', () => updates.check())
+  handle('updates:open', () => shell.openExternal(updates.url))
 
   handle('history:record', (input) =>
     history.record(historyInputSchema.parse(input)),

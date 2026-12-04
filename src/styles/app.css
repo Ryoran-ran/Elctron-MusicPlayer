@@ -452,26 +452,6 @@ svg {
   margin-top: auto;
   padding-bottom: 19px;
 }
-.offline-note {
-  border: 1px solid #ecebf3;
-  background: #fcfbfe;
-  border-radius: 9px;
-  display: flex;
-  gap: 9px;
-  padding: 14px 10px;
-  margin-bottom: 18px;
-  color: #8b81ad;
-}
-.offline-note strong {
-  font-size: 10px;
-  color: #6c687d;
-}
-.offline-note p {
-  font-size: 10px;
-  line-height: 1.9;
-  color: #9a96a6;
-  margin-top: 6px;
-}
 .version {
   font-size: 9px;
   color: #b0b1be;
@@ -2968,9 +2948,6 @@ svg {
 @media (max-height: 760px) {
   .brand {
     margin-bottom: 24px;
-  }
-  .offline-note {
-    display: none;
   }
 }
 

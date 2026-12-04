@@ -6,3 +6,5 @@ test-results
 playwright-report
 .test-data
 docs/specification.md
+
+release/

@@ -1,3 +1,4 @@
+import type { UpdateInfo, UpdateResult } from './updates'
 import type { PlaybackMode, PlaybackSettings } from './playback'
 import type { CoverAdjustment } from './cover'
 import type { QueueEntry } from './queue'
@@ -82,6 +83,9 @@ export interface AppState {
 }
 
 export interface LibraryApi {
+  getUpdateInfo(): Promise<UpdateInfo>
+  checkForUpdates(): Promise<UpdateResult>
+  openReleasePage(): Promise<void>
   recordHistory(input: HistoryInput): Promise<boolean>
   getHistory(filter: HistoryFilter): Promise<HistoryPage>
   setHistoryEnabled(enabled: boolean): Promise<HistoryPage>

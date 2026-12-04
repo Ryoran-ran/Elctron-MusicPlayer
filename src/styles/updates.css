@@ -1,0 +1,69 @@
+.update-dialog {
+  width: min(640px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  padding: 28px;
+  border: 1px solid #dedbea;
+  border-radius: 20px;
+  color: #252737;
+  overflow: auto;
+}
+.update-dialog::backdrop {
+  background: #25223888;
+}
+.update-version {
+  display: grid;
+  gap: 8px;
+  margin: 24px 0;
+}
+.update-version strong {
+  font-size: 22px;
+}
+.update-version small,
+.update-help {
+  color: #858197;
+}
+.update-help {
+  line-height: 1.7;
+  font-size: 14px;
+}
+.update-status {
+  padding: 16px;
+  background: #f4f1fc;
+  border-radius: 10px;
+  margin: 20px 0;
+}
+.update-notes {
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid #e4e1ef;
+  border-radius: 10px;
+  padding: 16px;
+}
+.update-notes h3 {
+  margin-top: 0;
+  font-size: 15px;
+}
+.update-notes p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+.sidebar-bottom button.version {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+.sidebar-bottom button.version:hover {
+  color: #6d5bd0;
+  text-decoration: underline;
+}

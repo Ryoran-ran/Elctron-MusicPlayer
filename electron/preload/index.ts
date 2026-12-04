@@ -5,6 +5,9 @@ import type { LibraryApi } from '../../shared/types'
 import type { RemoteStatus, RemoteRequest } from '../../shared/remote'
 
 const api: LibraryApi = {
+  getUpdateInfo: () => ipcRenderer.invoke('updates:info'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  openReleasePage: () => ipcRenderer.invoke('updates:open'),
   recordHistory: (input) => ipcRenderer.invoke('history:record', input),
   getHistory: (filter) => ipcRenderer.invoke('history:list', filter),
   setHistoryEnabled: (enabled) =>

@@ -67,7 +67,7 @@ else {
         const icon = nativeImage.createFromPath(iconPath)
         if (!icon.isEmpty()) app.dock?.setIcon(icon)
       }
-      // Production runtime never needs an Internet connection.
+      // Renderer stays offline; explicit release checks use Main process fetch.
       if (app.isPackaged || !process.env.ELECTRON_RENDERER_URL) {
         session.defaultSession.webRequest.onBeforeRequest(
           (details, callback) => {

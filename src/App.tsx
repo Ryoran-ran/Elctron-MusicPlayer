@@ -1,3 +1,5 @@
+import { version } from '../package.json'
+import { UpdatePanel } from './components/UpdatePanel'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -15,7 +17,6 @@ import {
   Play,
   RefreshCw,
   X,
-  ShieldCheck,
   Download,
   Pencil,
   Plus,
@@ -109,6 +110,7 @@ export default function App() {
     null,
   )
   const [showBackup, setShowBackup] = useState(false)
+  const [showUpdates, setShowUpdates] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   useEffect(() => {
     const record = (detail: string) =>
@@ -269,6 +271,9 @@ export default function App() {
     }
     const methods: (keyof LibraryApi)[] = [
       'initialize',
+      'getUpdateInfo',
+      'checkForUpdates',
+      'openReleasePage',
       'recordHistory',
       'getHistory',
       'setHistoryEnabled',
@@ -888,17 +893,6 @@ export default function App() {
           <span>ローカルライブラリ</span>
         </div>
         <div className="sidebar-bottom">
-          <div className="offline-note">
-            <ShieldCheck size={19} />
-            <div>
-              <strong>いつもの音楽を、手元に。</strong>
-              <p>
-                インターネット接続なしで
-                <br />
-                音楽を楽しめます。
-              </p>
-            </div>
-          </div>
           <button
             className="nav-item"
             disabled={busy || !ready}
@@ -924,7 +918,14 @@ export default function App() {
             <History size={19} />
             <span>使用履歴</span>
           </button>
-          <span className="version">Dance Music Library · v0.1.0</span>
+          <button
+            className="version"
+            aria-label="アプリのバージョン・更新"
+            disabled={!ready}
+            onClick={() => setShowUpdates(true)}
+          >
+            Dance Music Library · v{version}
+          </button>
         </div>
       </aside>
       <div className="workspace">
@@ -1643,6 +1644,7 @@ export default function App() {
           onClose={() => setShowBackup(false)}
         />
       )}
+      {showUpdates && <UpdatePanel onClose={() => setShowUpdates(false)} />}
       {showHistory && <HistoryPanel onClose={() => setShowHistory(false)} />}
       {showQueue && (
         <QueuePanel

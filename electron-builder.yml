@@ -1,0 +1,29 @@
+appId: jp.ryoran.dance-music-library
+productName: Dance Music Library
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+asar: true
+asarUnpack:
+  - '**/*.node'
+  - '**/node_modules/@img/**'
+  - '**/node_modules/better-sqlite3/prebuilds/**'
+# SQLite 13 and sharp use Node-API prebuilds. CI builds on each native CPU.
+npmRebuild: false
+mac:
+  category: public.app-category.music
+  icon: public/assets/app-icon-1024.png
+  minimumSystemVersion: '13.0'
+  target:
+    - dmg
+    - zip
+  hardenedRuntime: true
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  artifactName: 'Dance-Music-Library-${version}-mac-${arch}.${ext}'
+dmg:
+  title: Dance Music Library
+  sign: false
+publish: null
