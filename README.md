@@ -1,6 +1,6 @@
 # Dance Music Library
 
-社交ダンス教室のCD棚をローカルで管理するmacOS向け音楽プレーヤー。**v0.1.0 / テスト配布版**。
+社交ダンス教室のCD棚をローカルで管理するmacOS向け音楽プレーヤー。**v0.1.1 / テスト配布版**。
 
 Electron・React・TypeScript（strict）・Vite・SQLite（better-sqlite3）を使用します。バックエンドサーバーは不要です。
 
