@@ -22,6 +22,7 @@ const result = spawnSync(
   process.execPath,
   [
     '--test',
+    'tests/release-workflow.test.mjs',
     'dist-tests/library.test.cjs',
     'dist-tests/backup.test.cjs',
     'dist-tests/playback-timing.test.cjs',
