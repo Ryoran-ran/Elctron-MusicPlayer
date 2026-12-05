@@ -821,8 +821,14 @@ svg {
   height: 45%;
   max-width: 115px;
 }
+.album-art .cover-placeholder > svg {
+  width: 64px;
+  height: 64px;
+}
 .cover-placeholder span {
   font-size: 11px;
+  /* Keep the CD mark aligned for both one-line and two-line album names. */
+  min-height: 3.2em;
   letter-spacing: 1px;
   text-align: center;
   display: -webkit-box;

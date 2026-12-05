@@ -248,7 +248,8 @@ select {
   gap: 18px;
 }
 .remote-albums > button {
-  display: block;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   text-align: left;
   padding: 0;
