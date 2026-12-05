@@ -1,5 +1,6 @@
 import {
   app,
+  clipboard,
   dialog,
   ipcMain,
   shell,
@@ -162,6 +163,20 @@ export function registerIpc(
   window.once('closed', offRemote)
   handle('remote:status', () => remote.status())
   handle('remote:start', () => remote.start())
+  handle('remote:copy-url', (value) => {
+    const url = z.string().max(2048).parse(value)
+    const status = remote.status()
+    if (
+      !status.enabled ||
+      ![...status.connections, ...status.addresses].some(
+        (connection) => connection.url === url,
+      )
+    )
+      throw new Error(
+        '接続先が変わりました。接続画面からコピーし直してください。',
+      )
+    return clipboard.writeText(url)
+  })
   handle('remote:disconnect', () => remote.disconnect())
   handle('remote:stop', () => remote.stop())
   handle('remote:forget', (id) => remote.forget(z.uuid().parse(id)))

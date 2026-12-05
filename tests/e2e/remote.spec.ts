@@ -103,16 +103,13 @@ async function setup(corruptHistory = false) {
   return { root, app, pc }
 }
 async function showQR(pc: Page) {
-  const panel = pc.getByRole('dialog', { name: 'タブレット接続', exact: true })
+  const panel = pc.getByRole('dialog', { name: '端末接続', exact: true })
   if (!(await panel.isVisible())) {
     const management = pc
       .locator('.remote-lock-banner')
       .getByRole('button', { name: '端末の管理', exact: true })
     if (await management.isVisible()) await management.click()
-    else
-      await pc
-        .getByRole('button', { name: 'タブレット接続', exact: true })
-        .click()
+    else await pc.getByRole('button', { name: '端末接続', exact: true }).click()
   }
   await panel.getByRole('tab', { name: '接続', exact: true }).click()
   if (!(await panel.locator('.remote-qr').isVisible()))
@@ -122,7 +119,7 @@ async function showQR(pc: Page) {
       })
       .click()
   await expect(
-    panel.getByRole('img', { name: 'タブレット接続用QRコード' }),
+    panel.getByRole('img', { name: '端末接続用QRコード' }),
   ).toBeVisible()
   const url = await panel
     .locator('[data-remote-url]')
@@ -203,6 +200,73 @@ const position = (pc: Page) =>
   pc
     .locator('audio')
     .evaluate((audio) => (audio as HTMLAudioElement).currentTime)
+
+test('copied registration URL pairs a desktop browser and saved URL reconnects without interrupting PC audio', async () => {
+  const { root, app, pc } = await setup()
+  const previousClipboard = await app.evaluate(({ clipboard }) =>
+    clipboard.readText(),
+  )
+  let copied = ''
+  try {
+    const url = await showQR(pc)
+    const panel = pc.getByRole('dialog', { name: '端末接続', exact: true })
+    await pc.setViewportSize({ width: 920, height: 640 })
+    await panel
+      .getByRole('button', { name: '初回登録用URLをコピー', exact: true })
+      .click()
+    await expect(panel.getByRole('status')).toHaveText('URLをコピーしました。')
+    copied = await app.evaluate(({ clipboard }) => clipboard.readText())
+    expect(copied).toBe(url)
+    const remote = await tablet(
+      app,
+      copied,
+      'desktop-browser',
+      true,
+      '受付のPC',
+    )
+    await remote.setViewportSize({ width: 1280, height: 860 })
+    await remote.getByRole('button', { name: 'Waltz 2曲', exact: true }).click()
+    await remote
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(pc)).toBe(false)
+    await expect(pc.locator('.remote-lock-banner')).toContainText(
+      '受付のPCが操作中',
+    )
+
+    // A used invitation cannot be copied again as if it were a valid link.
+    expect(
+      await pc.evaluate(async (url) => {
+        try {
+          await window.libraryApi.copyRemoteUrl(url)
+          return null
+        } catch (error) {
+          return String(error)
+        }
+      }, url),
+    ).toContain('接続先が変わりました')
+    await panel.locator('.remote-saved-address-row button').first().click()
+    await expect(panel.getByRole('status')).toHaveText('URLをコピーしました。')
+    copied = await app.evaluate(({ clipboard }) => clipboard.readText())
+    expect(copied).toBe(url.split('#')[0])
+    await remote.goto(copied)
+    await expect(remote.locator('.remote-network')).toContainText('接続中')
+    await expect(remote.locator('.remote-ownership')).toContainText(
+      '受付のPCで操作中',
+    )
+    await expect.poll(() => paused(pc)).toBe(false)
+  } finally {
+    await app.evaluate(
+      async ({ clipboard }, { copied, previousClipboard }) => {
+        if ((await clipboard.readText()) === copied)
+          await clipboard.writeText(previousClipboard)
+      },
+      { copied, previousClipboard },
+    )
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('usage history records actual remote playback, searches and exports, and its off switch persists without removing past entries', async () => {
   const fixture = await setup()
@@ -295,7 +359,7 @@ test('usage history records actual remote playback, searches and exports, and it
       .getByRole('button', { name: '操作を解除', exact: true })
       .click()
     await pc
-      .getByRole('dialog', { name: 'タブレット接続', exact: true })
+      .getByRole('dialog', { name: '端末接続', exact: true })
       .getByRole('button', { name: '接続画面を閉じる', exact: true })
       .click()
     await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
@@ -751,7 +815,7 @@ test('five grouped controls preserve paused next-track navigation and prioritize
       .getByRole('button', { name: '操作を解除', exact: true })
       .click()
     await pc
-      .getByRole('dialog', { name: 'タブレット接続', exact: true })
+      .getByRole('dialog', { name: '端末接続', exact: true })
       .getByRole('button', { name: '接続画面を閉じる', exact: true })
       .click()
     await pc.setViewportSize({ width: 920, height: 640 })
@@ -1308,7 +1372,7 @@ test('QR remote operates PC audio, locks PC clicks and shortcuts, reserves track
     await remote.getByRole('button', { name: '操作する', exact: true }).click()
     await expect(pc.locator('.app')).toHaveAttribute('inert', '')
     await pc
-      .getByRole('dialog', { name: 'タブレット接続', exact: true })
+      .getByRole('dialog', { name: '端末接続', exact: true })
       .getByRole('button', { name: '操作を解除してPCで操作', exact: true })
       .click()
     await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
@@ -1506,9 +1570,9 @@ test('named devices wait for ownership, hand off from phones or PC, forget separ
     await expect(pc.locator('.app')).not.toHaveAttribute('inert', '')
     await first.getByRole('button', { name: '操作する', exact: true }).click()
     await expect(pc.locator('.app')).toHaveAttribute('inert', '')
-    await expect(
-      pc.getByRole('dialog', { name: 'タブレット接続' }),
-    ).toContainText('先生のスマホが操作中')
+    await expect(pc.getByRole('dialog', { name: '端末接続' })).toContainText(
+      '先生のスマホが操作中',
+    )
     const secondLink = await showQR(pc)
     const second = await tablet(
       app,
@@ -1554,7 +1618,7 @@ test('named devices wait for ownership, hand off from phones or PC, forget separ
       .fill('受付のタブレット')
     await pc.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(
-      pc.getByRole('dialog', { name: 'タブレット接続' }).getByRole('alert'),
+      pc.getByRole('dialog', { name: '端末接続' }).getByRole('alert'),
     ).toContainText('その端末名は登録済み')
     await expect(
       pc.getByRole('textbox', { name: '新しい端末名', exact: true }),
@@ -1575,7 +1639,7 @@ test('named devices wait for ownership, hand off from phones or PC, forget separ
     await expect.poll(() => paused(pc)).toBe(false)
     await pc.setViewportSize({ width: 920, height: 640 })
     const close = pc
-      .getByRole('dialog', { name: 'タブレット接続' })
+      .getByRole('dialog', { name: '端末接続' })
       .getByRole('button', { name: '閉じる', exact: true })
     await expect(close).toBeInViewport()
     await pc.screenshot({
@@ -1603,7 +1667,7 @@ test('named devices wait for ownership, hand off from phones or PC, forget separ
     })
     await forget.click()
     await pc
-      .getByRole('dialog', { name: 'タブレット接続' })
+      .getByRole('dialog', { name: '端末接続' })
       .getByRole('button', { name: 'キャンセル', exact: true })
       .click()
     await expect(

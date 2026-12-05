@@ -280,6 +280,7 @@ export default function App() {
       'exportHistory',
       'getRemoteStatus',
       'startRemote',
+      'copyRemoteUrl',
       'disconnectRemote',
       'stopRemote',
       'forgetRemoteDevice',
@@ -948,10 +949,10 @@ export default function App() {
               className="queue-open"
               disabled={!ready || busy}
               onClick={() => setShowRemote('connect')}
-              aria-label="タブレット接続"
+              aria-label="端末接続"
             >
               <Tablet size={17} />
-              タブレット接続
+              端末接続
             </button>
             <button
               className="queue-open"

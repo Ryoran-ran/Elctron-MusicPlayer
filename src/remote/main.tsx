@@ -845,7 +845,7 @@ function RemoteApp() {
               maxLength={40}
               required
               autoComplete="off"
-              placeholder="先生のスマホ"
+              placeholder="先生のスマホ・受付のPC"
             />
           </label>
           <p>次回からこのブラウザーで接続できます。</p>
@@ -869,7 +869,7 @@ function RemoteApp() {
               ? 'PCに接続しています'
               : '接続できませんでした'}
           </h2>
-          <p>PCとタブレットを同じWi-Fiにつないでください。</p>
+          <p>再生用PCとこの端末を同じWi-Fiにつないでください。</p>
           {phase === 'failed' && (
             <button
               className="remote-primary"
