@@ -2126,6 +2126,122 @@ test('remote artwork, mobile and tablet layouts and playback settings share the 
   }
 })
 
+test('phone fade countdown follows PC playback, freezes on pause and clears on completion or off', async () => {
+  const { root, app, pc } = await setup()
+  try {
+    const remote = await tablet(app, await showQR(pc), 'fade-countdown-phone')
+    await remote.setViewportSize({ width: 390, height: 844 })
+    const settings = remote.getByRole('dialog', {
+      name: '再生設定',
+      exact: true,
+    })
+    const openSettings = () =>
+      remote
+        .locator('.remote-header')
+        .getByRole('button', {
+          name: '再生設定',
+          exact: true,
+        })
+        .click()
+    await openSettings()
+    await settings
+      .getByRole('switch', {
+        name: '指定時間でフェードアウト',
+        exact: true,
+      })
+      .check()
+    await settings
+      .getByRole('spinbutton', {
+        name: 'フェードアウトまでの再生時間（秒）',
+      })
+      .fill('10')
+    await settings
+      .getByRole('button', { name: '保存する', exact: true })
+      .click()
+    await expect(settings).not.toBeVisible()
+    await remote.getByRole('button', { name: 'Waltz 2曲', exact: true }).click()
+    await remote
+      .getByRole('button', { name: '01 Firstを再生', exact: true })
+      .click()
+    const mini = remote.getByRole('contentinfo', { name: '再生操作' })
+    const text = mini.locator('.remote-compact-track small')
+    const state = () =>
+      remote.evaluate(async () => (await fetch('/api/state')).json())
+    await expect(text).toContainText('フェードまで')
+    await expect
+      .poll(async () => (await state()).fadeRemaining)
+      .toBeLessThan(10)
+    const beforePause = (await mini.boundingBox())!
+    await mini.getByRole('button', { name: '一時停止', exact: true }).click()
+    await expect(text).toContainText('一時停止')
+    const frozen = (await state()).fadeRemaining
+    expect(frozen).toBeGreaterThan(0)
+    await remote.waitForTimeout(1200)
+    expect((await state()).fadeRemaining).toBe(frozen)
+    expect((await mini.boundingBox())!.y).toBeCloseTo(beforePause.y, 0)
+    await remote.screenshot({
+      path: 'test-results/remote-fade-countdown-phone.png',
+    })
+    // Seeking changes media position, while the PC's actual-playback clock stays frozen.
+    await openPlayer(remote)
+    const details = remote.getByRole('dialog', {
+      name: '再生コントロール',
+      exact: true,
+    })
+    await expect(details.locator('.remote-play-status')).toContainText(
+      'フェードまで',
+    )
+    const seek = details.getByRole('slider', { name: '再生位置', exact: true })
+    await seek.focus()
+    await seek.press('Home')
+    await expect.poll(() => position(pc)).toBe(0)
+    expect((await state()).fadeRemaining).toBe(frozen)
+    await closePlayer(remote)
+    await mini.getByRole('button', { name: '再生', exact: true }).click()
+    await expect(text).toContainText('フェード中', { timeout: 20000 })
+    await mini.getByRole('button', { name: '一時停止', exact: true }).click()
+    await expect(text).toContainText('一時停止')
+    const fading = await state()
+    expect(fading.fading).toBe(true)
+    expect(fading.fadeRemaining).toBeGreaterThan(0)
+    expect(fading.fadeRemaining).toBeLessThanOrEqual(3)
+    await remote.waitForTimeout(1200)
+    expect((await state()).fadeRemaining).toBe(fading.fadeRemaining)
+    await remote.setViewportSize({ width: 320, height: 640 })
+    expect((await mini.boundingBox())!.height).toBeCloseTo(
+      beforePause.height,
+      0,
+    )
+    await remote.screenshot({
+      path: 'test-results/remote-fade-active-phone-small.png',
+    })
+    await mini.getByRole('button', { name: '再生', exact: true }).click()
+    await expect.poll(() => paused(pc)).toBe(true)
+    await expect.poll(async () => (await state()).fadeRemaining).toBeNull()
+    await expect(text).toHaveText('Waltz')
+    await expect.poll(() => position(pc)).toBe(0)
+    await mini.getByRole('button', { name: '再生', exact: true }).click()
+    await expect(text).toContainText('フェードまで')
+    await openSettings()
+    await settings
+      .getByRole('switch', {
+        name: '指定時間でフェードアウト',
+        exact: true,
+      })
+      .uncheck()
+    await settings
+      .getByRole('button', { name: '保存する', exact: true })
+      .click()
+    await expect(settings).not.toBeVisible()
+    await expect(text).toHaveText('Waltz')
+    await expect.poll(async () => (await state()).fadeRemaining).toBeNull()
+    expect(await paused(pc)).toBe(false)
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('phone mini player expands without changing playback and tablet volume has a wide separate row', async () => {
   const { root, app, pc } = await setup()
   try {
@@ -2147,6 +2263,15 @@ test('phone mini player expands without changing playback and tablet volume has 
       mini.getByRole('button', { name: '再生詳細を開く', exact: true }),
     ).toBeVisible()
     expect((await mini.boundingBox())!.height).toBeLessThan(100)
+    const progress = mini.getByRole('progressbar', {
+      name: '再生位置',
+      exact: true,
+    })
+    await expect(progress).toBeVisible()
+    await expect(mini.getByRole('slider')).toHaveCount(0)
+    const progressBox = (await progress.boundingBox())!
+    const infoBox = (await mini.locator('.remote-compact-bar').boundingBox())!
+    expect(progressBox.y + progressBox.height).toBeLessThan(infoBox.y)
     await expect(
       remote.getByRole('slider', { name: '音量', exact: true }),
     ).toHaveCount(0)
@@ -2158,6 +2283,27 @@ test('phone mini player expands without changing playback and tablet volume has 
     })
     await mini.getByRole('button', { name: '一時停止', exact: true }).click()
     await expect.poll(() => paused(pc)).toBe(true)
+    await pc.locator('audio').evaluate((audio) => {
+      ;(audio as HTMLAudioElement).currentTime = 30
+    })
+    await expect(progress).toHaveAttribute('aria-valuenow', '25')
+    await expect(progress).toHaveAttribute('aria-valuetext', '0:30 / 2:00')
+    await expect(mini.locator('.remote-compact-timeline')).toHaveText(
+      '0:302:00',
+    )
+    const pausedPosition = await position(pc)
+    await remote.mouse.click(
+      progressBox.x + progressBox.width * 0.8,
+      progressBox.y + progressBox.height / 2,
+    )
+    expect(await position(pc)).toBe(pausedPosition)
+    expect(await paused(pc)).toBe(true)
+    await expect(
+      remote.getByRole('dialog', { name: '再生コントロール', exact: true }),
+    ).not.toBeVisible()
+    await remote.screenshot({
+      path: 'test-results/remote-mini-player-progress-phone.png',
+    })
     await mini.getByRole('button', { name: '再生', exact: true }).click()
     await expect.poll(() => paused(pc)).toBe(false)
     const source = await pc.locator('audio').getAttribute('src')

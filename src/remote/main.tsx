@@ -399,6 +399,10 @@ function RemoteApp() {
       album.tracks.map((track) => ({ album, track })),
     ) ?? []
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, ((player?.position ?? 0) / (player?.duration || 1)) * 100),
+  )
   const reservation = allTracks.find(
     ({ track }) => track.id === player?.reservation?.trackId,
   )
@@ -424,14 +428,22 @@ function RemoteApp() {
   const openSettings = () => {
     if (!disabled) setSettingsFor(session!.controlId)
   }
+  const fadeText =
+    player?.fadeRemaining != null
+      ? player.fading
+        ? `フェード中・あと${player.fadeRemaining}秒`
+        : `フェードまで ${time(player.fadeRemaining)}`
+      : null
   const statusText =
     player?.waiting != null
       ? `開始まであと ${player.waiting} 秒`
-      : player?.fading
-        ? 'フェードアウト中'
-        : player?.playing
-          ? '再生中'
-          : '停止・一時停止中'
+      : fadeText
+        ? `${fadeText}${player?.playing ? '' : '（一時停止）'}`
+        : player?.fading
+          ? 'フェードアウト中'
+          : player?.playing
+            ? '再生中'
+            : '停止・一時停止中'
   const filteredAlbums =
     library?.albums.filter(
       (item) =>
@@ -1302,6 +1314,25 @@ function RemoteApp() {
               >
                 {phone ? (
                   <>
+                    <div className="remote-compact-timeline">
+                      <span aria-hidden="true">
+                        {time(player?.position ?? 0)}
+                      </span>
+                      <div
+                        className="remote-compact-progress"
+                        role="progressbar"
+                        aria-label="再生位置"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(progressPercent)}
+                        aria-valuetext={`${time(player?.position ?? 0)} / ${time(player?.duration ?? 0)}`}
+                      >
+                        <span style={{ width: `${progressPercent}%` }} />
+                      </div>
+                      <span aria-hidden="true">
+                        {time(player?.duration ?? 0)}
+                      </span>
+                    </div>
                     <div className="remote-compact-bar">
                       <button
                         className="remote-compact-track"
@@ -1315,8 +1346,10 @@ function RemoteApp() {
                           <strong>
                             {current?.track.title ?? '曲を選択してください'}
                           </strong>
-                          <small>
-                            {player?.waiting != null || player?.fading
+                          <small title={statusText}>
+                            {player?.waiting != null ||
+                            player?.fading ||
+                            fadeText
                               ? statusText
                               : (current?.album.title ??
                                 '音楽はPCから再生します')}
@@ -1356,13 +1389,6 @@ function RemoteApp() {
                           <Square size={20} />
                         </button>
                       </div>
-                    </div>
-                    <div className="remote-compact-progress" aria-hidden="true">
-                      <span
-                        style={{
-                          width: `${Math.min(100, Math.max(0, ((player?.position ?? 0) / (player?.duration || 1)) * 100))}%`,
-                        }}
-                      />
                     </div>
                   </>
                 ) : (

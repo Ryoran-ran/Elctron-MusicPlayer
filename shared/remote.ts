@@ -80,6 +80,14 @@ export const remotePlaybackSchema = z
     settings: remoteSettingsSchema,
     waiting: z.number().int().nonnegative().nullable(),
     fading: z.boolean(),
+    // Optional for compatibility with playback snapshots from older hosts.
+    fadeRemaining: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_FADE_OUT_AFTER)
+      .nullable()
+      .optional(),
     reservation: z
       .object({
         trackId: z.number().int().positive(),
