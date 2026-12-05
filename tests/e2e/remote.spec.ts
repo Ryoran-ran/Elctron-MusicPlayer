@@ -1056,6 +1056,8 @@ test('phone queue touch holds drag occurrences, cancel short gestures and scroll
     await expect(row(entries[0].id)).toHaveAttribute('aria-current', 'true')
     await expect(pc.locator('audio')).toHaveAttribute('src', src!)
     expect(await paused(pc)).toBe(false)
+    const mini = remote.getByRole('contentinfo', { name: '再生操作' })
+    const fixedPlayer = (await mini.boundingBox())!
     const scrollTitle = (await row(entries[1].id)
       .locator('.remote-track-title')
       .boundingBox())!
@@ -1068,10 +1070,28 @@ test('phone queue touch holds drag occurrences, cancel short gestures and scroll
     // Pause the simulated finger before release, avoiding a kinetic fling into the next gesture.
     await remote.waitForTimeout(150)
     await touch('touchEnd')
-    await expect.poll(() => remote.evaluate(() => scrollY)).toBeGreaterThan(0)
+    await expect
+      .poll(() =>
+        remote
+          .locator('.remote-shell')
+          .evaluate((element) => element.scrollTop),
+      )
+      .toBeGreaterThan(0)
+    const scrolledPlayer = (await mini.boundingBox())!
+    expect(scrolledPlayer.y).toBeCloseTo(fixedPlayer.y, 0)
+    expect(scrolledPlayer.height).toBeCloseTo(fixedPlayer.height, 0)
+    expect(await remote.evaluate(() => scrollY)).toBe(0)
     await expect(pc.locator('audio')).toHaveAttribute('src', src!)
-    await remote.evaluate(() => window.scrollTo(0, 0))
-    await expect.poll(() => remote.evaluate(() => scrollY)).toBe(0)
+    await remote
+      .locator('.remote-shell')
+      .evaluate((element) => element.scrollTo(0, 0))
+    await expect
+      .poll(() =>
+        remote
+          .locator('.remote-shell')
+          .evaluate((element) => element.scrollTop),
+      )
+      .toBe(0)
     await expect(grip(entries[1].id)).toBeEnabled()
     box = (await grip(entries[1].id).boundingBox())!
     await touch('touchStart', box.x + box.width / 2, box.y + box.height / 2)
@@ -1080,7 +1100,13 @@ test('phone queue touch holds drag occurrences, cancel short gestures and scroll
       'true',
     )
     await touch('touchMove', box.x + box.width / 2, 834)
-    await expect.poll(() => remote.evaluate(() => scrollY)).toBeGreaterThan(160)
+    await expect
+      .poll(() =>
+        remote
+          .locator('.remote-shell')
+          .evaluate((element) => element.scrollTop),
+      )
+      .toBeGreaterThan(160)
     await touch('touchMove', box.x + box.width / 2, 710)
     await expect(remote.locator('[data-reorder-edge]')).toHaveCount(1)
     await touch('touchEnd')
@@ -1093,8 +1119,16 @@ test('phone queue touch holds drag occurrences, cancel short gestures and scroll
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true)
-    await remote.evaluate(() => window.scrollTo(0, 0))
-    await expect.poll(() => remote.evaluate(() => scrollY)).toBe(0)
+    await remote
+      .locator('.remote-shell')
+      .evaluate((element) => element.scrollTo(0, 0))
+    await expect
+      .poll(() =>
+        remote
+          .locator('.remote-shell')
+          .evaluate((element) => element.scrollTop),
+      )
+      .toBe(0)
     const beforeRelease = await ids()
     const firstId = beforeRelease[0]!
     await expect(grip(firstId)).toBeEnabled()

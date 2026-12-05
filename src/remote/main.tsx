@@ -108,6 +108,7 @@ function RemoteApp() {
   )
   const [playerExpanded, setPlayerExpanded] = useState(false)
   const playerPanel = useRef<HTMLElement>(null)
+  const scrollPanel = useRef<HTMLDivElement>(null)
   const pendingRef = useRef(false)
   const [retry, setRetry] = useState(0)
   const [tab, setTab] = useState<'albums' | 'groups' | 'playlists' | 'queue'>(
@@ -409,12 +410,16 @@ function RemoteApp() {
   const normalized = query.normalize('NFKC').toLowerCase().trim()
   const matches = (value: string) =>
     value.normalize('NFKC').toLowerCase().includes(normalized)
+  function scrollToTop() {
+    scrollPanel.current?.scrollTo({ top: 0 })
+    window.scrollTo({ top: 0 })
+  }
   function openAlbum(id: number, inGroup = false) {
     if (!inGroup) setTab('albums')
     setAlbumId(id)
     setPlaylistId(null)
     setQuery('')
-    window.scrollTo({ top: 0 })
+    scrollToTop()
   }
   const openSettings = () => {
     if (!disabled) setSettingsFor(session!.controlId)
@@ -767,7 +772,7 @@ function RemoteApp() {
     </>
   )
   return (
-    <div className="remote-shell" aria-busy={pending}>
+    <div ref={scrollPanel} className="remote-shell" aria-busy={pending}>
       <header className="remote-header">
         <h1>
           <AppIcon size={28} />
@@ -932,7 +937,7 @@ function RemoteApp() {
                         setPlaylistId(null)
                         setSelectedGroupId(null)
                         setQuery('')
-                        window.scrollTo({ top: 0 })
+                        scrollToTop()
                       }}
                     >
                       {item === 'albums' ? (
@@ -1110,7 +1115,7 @@ function RemoteApp() {
                             setSelectedGroupId(item.id)
                             setAlbumId(null)
                             setQuery('')
-                            window.scrollTo({ top: 0 })
+                            scrollToTop()
                           }}
                         >
                           <PlaylistCover albums={albums} />
