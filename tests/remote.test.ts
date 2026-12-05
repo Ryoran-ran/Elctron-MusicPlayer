@@ -6,6 +6,7 @@ import path from 'node:path'
 import { RemoteServer } from '../electron/main/services/remote'
 import {
   remoteCommandSchema,
+  remotePlaybackSchema,
   type RemoteRequest,
   type RemotePlayback,
 } from '../shared/remote'
@@ -41,6 +42,20 @@ const player: RemotePlayback = {
   fading: false,
   reservation: null,
 }
+
+test('remote fade countdown validates the PC remainder and accepts older snapshots', () => {
+  assert.equal(remotePlaybackSchema.parse(player).fadeRemaining, undefined)
+  for (const fadeRemaining of [null, 0, 3, 120, 7200])
+    assert.equal(
+      remotePlaybackSchema.parse({ ...player, fadeRemaining }).fadeRemaining,
+      fadeRemaining,
+    )
+  for (const fadeRemaining of [-1, 0.5, 7201, Infinity, '12', {}])
+    assert.equal(
+      remotePlaybackSchema.safeParse({ ...player, fadeRemaining }).success,
+      false,
+    )
+})
 const library: LibrarySnapshot = {
   root: '/private/source',
   token: 'PRIVATE_MEDIA_TOKEN',

@@ -15,6 +15,7 @@ const api: LibraryApi = {
   exportHistory: (filter) => ipcRenderer.invoke('history:export', filter),
   getRemoteStatus: () => ipcRenderer.invoke('remote:status'),
   startRemote: () => ipcRenderer.invoke('remote:start'),
+  copyRemoteUrl: (url) => ipcRenderer.invoke('remote:copy-url', url),
   disconnectRemote: () => ipcRenderer.invoke('remote:disconnect'),
   stopRemote: () => ipcRenderer.invoke('remote:stop'),
   forgetRemoteDevice: (id) => ipcRenderer.invoke('remote:forget', id),

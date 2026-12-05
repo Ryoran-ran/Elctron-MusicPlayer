@@ -92,6 +92,7 @@ export interface LibraryApi {
   exportHistory(filter: HistoryFilter): Promise<{ count: number } | null>
   getRemoteStatus(): Promise<RemoteStatus>
   startRemote(): Promise<RemoteStatus>
+  copyRemoteUrl(url: string): Promise<void>
   disconnectRemote(): Promise<RemoteStatus>
   stopRemote(): Promise<RemoteStatus>
   forgetRemoteDevice(id: string): Promise<RemoteStatus>

@@ -108,6 +108,7 @@ function RemoteApp() {
   )
   const [playerExpanded, setPlayerExpanded] = useState(false)
   const playerPanel = useRef<HTMLElement>(null)
+  const scrollPanel = useRef<HTMLDivElement>(null)
   const pendingRef = useRef(false)
   const [retry, setRetry] = useState(0)
   const [tab, setTab] = useState<'albums' | 'groups' | 'playlists' | 'queue'>(
@@ -398,6 +399,10 @@ function RemoteApp() {
       album.tracks.map((track) => ({ album, track })),
     ) ?? []
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, ((player?.position ?? 0) / (player?.duration || 1)) * 100),
+  )
   const reservation = allTracks.find(
     ({ track }) => track.id === player?.reservation?.trackId,
   )
@@ -409,24 +414,36 @@ function RemoteApp() {
   const normalized = query.normalize('NFKC').toLowerCase().trim()
   const matches = (value: string) =>
     value.normalize('NFKC').toLowerCase().includes(normalized)
+  function scrollToTop() {
+    scrollPanel.current?.scrollTo({ top: 0 })
+    window.scrollTo({ top: 0 })
+  }
   function openAlbum(id: number, inGroup = false) {
     if (!inGroup) setTab('albums')
     setAlbumId(id)
     setPlaylistId(null)
     setQuery('')
-    window.scrollTo({ top: 0 })
+    scrollToTop()
   }
   const openSettings = () => {
     if (!disabled) setSettingsFor(session!.controlId)
   }
+  const fadeText =
+    player?.fadeRemaining != null
+      ? player.fading
+        ? `フェード中・あと${player.fadeRemaining}秒`
+        : `フェードまで ${time(player.fadeRemaining)}`
+      : null
   const statusText =
     player?.waiting != null
       ? `開始まであと ${player.waiting} 秒`
-      : player?.fading
-        ? 'フェードアウト中'
-        : player?.playing
-          ? '再生中'
-          : '停止・一時停止中'
+      : fadeText
+        ? `${fadeText}${player?.playing ? '' : '（一時停止）'}`
+        : player?.fading
+          ? 'フェードアウト中'
+          : player?.playing
+            ? '再生中'
+            : '停止・一時停止中'
   const filteredAlbums =
     library?.albums.filter(
       (item) =>
@@ -767,7 +784,7 @@ function RemoteApp() {
     </>
   )
   return (
-    <div className="remote-shell" aria-busy={pending}>
+    <div ref={scrollPanel} className="remote-shell" aria-busy={pending}>
       <header className="remote-header">
         <h1>
           <AppIcon size={28} />
@@ -828,7 +845,7 @@ function RemoteApp() {
               maxLength={40}
               required
               autoComplete="off"
-              placeholder="先生のスマホ"
+              placeholder="先生のスマホ・受付のPC"
             />
           </label>
           <p>次回からこのブラウザーで接続できます。</p>
@@ -852,7 +869,7 @@ function RemoteApp() {
               ? 'PCに接続しています'
               : '接続できませんでした'}
           </h2>
-          <p>PCとタブレットを同じWi-Fiにつないでください。</p>
+          <p>再生用PCとこの端末を同じWi-Fiにつないでください。</p>
           {phase === 'failed' && (
             <button
               className="remote-primary"
@@ -932,7 +949,7 @@ function RemoteApp() {
                         setPlaylistId(null)
                         setSelectedGroupId(null)
                         setQuery('')
-                        window.scrollTo({ top: 0 })
+                        scrollToTop()
                       }}
                     >
                       {item === 'albums' ? (
@@ -1110,7 +1127,7 @@ function RemoteApp() {
                             setSelectedGroupId(item.id)
                             setAlbumId(null)
                             setQuery('')
-                            window.scrollTo({ top: 0 })
+                            scrollToTop()
                           }}
                         >
                           <PlaylistCover albums={albums} />
@@ -1297,6 +1314,25 @@ function RemoteApp() {
               >
                 {phone ? (
                   <>
+                    <div className="remote-compact-timeline">
+                      <span aria-hidden="true">
+                        {time(player?.position ?? 0)}
+                      </span>
+                      <div
+                        className="remote-compact-progress"
+                        role="progressbar"
+                        aria-label="再生位置"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(progressPercent)}
+                        aria-valuetext={`${time(player?.position ?? 0)} / ${time(player?.duration ?? 0)}`}
+                      >
+                        <span style={{ width: `${progressPercent}%` }} />
+                      </div>
+                      <span aria-hidden="true">
+                        {time(player?.duration ?? 0)}
+                      </span>
+                    </div>
                     <div className="remote-compact-bar">
                       <button
                         className="remote-compact-track"
@@ -1310,8 +1346,10 @@ function RemoteApp() {
                           <strong>
                             {current?.track.title ?? '曲を選択してください'}
                           </strong>
-                          <small>
-                            {player?.waiting != null || player?.fading
+                          <small title={statusText}>
+                            {player?.waiting != null ||
+                            player?.fading ||
+                            fadeText
                               ? statusText
                               : (current?.album.title ??
                                 '音楽はPCから再生します')}
@@ -1351,13 +1389,6 @@ function RemoteApp() {
                           <Square size={20} />
                         </button>
                       </div>
-                    </div>
-                    <div className="remote-compact-progress" aria-hidden="true">
-                      <span
-                        style={{
-                          width: `${Math.min(100, Math.max(0, ((player?.position ?? 0) / (player?.duration || 1)) * 100))}%`,
-                        }}
-                      />
                     </div>
                   </>
                 ) : (

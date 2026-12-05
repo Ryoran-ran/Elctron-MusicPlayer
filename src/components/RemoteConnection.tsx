@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { LoaderCircle, Tablet, Unplug, X } from 'lucide-react'
+import { Copy, LoaderCircle, Tablet, Unplug, X } from 'lucide-react'
 import type { RemoteStatus } from '../../shared/remote'
 import { errorMessage } from '../utils/errors'
 
@@ -16,6 +16,7 @@ export function RemoteConnection({
   const [selected, setSelected] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
   const [forgetting, setForgetting] = useState<string | null>(null)
   const [tab, setTab] = useState(initialTab)
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(
@@ -26,6 +27,7 @@ export function RemoteConnection({
     setEditing(null)
     setForgetting(null)
     setError(null)
+    setCopiedUrl(null)
   }
   useEffect(() => {
     const element = dialog.current
@@ -44,6 +46,13 @@ export function RemoteConnection({
     }
   }
   const connection = status.connections[selected] ?? status.connections[0]
+  function copyUrl(url: string) {
+    setCopiedUrl(null)
+    void perform(async () => {
+      await window.libraryApi.copyRemoteUrl(url)
+      setCopiedUrl(url)
+    })
+  }
   return (
     <dialog
       ref={dialog}
@@ -57,7 +66,7 @@ export function RemoteConnection({
       <div className="editor-heading">
         <h2 id="remote-title">
           <Tablet size={22} />
-          タブレット接続
+          端末接続
         </h2>
         <button
           className="icon-button"
@@ -153,14 +162,25 @@ export function RemoteConnection({
               登録済みの端末は、このアドレスを開いて「操作する」を押してください。
             </p>
             {status.addresses.map((item) => (
-              <code key={item.url}>{item.url}</code>
+              <div className="remote-saved-address-row" key={item.url}>
+                <code>{item.url}</code>
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  aria-label={`${item.label}の接続用URLをコピー`}
+                  onClick={() => copyUrl(item.url)}
+                >
+                  <Copy size={15} />
+                  URLをコピー
+                </button>
+              </div>
             ))}
           </div>
         )}
         {connection ? (
           <>
             <p className="editor-description">
-              同じWi-FiでQRコードを読み取り、端末の名前を登録してください。
+              同じWi-Fiにつなぎ、QRコードまたは初回登録用URLから端末を登録してください。
             </p>
             {status.connections.length > 1 && (
               <label className="remote-address-label">
@@ -168,7 +188,10 @@ export function RemoteConnection({
                 <select
                   aria-label="接続先"
                   value={selected}
-                  onChange={(event) => setSelected(Number(event.target.value))}
+                  onChange={(event) => {
+                    setSelected(Number(event.target.value))
+                    setCopiedUrl(null)
+                  }}
                 >
                   {status.connections.map((item, index) => (
                     <option value={index} key={item.url}>
@@ -178,18 +201,31 @@ export function RemoteConnection({
                 </select>
               </label>
             )}
-            <img
-              className="remote-qr"
-              src={connection.qrCode}
-              alt="タブレット接続用QRコード"
-            />
-            <p className="remote-url" data-remote-url={connection.url}>
-              {connection.url.split('#')[0]}
-            </p>
+            <div className="remote-pairing">
+              <img
+                className="remote-qr"
+                src={connection.qrCode}
+                alt="端末接続用QRコード"
+              />
+              <div className="remote-copy-registration">
+                <p className="remote-url" data-remote-url={connection.url}>
+                  {connection.url.split('#')[0]}
+                </p>
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={() => copyUrl(connection.url)}
+                >
+                  <Copy size={16} />
+                  初回登録用URLをコピー
+                </button>
+                <p>別のPCでは、このURLをブラウザーで開いて登録できます。</p>
+              </div>
+            </div>
           </>
         ) : (
           <div className="remote-connected">
-            <p>初めて使う端末をQRコードから登録できます。</p>
+            <p>初めて使う端末をQRコード・URLから登録できます。</p>
             <button
               className="button primary"
               disabled={busy}
@@ -211,6 +247,14 @@ export function RemoteConnection({
             </button>
           </div>
         )}
+        <p className="remote-copy-status" role="status">
+          {copiedUrl &&
+          [...status.connections, ...status.addresses].some(
+            (item) => item.url === copiedUrl,
+          )
+            ? 'URLをコピーしました。'
+            : ''}
+        </p>
       </div>
       <div
         id="remote-devices-panel"
@@ -225,7 +269,7 @@ export function RemoteConnection({
           </p>
           {!status.devices.length && (
             <p>
-              登録済みの端末はありません。「接続」からQRコードを表示して登録できます。
+              登録済みの端末はありません。「接続」からQRコード・URLを表示して登録できます。
             </p>
           )}
           <div className="remote-devices-list">

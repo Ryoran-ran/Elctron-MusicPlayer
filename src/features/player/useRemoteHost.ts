@@ -308,6 +308,7 @@ export function useRemoteHost(
       },
       waiting: p.waiting?.remaining ?? null,
       fading: p.fadeState?.phase === 'fading',
+      fadeRemaining: p.fadeState?.remaining ?? null,
       reservation: p.reservation
         ? { trackId: p.reservation.track.id, kind: p.reservation.kind }
         : null,
