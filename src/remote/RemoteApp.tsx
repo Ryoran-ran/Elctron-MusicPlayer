@@ -106,6 +106,8 @@ export function RemoteApp({
   onRemoveSaved,
   removeSavedDisabled = false,
   savedTrackIds,
+  savedAlbumsOnly = false,
+  onSavedAlbumsOnlyChange,
   downloadableTrackIds,
   canPlayTrack,
   sharedLibrary = false,
@@ -129,6 +131,8 @@ export function RemoteApp({
   onRemoveSaved?: (trackId: number) => void
   removeSavedDisabled?: boolean
   savedTrackIds?: ReadonlySet<number>
+  savedAlbumsOnly?: boolean
+  onSavedAlbumsOnlyChange?: (value: boolean) => void
   downloadableTrackIds?: ReadonlySet<number>
   canPlayTrack?: (id: number) => boolean
   sharedLibrary?: boolean
@@ -572,6 +576,11 @@ export function RemoteApp({
   const filteredGroups =
     library?.groups.filter((item) => matches(item.name)) ?? []
   function matchesAlbum(item: RemoteLibrary['albums'][number]) {
+    if (
+      savedAlbumsOnly &&
+      !item.tracks.some((track) => savedTrackIds?.has(track.id))
+    )
+      return false
     return (
       matches(item.title) || item.tracks.some((track) => matches(track.title))
     )
@@ -1356,6 +1365,26 @@ export function RemoteApp({
                       )}
                       <div className="remote-results-heading">
                         <h2>{desktopLayout ? 'すべてのCD' : 'アルバム'}</h2>
+                        {onSavedAlbumsOnlyChange && (
+                          <div
+                            className="remote-album-filter"
+                            role="group"
+                            aria-label="アルバムの保存状態"
+                          >
+                            <button
+                              aria-pressed={!savedAlbumsOnly}
+                              onClick={() => onSavedAlbumsOnlyChange(false)}
+                            >
+                              すべて
+                            </button>
+                            <button
+                              aria-pressed={savedAlbumsOnly}
+                              onClick={() => onSavedAlbumsOnlyChange(true)}
+                            >
+                              端末に保存あり
+                            </button>
+                          </div>
+                        )}
                         <span>{visibleAlbums.length}枚</span>
                       </div>
                       {albumCards(visibleAlbums, tab === 'groups')}
@@ -1366,7 +1395,9 @@ export function RemoteApp({
                       ) : (
                         !visibleAlbums.length && (
                           <p className="remote-message">
-                            一致するアルバムがありません。検索やグループを変更してください。
+                            {savedAlbumsOnly
+                              ? '保存済みの曲があるアルバムが見つかりません。絞り込みや検索を変更してください。'
+                              : '一致するアルバムがありません。検索やグループを変更してください。'}
                           </p>
                         )
                       )}

@@ -92,6 +92,7 @@ function App() {
     () => matchMedia('(min-width: 1100px)').matches,
   )
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   useEffect(() => {
     const media = matchMedia('(min-width: 1100px)')
     const resize = () => setDesktop(media.matches)
@@ -224,8 +225,11 @@ function App() {
       await client.initialize()
       const previous = await getSetting<Target>('mode')
       const savedSidebar = await getSetting<boolean>('sidebarOpen')
+      const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
       if (!active) return
       if (typeof savedSidebar === 'boolean') setSidebarOpen(savedSidebar)
+      if (typeof savedAlbumFilter === 'boolean')
+        setSavedAlbumsOnly(savedAlbumFilter)
       if (previous === 'remote' || (!previous && launch.connection)) {
         client.setTarget('remote')
         setMode('remote')
@@ -691,6 +695,13 @@ function App() {
         header={header}
         desktopLayout={desktop}
         sidebarOpen={sidebarOpen}
+        savedAlbumsOnly={savedAlbumsOnly}
+        onSavedAlbumsOnlyChange={(value) => {
+          setSavedAlbumsOnly(value)
+          void setSetting('savedAlbumsOnly', value).catch((error) =>
+            reportError(message(error)),
+          )
+        }}
         renderSidebar={
           desktop
             ? (navigation) => (

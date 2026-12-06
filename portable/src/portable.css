@@ -194,6 +194,12 @@
   .portable-toolbar button[aria-pressed='true'] {
     background: #3b3155;
   }
+  .remote-album-filter {
+    background: #171520;
+  }
+  .remote-album-filter button[aria-pressed='true'] {
+    background: #3b3155;
+  }
   .portable-download {
     background: #1f402f;
     color: #bcf0cf;
