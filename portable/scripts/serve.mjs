@@ -14,6 +14,7 @@ const types = {
   css: 'text/css',
   png: 'image/png',
   svg: 'image/svg+xml',
+  txt: 'text/plain; charset=utf-8',
   webmanifest: 'application/manifest+json',
 }
 const listener = (request, response) => {
@@ -25,7 +26,7 @@ const listener = (request, response) => {
     const file = relative === '' ? 'index.html' : relative
     if (
       request.method !== 'GET' ||
-      !/^(?:index\.html|sw\.js|manifest\.webmanifest|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png))$/.test(
+      !/^(?:index\.html|sw\.js|jsqr-LICENSE\.txt|manifest\.webmanifest|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png))$/.test(
         file,
       )
     ) {

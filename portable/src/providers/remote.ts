@@ -1,5 +1,6 @@
 import {
   parsePortableConnection,
+  normalizePortableRegistration,
   portableAudioSchema,
   PORTABLE_MAX_BYTES,
 } from '../../../shared/portable'
@@ -25,7 +26,7 @@ export interface RemoteSnapshot extends MusicSnapshot {
   error: string | null
 }
 const initial = (): RemoteSnapshot => ({
-  phase: 'failed',
+  phase: 'idle',
   connected: false,
   session: null,
   player: null,
@@ -130,8 +131,18 @@ export class RemoteProvider implements MusicClient {
       clearTimeout(timer)
     }
   }
+  private connectionMessage(error: unknown, base: string) {
+    if (error instanceof ApiError) return error.message
+    const crossHTTP =
+      location.protocol === 'https:' && new URL(base).protocol === 'http:'
+    return crossHTTP
+      ? 'PCへ接続できませんでした。公開画面はHTTPSですが、PCの接続先はHTTPです。ブラウザーで通信が制限される場合があります。同じWi-FiとPC側の許可を確認し、iPhoneではPCをHTTPSで起動して証明書を信頼する設定を行ってください。'
+      : 'PCへ接続できませんでした。同じWi-Fi・PC側の音源保存の許可・ブラウザーのLAN権限を確認してください。HTTPS接続ではPCの証明書をこの端末が信頼している必要があります。'
+  }
   async register(input: string, name: string) {
-    const { base, invitation } = parsePortableConnection(input)
+    const { base, invitation } = parsePortableConnection(
+      normalizePortableRegistration(input),
+    )
     if (!invitation) {
       const saved = (await pairs()).find((pair) => pair.base === base)
       if (!saved) throw new Error('初回登録用URLを入力してください。')
@@ -141,24 +152,33 @@ export class RemoteProvider implements MusicClient {
     const temporary: SavedPair = { base, token: '', hostId: '', name }
     this.disconnect()
     this.pair = temporary
-    const result = await this.json<{
-      deviceToken: string
-      hostId: string
-      session: RemoteSession
-    }>('/api/portable/connect', { token: invitation, name })
-    if (
-      !/^[a-f0-9]{64}$/.test(result.deviceToken) ||
-      !/^[a-f0-9-]{36}$/.test(result.hostId)
-    )
-      throw new Error('登録情報が正しくありません。')
-    const pair = {
-      base,
-      token: result.deviceToken,
-      hostId: result.hostId,
-      name: result.session.device.name,
+    this.update({ phase: 'loading', error: null })
+    try {
+      const result = await this.json<{
+        deviceToken: string
+        hostId: string
+        session: RemoteSession
+      }>('/api/portable/connect', { token: invitation, name })
+      if (
+        !/^[a-f0-9]{64}$/.test(result.deviceToken) ||
+        !/^[a-f0-9-]{36}$/.test(result.hostId)
+      )
+        throw new Error('登録情報が正しくありません。')
+      const pair = {
+        base,
+        token: result.deviceToken,
+        hostId: result.hostId,
+        name: result.session.device.name,
+      }
+      await savePair(pair)
+      await this.connect(pair)
+    } catch (error) {
+      if (this.pair === temporary) {
+        this.pair = null
+        this.update(initial())
+      }
+      throw new Error(this.connectionMessage(error, base))
     }
-    await savePair(pair)
-    await this.connect(pair)
   }
   async connect(pair: SavedPair) {
     const changedHost = this.pair?.hostId !== pair.hostId
@@ -200,8 +220,7 @@ export class RemoteProvider implements MusicClient {
                 ? 'offline'
                 : 'failed',
           connected: false,
-          error:
-            'PCに接続できません。同じWi-Fi・PC側のPWA許可・ブラウザーのLAN権限を確認してください。HTTPSが必要なブラウザーではPCの信頼済み証明書も必要です。端末内の保存曲は利用できます。',
+          error: this.connectionMessage(error, pair.base),
         })
         if (!(error instanceof ApiError && error.status === 401))
           this.scheduleReconnect()
@@ -293,7 +312,7 @@ export class RemoteProvider implements MusicClient {
     this.stream = null
     this.update({
       connected: false,
-      phase: this.state.library ? 'offline' : 'failed',
+      phase: this.state.library ? 'offline' : 'idle',
     })
   }
   dispose() {

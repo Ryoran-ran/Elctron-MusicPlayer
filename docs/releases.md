@@ -1,6 +1,6 @@
 # Mac版の配布と更新
 
-現在のテスト配布用バージョンは **0.1.1**（初回テスト配布は **0.1.0**）。Windows版と、アプリ内での自動入れ替えは今回の対象外です。
+現在のソースのバージョンは **0.1.3**（初回テスト配布は **0.1.0**）。この番号への更新だけでは公開しません。Windows版と、アプリ内での自動入れ替えは今回の対象外です。
 
 ## 利用者の更新操作
 
@@ -25,8 +25,8 @@ npm run test:packaged
 
 `release/`へ次のファイルを作ります（Apple Siliconの場合）。Intel Macで実行すると`x64`になります。
 
-- `Dance-Music-Library-0.1.1-mac-arm64.dmg`
-- `Dance-Music-Library-0.1.1-mac-arm64.zip`
+- `Dance-Music-Library-0.1.3-mac-arm64.dmg`
+- `Dance-Music-Library-0.1.3-mac-arm64.zip`
 - `mac-arm64/Dance Music Library.app`
 
 `dist:mac`はバージョンと更新履歴を確認してからビルドし、公開はしません。`test:packaged`は作成済みアプリを使い、起動・バージョン・SQLite・音源の取り込み・画像処理・再起動後の保存状態を一時プロファイルで検証します。普段のデータには触れません。

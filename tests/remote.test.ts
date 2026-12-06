@@ -16,6 +16,7 @@ import { DEFAULT_COVER_ADJUSTMENT } from '../shared/cover'
 import { createHash } from 'node:crypto'
 import {
   parsePortableConnection,
+  normalizePortableRegistration,
   PORTABLE_APP_URL,
   portableLaunchUrl,
   readPortableLaunch,
@@ -1382,4 +1383,35 @@ test('optional PC HTTPS uses a trusted certificate and the same portable registr
   } finally {
     await f.cleanup()
   }
+})
+
+test('portable QR and pasted registration URLs accept official wrappers and LAN links without trusting arbitrary websites', () => {
+  const connection = `https://192.168.11.3:52443/#pair=${'a'.repeat(64)}`
+  assert.equal(normalizePortableRegistration(connection), connection)
+  assert.equal(
+    normalizePortableRegistration(`  ${portableLaunchUrl(connection)}  `),
+    connection,
+  )
+  assert.equal(
+    normalizePortableRegistration('http://192.168.11.3:52443/'),
+    'http://192.168.11.3:52443/',
+  )
+  const wrapped = new URL(portableLaunchUrl(connection))
+  for (const input of [
+    '',
+    'plain text',
+    'javascript:alert(1)',
+    'file:///tmp/pc',
+    'https://example.com/',
+    `https://example.com/#pc=${encodeURIComponent(connection)}`,
+    `${PORTABLE_APP_URL}other/#pc=${encodeURIComponent(connection)}`,
+    `${PORTABLE_APP_URL}?pc=${encodeURIComponent(connection)}`,
+    `${PORTABLE_APP_URL}#pc=${encodeURIComponent('https://example.com/#pair=secret')}`,
+    `${wrapped.href}&pc=${encodeURIComponent(connection)}`,
+    `${connection}&pair=${'b'.repeat(64)}`,
+    `${connection}&extra=value`,
+    `${PORTABLE_APP_URL}#unknown=value`,
+    'a'.repeat(8193),
+  ])
+    assert.throws(() => normalizePortableRegistration(input), /接続用QRコード/)
 })

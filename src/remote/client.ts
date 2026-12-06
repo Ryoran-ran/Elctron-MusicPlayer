@@ -6,7 +6,13 @@ import type {
 } from '../../shared/remote'
 
 export type ConnectionPhase =
-  'loading' | 'register' | 'connected' | 'offline' | 'revoked' | 'failed'
+  | 'idle'
+  | 'loading'
+  | 'register'
+  | 'connected'
+  | 'offline'
+  | 'revoked'
+  | 'failed'
 export interface MusicSnapshot {
   phase: ConnectionPhase
   connected: boolean

@@ -17,12 +17,14 @@ export const MODE_LABELS = {
   'repeat-album': 'アルバム・キューループ',
 } as const
 export function RemoteSettingsDialog({
+  local = false,
   settings,
   disabled,
   busy,
   onSave,
   onClose,
 }: {
+  local?: boolean
   settings: RemoteSettings
   disabled: boolean
   busy: boolean
@@ -72,7 +74,9 @@ export function RemoteSettingsDialog({
           if (await onSave(parsed.data)) onClose()
           else
             setError(
-              '保存できませんでした。接続と操作権を確認して、もう一度お試しください。',
+              local
+                ? '設定を端末に保存できませんでした。もう一度お試しください。'
+                : '保存できませんでした。接続と操作権を確認して、もう一度お試しください。',
             )
         }}
       >
@@ -237,7 +241,8 @@ export function RemoteSettingsDialog({
             </section>
           </div>
           <p className="remote-settings-note">
-            PCと共通の設定です。タイマーはオフでも秒数を保持し、変更は次の開始から反映します。
+            {local ? 'この端末だけの設定です。' : 'PCと共通の設定です。'}
+            タイマーはオフでも秒数を保持し、変更は次の開始から反映します。
           </p>
         </div>
         <footer>

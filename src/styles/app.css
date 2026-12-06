@@ -150,6 +150,37 @@
   background: #eee9ff;
   color: var(--accent);
 }
+.remote-certificate {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.remote-certificate summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.remote-certificate p {
+  margin: 10px 0;
+  color: var(--muted);
+}
+.remote-certificate .button {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.remote-certificate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.remote-certificate-identity {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
 .portable-connection .portable-opt-in {
   margin: 0 0 8px;
 }

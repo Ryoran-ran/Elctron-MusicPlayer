@@ -65,7 +65,7 @@ async function setup(corruptHistory = false) {
   const app = await electron.launch({
     executablePath: require('electron'),
     args: ['.', `--user-data-dir=${profile}`],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '', DANCE_REMOTE_CA: '' },
   })
   const pc = await app.firstWindow()
   await expect(
@@ -431,7 +431,7 @@ test('usage history records actual remote playback, searches and exports, and it
     app = await electron.launch({
       executablePath: require('electron'),
       args: ['.', `--user-data-dir=${path.join(root, 'profile')}`],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', DANCE_REMOTE_CA: '' },
     })
     pc = await app.firstWindow()
     await expect(pc.locator('.album-card')).toHaveCount(2)
@@ -1010,7 +1010,7 @@ test('remote queue menus edit occurrences, protect the active entry, preserve pl
     app = await electron.launch({
       executablePath: require('electron'),
       args: ['.', `--user-data-dir=${path.join(root, 'profile')}`],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', DANCE_REMOTE_CA: '' },
     })
     pc = await app.firstWindow()
     await expect(pc.locator('.album-card')).toHaveCount(2)
@@ -1712,7 +1712,7 @@ test('named devices wait for ownership, hand off from phones or PC, forget separ
     app = await electron.launch({
       executablePath: require('electron'),
       args: ['.', `--user-data-dir=${path.join(root, 'profile')}`],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', DANCE_REMOTE_CA: '' },
     })
     pc = await app.firstWindow()
     await expect(pc.locator('.album-card')).toHaveCount(2)
@@ -2154,7 +2154,7 @@ test('remote artwork, mobile and tablet layouts and playback settings share the 
     app = await electron.launch({
       executablePath: require('electron'),
       args: ['.', `--user-data-dir=${path.join(root, 'profile')}`],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', DANCE_REMOTE_CA: '' },
     })
     pc = await app.firstWindow()
     await expect(pc.locator('.album-card')).toHaveCount(2)

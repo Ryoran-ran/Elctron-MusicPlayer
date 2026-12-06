@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Copy, LoaderCircle, Tablet, Unplug, X } from 'lucide-react'
-import type { RemoteStatus } from '../../shared/remote'
+import {
+  Copy,
+  Download,
+  LoaderCircle,
+  Share2,
+  Tablet,
+  Unplug,
+  X,
+} from 'lucide-react'
+import type { RemoteCertificateInfo, RemoteStatus } from '../../shared/remote'
 import { errorMessage } from '../utils/errors'
 
 export function RemoteConnection({
@@ -16,7 +24,11 @@ export function RemoteConnection({
   const [selected, setSelected] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [certificate, setCertificate] = useState<RemoteCertificateInfo>({
+    available: false,
+  })
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
+  const [certificateSaved, setCertificateSaved] = useState(false)
   const [portablePending, setPortablePending] = useState<boolean | null>(null)
   const [connectionKind, setConnectionKind] = useState<'remote' | 'portable'>(
     status.portableEnabled ? 'portable' : 'remote',
@@ -37,6 +49,21 @@ export function RemoteConnection({
     const element = dialog.current
     element?.showModal()
     return () => element?.close()
+  }, [])
+  useEffect(() => {
+    let active = true
+    // A development renderer can reload before its preload has restarted.
+    if (typeof window.libraryApi.getRemoteCertificateInfo === 'function') {
+      void window.libraryApi
+        .getRemoteCertificateInfo()
+        .then((info) => {
+          if (active) setCertificate(info)
+        })
+        .catch(() => {})
+    }
+    return () => {
+      active = false
+    }
   }, [])
   async function perform(action: () => Promise<unknown>) {
     setBusy(true)
@@ -300,7 +327,7 @@ export function RemoteConnection({
                 </button>
                 <p>
                   {portable
-                    ? '接続後は、この統合画面をスマホのホーム画面に追加して使えます。'
+                    ? 'ホーム画面版で使う場合は、先に統合画面をホーム画面に追加し、その中の「QRコードを読み取る」から登録してください。'
                     : '別のPCでは、このURLをブラウザーで開いて登録できます。'}
                 </p>
               </div>
@@ -329,6 +356,55 @@ export function RemoteConnection({
                 : 'QRコードを表示'}
             </button>
           </div>
+        )}
+        {certificate.available && (
+          <details className="remote-certificate">
+            <summary>端末接続用の証明書</summary>
+            <p>
+              保存した.cerをUSBやメールなどでiPhone・iPad・Androidへ渡せます。インストール・信頼設定は端末側で行ってください。
+            </p>
+            <div className="remote-certificate-actions">
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() =>
+                  void perform(async () => {
+                    setCertificateSaved(false)
+                    setCertificateSaved(
+                      await window.libraryApi.saveRemoteCertificate(),
+                    )
+                  })
+                }
+              >
+                <Download size={16} />
+                証明書を保存…
+              </button>
+              {certificate.canNativeShare && (
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(() =>
+                      window.libraryApi.shareRemoteCertificate(),
+                    )
+                  }
+                >
+                  <Share2 size={16} />
+                  Macの共有メニュー…
+                </button>
+              )}
+            </div>
+            {certificateSaved && (
+              <p role="status">
+                証明書を保存しました。接続する端末へ転送してください。
+              </p>
+            )}
+            <p className="remote-certificate-identity">
+              {certificate.name}
+              <br />
+              SHA-256: <code>{certificate.fingerprint}</code>
+            </p>
+          </details>
         )}
         <p className="remote-copy-status" role="status">
           {copiedUrl &&

@@ -12,6 +12,7 @@ import type {
   RemotePlayback,
   RemoteRequest,
   RemoteResult,
+  RemoteCertificateInfo,
 } from './remote'
 
 export interface Track {
@@ -93,6 +94,9 @@ export interface LibraryApi {
   getRemoteStatus(): Promise<RemoteStatus>
   startRemote(): Promise<RemoteStatus>
   copyRemoteUrl(url: string): Promise<void>
+  getRemoteCertificateInfo(): Promise<RemoteCertificateInfo>
+  shareRemoteCertificate(): Promise<void>
+  saveRemoteCertificate(): Promise<boolean>
   setPortableRemoteEnabled(enabled: boolean): Promise<RemoteStatus>
   disconnectRemote(): Promise<RemoteStatus>
   stopRemote(): Promise<RemoteStatus>

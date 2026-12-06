@@ -648,6 +648,7 @@ select {
 }
 .remote-transport {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 12px;
@@ -1677,5 +1678,27 @@ input[type='range'] {
     height: 100dvh;
     overflow-y: auto;
     overscroll-behavior: none;
+  }
+}
+
+/* Settings stay beside the transport controls, with the mode in the tooltip. */
+.remote-transport .remote-transport-options {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 10px;
+  justify-content: center;
+  color: var(--accent);
+}
+.remote-transport .remote-transport-options svg {
+  display: block;
+}
+@media (max-width: 360px) {
+  .remote-player-detail-controls .remote-transport {
+    margin-inline: -18px;
+  }
+  .remote-player-detail-controls .remote-play {
+    width: 56px;
+    height: 56px;
   }
 }

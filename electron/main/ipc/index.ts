@@ -4,6 +4,7 @@ import {
   dialog,
   ipcMain,
   shell,
+  ShareMenu,
   type BrowserWindow,
   type IpcMainInvokeEvent,
 } from 'electron'
@@ -30,6 +31,7 @@ import { exists } from '../services/importer'
 import { z } from 'zod'
 import { recoverInterruptedRestore } from '../services/backup'
 import type { RemoteServer } from '../services/remote'
+import type { RemoteCertificateService } from '../services/remote-certificate'
 import { remotePlaybackSchema } from '../../../shared/remote'
 import type { HistoryStore } from '../services/history'
 import {
@@ -63,6 +65,7 @@ export function registerIpc(
   managedRoot: string,
   remote: RemoteServer,
   history: HistoryStore,
+  remoteCertificate: RemoteCertificateService,
 ): void {
   function trusted(event: IpcMainInvokeEvent): void {
     if (
@@ -162,6 +165,57 @@ export function registerIpc(
   })
   window.once('closed', offRemote)
   handle('remote:status', () => remote.status())
+  handle('remote:certificate-info', () => remoteCertificate.info())
+  handle('remote:save-certificate', async () => {
+    const info = await remoteCertificate.info()
+    if (!info.available)
+      throw new Error('HTTPS用の証明書が準備されていません。')
+    const result = await dialog.showSaveDialog(window, {
+      title: '端末接続用の証明書を保存',
+      defaultPath: path.join(
+        app.getPath('downloads'),
+        'Dance-Music-Local-CA.cer',
+      ),
+      filters: [{ name: '公開証明書', extensions: ['cer'] }],
+    })
+    if (result.canceled || !result.filePath) return false
+    await remoteCertificate.saveFile(result.filePath)
+    return true
+  })
+  let certificateShare: ShareMenu | null = null
+  let certificateSharePending = false
+  handle('remote:share-certificate', async () => {
+    if (process.platform !== 'darwin')
+      throw new Error('証明書の共有はmacOSで利用できます。')
+    if (certificateSharePending) return
+    certificateSharePending = true
+    try {
+      const file = await remoteCertificate.shareFile()
+      if (window.isDestroyed()) return
+      certificateShare = new ShareMenu({ filePaths: [file] })
+      await new Promise<void>((resolve) => {
+        const closed = () => {
+          certificateShare?.closePopup()
+          resolve()
+        }
+        window.once('closed', closed)
+        try {
+          certificateShare!.popup({
+            callback: () => {
+              window.removeListener('closed', closed)
+              resolve()
+            },
+          })
+        } catch (failure) {
+          window.removeListener('closed', closed)
+          throw failure
+        }
+      })
+    } finally {
+      certificateShare = null
+      certificateSharePending = false
+    }
+  })
   handle('remote:start', () => remote.start())
   handle('remote:portable-enabled', (enabled) =>
     remote.setPortableEnabled(z.boolean().parse(enabled)),
