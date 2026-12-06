@@ -451,21 +451,8 @@
   }
 }
 @media (min-width: 700px) and (max-width: 1099px) {
-  .portable-shell .remote-player {
-    padding-top: 10px;
-    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-  }
-  .portable-shell .remote-mini-track {
-    padding-bottom: 6px;
-  }
-  .portable-shell .remote-player .remote-adjustments {
-    gap: 4px;
-  }
-  .portable-shell .remote-player-top {
-    margin-bottom: 6px;
-  }
-  .portable-shell .remote-seek {
-    margin: 8px 0;
+  .portable-shell .remote-player.remote-compact-player {
+    padding: 10px 24px calc(10px + env(safe-area-inset-bottom, 0px));
   }
 }
 @media (prefers-reduced-motion: reduce) {

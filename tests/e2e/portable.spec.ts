@@ -333,7 +333,7 @@ async function openPlayer(page: Page) {
     exact: true,
   })
   if (!(await dialog.isVisible())) {
-    // Resizing updates React's phone layout on the next render.
+    // Resizing updates React's compact player on the next render.
     const open = page.getByRole('button', {
       name: '再生詳細を開く',
       exact: true,
@@ -669,6 +669,177 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
   }
 })
 
+test('connection settings retain drafts and reconnect URLs, and disconnect notices appear only once per launch', async () => {
+  test.setTimeout(90000)
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-connection-settings-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '音源を追加', exact: true }),
+    ).toBeEnabled()
+    const status = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      return window.libraryApi.setPortableRemoteEnabled(true)
+    })
+    const connection = new URL(status.connections[0].url)
+    connection.hostname = '127.0.0.1'
+    const page = await portable(app)
+    const settings = async () => {
+      const drawer = await menu(page)
+      const section = drawer.getByRole('region', { name: '設定', exact: true })
+      const details = section
+        .locator('details')
+        .filter({ has: page.locator('summary', { hasText: '接続設定' }) })
+      await expect(details).toBeAttached()
+      if ((await details.getAttribute('open')) === null)
+        await details.locator('summary').click()
+      return details
+    }
+    const url = page.getByLabel('初回登録用URL・接続用URL')
+    const name = page.getByLabel('端末名', { exact: true })
+    const wrapper = portableLaunchUrl(connection.href)
+    await settings()
+    await url.fill(wrapper)
+    await name.fill('接続設定テスト')
+    await page.reload()
+    await settings()
+    await expect(url).toHaveValue(wrapper)
+    await expect(name).toHaveValue('接続設定テスト')
+    expect(
+      (await pc.evaluate(() => window.libraryApi.getRemoteStatus())).devices,
+    ).toHaveLength(0)
+    await url.fill('')
+    await page.reload()
+    await settings()
+    await expect(url).toHaveValue(wrapper)
+    page.removeAllListeners('dialog')
+    const prompt = page.waitForEvent('dialog')
+    const clear = page
+      .getByRole('button', { name: '保存した入力URLを消去', exact: true })
+      .click()
+    await (await prompt).dismiss()
+    await clear
+    await expect(url).toHaveValue(wrapper)
+    page.on('dialog', (dialog) => void dialog.accept())
+    await page
+      .getByRole('button', { name: '保存した入力URLを消去', exact: true })
+      .click()
+    await page.reload()
+    await settings()
+    await expect(url).toHaveValue('')
+    await url.fill(wrapper)
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await expect(url).toHaveValue(connection.origin)
+    await expect(
+      page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
+    ).toBeEnabled()
+    await page.reload()
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await settings()
+    await expect(url).toHaveValue(connection.origin)
+    await page.evaluate(() =>
+      localStorage.removeItem('dance-portable-connection-v1'),
+    )
+    await page.reload()
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await settings()
+    await expect(url).toHaveValue(connection.origin)
+    await closeMenu(page)
+    const pcMode = page.getByRole('button', { name: 'PCで再生', exact: true })
+    await pcMode.click()
+    await expect(pcMode).toHaveAttribute('aria-pressed', 'true')
+    await expect(pcMode).toBeEnabled()
+    let retries = 0
+    const block = async () =>
+      page.route('**/api/**', (route) => {
+        retries++
+        return route.abort('internetdisconnected')
+      })
+    await block()
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    const notices = page
+      .locator('.toast')
+      .filter({ hasText: /PCとの通信が切れました|PCへ接続できませんでした/ })
+    await expect(notices).toHaveCount(1)
+    await notices.getByRole('button').click()
+    await expect(notices).toHaveCount(0)
+    await expect
+      .poll(() => retries, { timeout: 12000 })
+      .toBeGreaterThanOrEqual(6)
+    await expect(notices).toHaveCount(0)
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC未接続',
+    )
+    await expect(
+      page.locator('.remote-network svg.lucide-wifi-off'),
+    ).toBeVisible()
+    await expect(page.locator('.remote-network .portable-spin')).toHaveCount(0)
+    await page.getByRole('button', { name: '端末で再生', exact: true }).click()
+    await storage(page)
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'invalid.wav',
+        mimeType: 'audio/wav',
+        buffer: Buffer.from('invalid'),
+      })
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'MP3・M4A・WAV' }),
+    ).toBeVisible()
+    await closeMenu(page)
+    await page.unroute('**/api/**')
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await pcMode.click()
+    await expect(pcMode).toBeEnabled()
+    await block()
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    const before = retries
+    await expect.poll(() => retries, { timeout: 7000 }).toBeGreaterThan(before)
+    await expect(notices).toHaveCount(0)
+    await page.reload()
+    await expect(notices).toHaveCount(1)
+    await settings()
+    await expect(url).toHaveValue(connection.origin)
+    // Forgetting the saved PC also clears its protected URL after an empty edit.
+    await url.fill('')
+    const forget = page.getByRole('button', {
+      name: '接続設定テストの接続情報を消去',
+      exact: true,
+    })
+    await forget.click()
+    await expect(forget).not.toBeVisible()
+    await page.reload()
+    await settings()
+    await expect(url).toHaveValue('')
+    expect(
+      (await pc.evaluate(() => window.libraryApi.getRemoteStatus())).devices,
+    ).toHaveLength(1)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('portable drawer keeps the library compact, supports backdrop and keyboard closing, and preserves local playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-drawer-'))
   const host = await server()
@@ -726,6 +897,13 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       const player = page.locator('.remote-player')
       const bounds = (await player.boundingBox())!
       expect(bounds.height).toBeLessThan(300)
+      if (width < 1100) {
+        await expect(player).toHaveClass(/remote-compact-player/)
+        expect(bounds.height).toBeLessThan(110)
+        await expect(
+          player.getByRole('button', { name: '再生詳細を開く', exact: true }),
+        ).toBeVisible()
+      } else await expect(player).not.toHaveClass(/remote-compact-player/)
       expect(bounds.y + bounds.height).toBeCloseTo(height, 0)
       const cover = (await player.locator('.remote-cover').boundingBox())!
       expect(cover.width).toBeLessThanOrEqual(width >= 1100 ? 56 : 48)
@@ -820,6 +998,46 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       .click()
     await closePlayer(page)
     await expect.poll(() => paused(page)).toBe(false)
+    const playingSource = await page
+      .locator('audio')
+      .evaluate((a) => (a as HTMLAudioElement).currentSrc)
+    for (const [width, height] of [
+      [820, 1000],
+      [1024, 768],
+      [1099, 900],
+    ]) {
+      await page.setViewportSize({ width, height })
+      const mini = page.locator('.remote-compact-player')
+      await expect(mini).toBeVisible()
+      expect((await mini.boundingBox())!.height).toBeLessThan(110)
+      await expect(mini).toContainText('Practice')
+      await page.screenshot({
+        path: `.test-data/portable-mini-player-${width}.png`,
+      })
+      const details = await openPlayer(page)
+      await expect(
+        details.getByRole('button', { name: '速度を5%上げる' }),
+      ).toBeEnabled()
+      const slider = details.getByRole('slider', { name: '音量', exact: true })
+      expect((await slider.boundingBox())!.width).toBeGreaterThan(240)
+      await details.getByRole('button', { name: '速度を5%上げる' }).click()
+      await expect(details).toContainText('105%')
+      await details.getByRole('button', { name: '速度を100%に戻す' }).click()
+      await expect(details).toContainText('100%')
+      expect(await paused(page)).toBe(false)
+      expect(
+        await page
+          .locator('audio')
+          .evaluate((a) => (a as HTMLAudioElement).currentSrc),
+      ).toBe(playingSource)
+      await page.screenshot({
+        path: `.test-data/portable-player-details-${width}.png`,
+      })
+      await closePlayer(page)
+      await expect(
+        page.getByRole('button', { name: '再生詳細を開く', exact: true }),
+      ).toBeFocused()
+    }
     await page.setViewportSize({ width: 1440, height: 900 })
     await expect(
       page.getByRole('complementary', { name: 'ライブラリのサイドバー' }),
@@ -3104,7 +3322,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
   const app = await launch(path.join(root, 'profile'))
   try {
     const page = await portable(app)
-    await page.setViewportSize({ width: 820, height: 1000 })
+    await page.setViewportSize({ width: 1280, height: 1000 })
     const player = page.locator('.remote-player')
     // Preferences work before selecting a track, and speed remains in 5% steps.
     await player.getByRole('button', { name: '速度を5%上げる' }).click()
@@ -3352,7 +3570,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     ).toBe(0)
     await player.getByRole('button', { name: '速度を5%下げる' }).click()
     await page.screenshot({
-      path: '.test-data/portable-local-controls-tablet.png',
+      path: '.test-data/portable-local-controls-desktop.png',
     })
     await page.setViewportSize({ width: 430, height: 932 })
     await (

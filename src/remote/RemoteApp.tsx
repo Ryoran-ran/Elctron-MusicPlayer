@@ -103,10 +103,12 @@ export function RemoteApp({
   header,
   renderSidebar,
   desktopLayout = false,
+  compactPlayer: compactPlayerOverride,
   sidebarOpen = true,
   libraryIntro,
   renderManagement,
   onNotice,
+  onConnectionError,
   onDownload,
   onDownloadAlbum,
   onRemoveSavedAlbum,
@@ -125,6 +127,7 @@ export function RemoteApp({
   header?: ReactNode | ((context: RemoteHeaderContext) => ReactNode)
   renderSidebar?: (navigation: ReactNode) => ReactNode
   desktopLayout?: boolean
+  compactPlayer?: boolean
   sidebarOpen?: boolean
   libraryIntro?: ReactNode
   renderManagement?: (controls: {
@@ -133,6 +136,7 @@ export function RemoteApp({
     settingsDisabled: boolean
   }) => ReactNode
   onNotice?: (kind: ToastKind, message: string) => void
+  onConnectionError?: (message: string) => void
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
   onRemoveSavedAlbum?: (albumId: number) => void
@@ -219,6 +223,7 @@ export function RemoteApp({
       ).matches,
   )
   const [playerExpanded, setPlayerExpanded] = useState(false)
+  const compactPlayer = compactPlayerOverride ?? phone
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
   const pendingRef = useRef(false)
@@ -256,7 +261,10 @@ export function RemoteApp({
         setPlayer(snapshot.player)
         setSession(snapshot.session)
         if (lastError !== snapshot.error) {
-          setError(snapshot.error)
+          if (snapshot.error && !snapshot.connected && onConnectionError) {
+            onConnectionError(snapshot.error)
+            setError(null)
+          } else setError(snapshot.error)
           lastError = snapshot.error
         }
       }
@@ -371,7 +379,7 @@ export function RemoteApp({
       window.removeEventListener('offline', offline)
       window.removeEventListener('online', online)
     }
-  }, [retry, client, api])
+  }, [retry, client, api, onConnectionError])
 
   useEffect(() => {
     const media = matchMedia(
@@ -379,11 +387,14 @@ export function RemoteApp({
     )
     const change = () => {
       setPhone(media.matches)
-      setPlayerExpanded(false)
     }
     media.addEventListener('change', change)
     return () => media.removeEventListener('change', change)
   }, [])
+
+  useEffect(() => {
+    setPlayerExpanded(false)
+  }, [compactPlayer])
 
   useEffect(() => {
     const element = playerPanel.current
@@ -1255,7 +1266,7 @@ export function RemoteApp({
                 <RotateCw size={20} />
               </button>
               <button
-                className={`remote-icon ${phone && playerExpanded ? 'remote-obscured' : ''}`}
+                className={`remote-icon ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
                 aria-label="再生設定"
                 disabled={disabled}
                 onClick={openSettings}
@@ -1852,12 +1863,12 @@ export function RemoteApp({
                 </section>
                 <footer
                   ref={playerPanel}
-                  className={`remote-player ${phone ? 'remote-compact-player' : ''} ${phone && playerExpanded ? 'remote-obscured' : ''}`}
+                  className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
                   role="contentinfo"
                   aria-label="再生操作"
-                  aria-disabled={(!phone && pending) || undefined}
+                  aria-disabled={(!compactPlayer && pending) || undefined}
                 >
-                  {phone ? (
+                  {compactPlayer ? (
                     <>
                       <div className="remote-compact-timeline">
                         <span aria-hidden="true">
@@ -1969,7 +1980,7 @@ export function RemoteApp({
                     </>
                   )}
                 </footer>
-                {phone && playerExpanded && (
+                {compactPlayer && playerExpanded && (
                   <PlayerDetails
                     onClose={() => setPlayerExpanded(false)}
                     onSettings={openSettings}
