@@ -365,6 +365,21 @@ select {
 .remote-album-heading > div {
   min-width: 0;
 }
+.remote-album-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  color: var(--accent);
+  text-align: left;
+  font-size: 12px;
+}
+.remote-album-download svg {
+  flex-shrink: 0;
+}
 .remote-album-heading small {
   color: #a08cbc;
   font-size: 10px;

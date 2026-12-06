@@ -455,6 +455,83 @@ function App() {
       notify('保存した楽曲を削除しました。', 'success')
     })
   }
+  function downloadAlbum(id: number) {
+    if (transfer.current || gate.current || !state.connected) return
+    const album = client
+      .snapshot()
+      .library?.albums.find((album) => album.id === id)
+    if (!album) return
+    const savedIds = client.savedTrackIds
+    const savedCount = album.tracks.filter((track) =>
+      savedIds.has(track.id),
+    ).length
+    const selected = album.tracks.filter(
+      (track) =>
+        !savedIds.has(track.id) && client.downloadableTrackIds.has(track.id),
+    )
+    if (!selected.length) return
+    const unavailable = album.tracks.length - savedCount - selected.length
+    if (
+      !confirm(
+        `「${album.title}」の未保存の${selected.length}曲を端末へダウンロードしますか？保存済み${savedCount}曲はスキップします。${unavailable ? `PCで取得できない${unavailable}曲は対象外です。` : ''}途中で中止した場合も、保存が完了した曲は残ります。`,
+      )
+    )
+      return
+    const source = remote.pair
+    const targets = selected.map((track) => ({
+      ...track,
+      remoteId: client.remoteTrackId(track.id),
+    }))
+    const controller = new AbortController()
+    transfer.current = controller
+    setDownload(`「${album.title}」0/${targets.length}曲 · 準備中`)
+    void (async () => {
+      let completed = 0
+      try {
+        for (const track of targets) {
+          controller.signal.throwIfAborted()
+          if (remote.pair !== source)
+            throw new Error(
+              '接続先が変わったため、ダウンロードを停止しました。',
+            )
+          const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000)
+          try {
+            const saved = await remote.download(
+              track.remoteId,
+              controller.signal,
+              (progress) =>
+                setDownload(
+                  `「${album.title}」${completed}/${targets.length}曲 · ${track.title} · ${progress}`,
+                ),
+              { confirm: false },
+            )
+            if (saved) completed++
+          } finally {
+            clearTimeout(timer)
+          }
+          await refresh()
+        }
+        notify(
+          `「${album.title}」の${completed}曲を端末に保存しました。${savedCount ? `保存済み${savedCount}曲はスキップしました。` : ''}${unavailable ? `取得できない${unavailable}曲は対象外です。` : ''}`,
+          'success',
+        )
+      } catch (error) {
+        const retained = `${completed}/${targets.length}曲を保存済みです。完了した曲は残ります。`
+        if (controller.signal.aborted)
+          notify(
+            `「${album.title}」のダウンロードを中止しました。${retained}`,
+            'warning',
+          )
+        else
+          reportError(
+            `「${album.title}」のダウンロードを停止しました。${retained}${message(error)}`,
+          )
+      } finally {
+        transfer.current = null
+        setDownload(null)
+      }
+    })()
+  }
   async function leaveOldPC() {
     if (transfer.current)
       throw new Error(
@@ -1005,6 +1082,7 @@ function App() {
           )
         }
         onDownload={downloadTrack}
+        onDownloadAlbum={downloadAlbum}
         downloadDisabled={busy || !state.connected || !!download}
         onRemoveSaved={(id) => removeSavedTracks(client.savedTracks(id))}
         removeSavedDisabled={busy || !!download}

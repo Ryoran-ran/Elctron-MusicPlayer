@@ -30,6 +30,7 @@ import {
   RotateCcw,
   GripVertical,
   SkipForward,
+  Download,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { SeekIcon } from '../components/SeekIcon'
@@ -100,6 +101,7 @@ export function RemoteApp({
   renderManagement,
   onNotice,
   onDownload,
+  onDownloadAlbum,
   downloadDisabled = false,
   onRemoveSaved,
   removeSavedDisabled = false,
@@ -122,6 +124,7 @@ export function RemoteApp({
   }) => ReactNode
   onNotice?: (kind: ToastKind, message: string) => void
   onDownload?: (trackId: number) => void
+  onDownloadAlbum?: (albumId: number) => void
   downloadDisabled?: boolean
   onRemoveSaved?: (trackId: number) => void
   removeSavedDisabled?: boolean
@@ -1274,6 +1277,32 @@ export function RemoteApp({
                           </h2>
                           <p>{album.artist || 'アーティスト未登録'}</p>
                           <span>{album.tracks.length}曲</span>
+                          {onDownloadAlbum &&
+                            (album.tracks.length > 0 &&
+                            album.tracks.every((track) =>
+                              savedTrackIds?.has(track.id),
+                            ) ? (
+                              <span>すべて保存済み</span>
+                            ) : (
+                              <button
+                                className="remote-album-download"
+                                aria-label={`${album.title}を端末へまとめて保存`}
+                                disabled={
+                                  downloadDisabled ||
+                                  !album.tracks.some(
+                                    (track) =>
+                                      !savedTrackIds?.has(track.id) &&
+                                      (downloadableTrackIds
+                                        ? downloadableTrackIds.has(track.id)
+                                        : !track.missing),
+                                  )
+                                }
+                                onClick={() => onDownloadAlbum(album.id)}
+                              >
+                                <Download size={18} />
+                                まとめてダウンロード
+                              </button>
+                            ))}
                         </div>
                       </div>
                       {album.tracks
