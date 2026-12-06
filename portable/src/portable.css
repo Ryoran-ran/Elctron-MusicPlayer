@@ -200,6 +200,12 @@
   .remote-album-filter button[aria-pressed='true'] {
     background: #3b3155;
   }
+  .remote-collection-editor {
+    background: #242130;
+  }
+  .remote-collection-source button[aria-pressed='true'] {
+    background: #3b3155;
+  }
   .portable-download {
     background: #1f402f;
     color: #bcf0cf;

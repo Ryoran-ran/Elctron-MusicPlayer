@@ -44,6 +44,12 @@ import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
 import { RemoteAlbumActions } from './RemoteAlbumActions'
+import {
+  RemoteCollectionActions,
+  RemoteCollectionEditor,
+  type CollectionDraft,
+} from './RemoteCollections'
+import type { CollectionKind } from './collections'
 import { RemoteQueueConfirmation } from './RemoteQueueConfirmation'
 import { useTrackReorder } from '../components/useTrackReorder'
 import './remote.css'
@@ -141,6 +147,11 @@ export function RemoteApp({
   sharedLibrary?: boolean
 }) {
   const local = client?.target === 'local'
+  const collections = client?.collections?.snapshot()
+  const deviceLists = collections?.source === 'device'
+  const [collectionEditor, setCollectionEditor] =
+    useState<CollectionDraft | null>(null)
+  const [collectionBusy, setCollectionBusy] = useState(false)
   const coverVersion = client?.coverVersion
   const coverLoader = useMemo(() => {
     if (!client?.loadCover || coverVersion === undefined)
@@ -549,6 +560,83 @@ export function RemoteApp({
   const openSettings = () => {
     if (!disabled) setSettingsFor(session!.controlId)
   }
+  async function changeCollectionSource(source: 'pc' | 'device') {
+    if (
+      !client?.collections ||
+      collectionBusy ||
+      source === collections?.source
+    )
+      return
+    setCollectionBusy(true)
+    try {
+      await client.collections.setSource(source)
+      setPlaylistId(null)
+      setSelectedGroupId(null)
+      setAlbumId(null)
+      setGroupId(0)
+      setQuery('')
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'リストを切り替えられませんでした。',
+      )
+    } finally {
+      setCollectionBusy(false)
+    }
+  }
+  async function deleteCollection(
+    kind: CollectionKind,
+    id: number,
+    name: string,
+  ) {
+    if (!client?.collections || collectionBusy) return
+    const record = collections?.playlists.find((item) => item.id === id)
+    const playingEntry =
+      kind === 'playlists' &&
+      record?.entries.some(
+        (entry) => entry.id === client.collections?.activeEntryId(),
+      )
+    if (
+      !confirm(
+        `この端末の${kind === 'groups' ? 'グループ' : 'プレイリスト'}「${name}」を削除しますか？保存した音源は残ります。${playingEntry ? 'このリストからの端末再生は停止します。' : ''}`,
+      )
+    )
+      return
+    setCollectionBusy(true)
+    try {
+      await client.collections.remove(kind, id)
+      setGroupId(0)
+      setPlaylistId(null)
+      setSelectedGroupId(null)
+      setAlbumId(null)
+      setQuery('')
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'リストを削除できませんでした。',
+      )
+    } finally {
+      setCollectionBusy(false)
+    }
+  }
+  function collectionActions(
+    kind: CollectionKind,
+    item: { id: number; name: string },
+  ) {
+    return (
+      deviceLists && (
+        <RemoteCollectionActions
+          kind={kind}
+          name={item.name}
+          busy={collectionBusy || !!collections?.error}
+          onEdit={() => setCollectionEditor({ kind, id: item.id })}
+          onDelete={() => void deleteCollection(kind, item.id, item.name)}
+        />
+      )
+    )
+  }
   const fadeText =
     player?.fadeRemaining != null
       ? player.fading
@@ -706,6 +794,7 @@ export function RemoteApp({
           aria-label={`${item.track.title} ${item.album.title}`}
           disabled={
             disabled ||
+            (fromPlaylist && deviceLists && !local) ||
             (canPlayTrack ? !canPlayTrack(item.track.id) : item.track.missing)
           }
           onClick={() => void command(select)}
@@ -734,6 +823,7 @@ export function RemoteApp({
           aria-label={`${item.track.title}を再生`}
           disabled={
             disabled ||
+            (fromPlaylist && deviceLists && !local) ||
             (canPlayTrack ? !canPlayTrack(item.track.id) : item.track.missing)
           }
           onClick={() => void command(play)}
@@ -1259,6 +1349,35 @@ export function RemoteApp({
             <div className="remote-workspace">
               <main className="remote-library">
                 {!renderSidebar && navigation}
+                {collections && (tab === 'groups' || tab === 'playlists') && (
+                  <>
+                    <div
+                      className="remote-collection-source"
+                      role="group"
+                      aria-label="リストの保存先"
+                    >
+                      <button
+                        aria-pressed={!deviceLists}
+                        disabled={collectionBusy || !collections.ready}
+                        onClick={() => void changeCollectionSource('pc')}
+                      >
+                        PCのリスト
+                      </button>
+                      <button
+                        aria-pressed={deviceLists}
+                        disabled={collectionBusy || !collections.ready}
+                        onClick={() => void changeCollectionSource('device')}
+                      >
+                        この端末のリスト
+                      </button>
+                    </div>
+                    {deviceLists && collections.error && (
+                      <p className="remote-error" role="alert">
+                        {collections.error}
+                      </p>
+                    )}
+                  </>
+                )}
                 {desktopLayout && tab === 'albums' && !album && libraryIntro}
                 <div className="remote-search">
                   <div>
@@ -1401,7 +1520,7 @@ export function RemoteApp({
                           </button>
                           <div className="remote-album-heading">
                             <PlaylistCover albums={groupAlbums} />
-                            <div>
+                            <div className="remote-album-description">
                               <small>GROUP</small>
                               <h2 className="remote-section-title">
                                 {group.name}
@@ -1415,6 +1534,7 @@ export function RemoteApp({
                                 曲
                               </span>
                             </div>
+                            {collectionActions('groups', group)}
                           </div>
                         </>
                       )}
@@ -1445,7 +1565,12 @@ export function RemoteApp({
                       {albumCards(visibleAlbums, tab === 'groups')}
                       {tab === 'groups' && !groupAlbums.length ? (
                         <p className="remote-message">
-                          このグループにはアルバムがありません。
+                          {deviceLists &&
+                          collections?.groups.find(
+                            (item) => item.id === group?.id,
+                          )?.albums.length
+                            ? 'このグループのアルバムには、端末に保存済みの曲がありません。'
+                            : 'このグループにはアルバムがありません。'}
                         </p>
                       ) : (
                         !visibleAlbums.length && (
@@ -1462,6 +1587,22 @@ export function RemoteApp({
                   <>
                     <div className="remote-results-heading">
                       <h2>グループ</h2>
+                      {deviceLists && (
+                        <button
+                          className="remote-collection-create"
+                          disabled={
+                            collectionBusy ||
+                            !collections?.ready ||
+                            !!collections?.error
+                          }
+                          onClick={() =>
+                            setCollectionEditor({ kind: 'groups', id: null })
+                          }
+                        >
+                          <Plus size={17} />
+                          グループを作成
+                        </button>
+                      )}
                       <span>{filteredGroups.length}件</span>
                     </div>
                     <div className="remote-albums remote-groups">
@@ -1498,7 +1639,9 @@ export function RemoteApp({
                     </div>
                     {!library?.groups.length ? (
                       <p className="remote-message">
-                        PCで作成したグループがここに表示されます。
+                        {deviceLists
+                          ? 'この端末のグループを作成して、保存済みアルバムをまとめられます。'
+                          : 'PCで作成したグループがここに表示されます。'}
                       </p>
                     ) : (
                       !filteredGroups.length && (
@@ -1534,29 +1677,72 @@ export function RemoteApp({
                             ) ?? []
                           }
                         />
-                        <div>
+                        <div className="remote-album-description">
                           <small>PLAYLIST</small>
                           <h2 className="remote-section-title">
                             {playlist.name}
                           </h2>
                           <span>{playlist.entries.length}曲</span>
                         </div>
+                        {collectionActions('playlists', playlist)}
                       </div>
+                      {deviceLists && !local && (
+                        <p className="remote-collection-help">
+                          この端末のプレイリストは「端末で再生」に切り替えて再生できます。
+                        </p>
+                      )}
                       {playlist.entries.map((entry, index) => {
                         const item = allTracks.find(
                           ({ track }) => track.id === entry.trackId,
                         )
+                        const missing = collections?.playlists
+                          .find((item) => item.id === playlist.id)
+                          ?.entries.find((item) => item.id === entry.id)
                         return item &&
                           (matches(item.track.title) ||
-                            matches(item.album.title))
-                          ? trackRow(item, index, entry.id, true)
-                          : null
+                            matches(item.album.title)) ? (
+                          trackRow(item, index, entry.id, true)
+                        ) : deviceLists &&
+                          !item &&
+                          missing &&
+                          (matches(missing.title) || matches(missing.album)) ? (
+                          <div className="remote-track" key={entry.id}>
+                            <span className="remote-track-number">
+                              {index + 1}
+                            </span>
+                            <span className="remote-collection-missing">
+                              <strong>{missing.title}</strong>
+                              <small>
+                                端末に未保存 · 情報・内容を編集から変更できます
+                              </small>
+                            </span>
+                          </div>
+                        ) : null
                       })}
                     </>
                   ) : (
                     <>
                       <div className="remote-results-heading">
                         <h2>プレイリスト</h2>
+                        {deviceLists && (
+                          <button
+                            className="remote-collection-create"
+                            disabled={
+                              collectionBusy ||
+                              !collections?.ready ||
+                              !!collections?.error
+                            }
+                            onClick={() =>
+                              setCollectionEditor({
+                                kind: 'playlists',
+                                id: null,
+                              })
+                            }
+                          >
+                            <Plus size={17} />
+                            プレイリストを作成
+                          </button>
+                        )}
                         <span>{library?.playlists.length}件</span>
                       </div>
                       <div className="remote-albums">
@@ -1586,7 +1772,9 @@ export function RemoteApp({
                       </div>
                       {!library?.playlists.length && (
                         <p className="remote-message">
-                          PCで作成したプレイリストがここに表示されます。
+                          {deviceLists
+                            ? 'この端末のプレイリストを作成して、保存済みの曲をまとめられます。'
+                            : 'PCで作成したプレイリストがここに表示されます。'}
                         </p>
                       )}
                     </>
@@ -1884,6 +2072,32 @@ export function RemoteApp({
               }}
             />
           )}
+        {collectionEditor && collections && client?.collections && (
+          <RemoteCollectionEditor
+            key={`${collectionEditor.kind}:${collectionEditor.id}`}
+            draft={collectionEditor}
+            snapshot={collections}
+            activeEntryId={client.collections.activeEntryId()}
+            onClose={() => setCollectionEditor(null)}
+            onSave={async (details) => {
+              if (!client.collections) return
+              const id =
+                collectionEditor.kind === 'playlists'
+                  ? await client.collections.savePlaylist(
+                      collectionEditor.id,
+                      details,
+                    )
+                  : await client.collections.saveGroup(
+                      collectionEditor.id,
+                      details,
+                    )
+              if (collectionEditor.kind === 'playlists') setPlaylistId(id)
+              else setSelectedGroupId(id)
+              setQuery('')
+              setCollectionEditor(null)
+            }}
+          />
+        )}
       </div>
     </CoverLoaderContext.Provider>
   )

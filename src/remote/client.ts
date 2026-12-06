@@ -4,6 +4,7 @@ import type {
   RemotePlayback,
   RemoteSession,
 } from '../../shared/remote'
+import type { CollectionManager } from './collections'
 
 export type ConnectionPhase =
   | 'idle'
@@ -39,6 +40,7 @@ export interface MusicClient {
   reconnect(): Promise<void>
   loadCover?: (source: string, signal: AbortSignal) => Promise<Blob>
   albumSaveStatus?: (albumId: number) => AlbumSaveStatus | undefined
+  collections?: CollectionManager
 }
 export class ApiError extends Error {
   constructor(

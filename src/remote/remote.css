@@ -272,6 +272,212 @@ select {
   grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
   gap: 18px;
 }
+.remote-collection-source {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.remote-collection-source button {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px;
+  border: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.remote-collection-source button[aria-pressed='true'] {
+  background: #eee8fc;
+  color: var(--accent);
+  font-weight: 600;
+}
+.remote-collection-create,
+.remote-collection-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.remote-collection-help {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 8px 0;
+}
+.remote-collection-missing {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-collection-missing small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.remote-collection-editor {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 0;
+  color: inherit;
+  background: white;
+}
+.remote-collection-editor::backdrop {
+  background: #25293980;
+}
+.remote-collection-editor form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 24px);
+}
+.remote-collection-editor header,
+.remote-collection-editor footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px;
+  flex-shrink: 0;
+}
+.remote-collection-editor header {
+  border-bottom: 1px solid var(--line);
+}
+.remote-collection-editor h2 {
+  font-size: 18px;
+  line-height: 1.5;
+}
+.remote-collection-editor h3 {
+  font-size: 14px;
+}
+.remote-collection-editor footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+.remote-collection-editor footer button {
+  min-height: 44px;
+  padding: 8px 16px;
+}
+.remote-collection-editor-body {
+  overflow-y: auto;
+  min-height: 0;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.remote-collection-name {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.remote-collection-name input,
+.remote-collection-search input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+}
+.remote-collection-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.remote-collection-search svg {
+  flex-shrink: 0;
+}
+.remote-collection-entries,
+.remote-collection-candidates {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.remote-collection-entries li,
+.remote-collection-candidates label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+  min-height: 52px;
+}
+.remote-collection-entries li:last-child,
+.remote-collection-candidates label:last-child {
+  border-bottom: 0;
+}
+.remote-collection-entries li > span,
+.remote-collection-candidates label > span:not(.remote-cover) {
+  flex: 1;
+  min-width: 0;
+}
+.remote-collection-entries strong,
+.remote-collection-candidates strong,
+.remote-collection-entries small,
+.remote-collection-candidates small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.remote-collection-entries strong,
+.remote-collection-candidates strong {
+  font-size: 13px;
+}
+.remote-collection-entries small,
+.remote-collection-candidates small {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.remote-collection-candidates input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  margin: 0 6px;
+}
+.remote-collection-candidates .remote-cover {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+}
+.remote-collection-pick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.remote-collection-pick-actions button {
+  padding: 6px 8px;
+  min-height: 36px;
+  font-size: 12px;
+}
+.remote-collection-entries li[data-reorder-edge='before'] {
+  box-shadow: inset 0 3px var(--accent);
+}
+.remote-collection-entries li[data-reorder-edge='after'] {
+  box-shadow: inset 0 -3px var(--accent);
+}
+.remote-collection-entries li[data-reorder-dragging='true'] {
+  opacity: 0.5;
+}
 .remote-albums > button {
   display: flex;
   flex-direction: column;

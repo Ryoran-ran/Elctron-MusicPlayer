@@ -9,6 +9,19 @@ import { RemoteProvider } from './remote'
 import { getSetting, setSetting } from '../storage/library'
 import { moveQueueEntry, reorderQueueEntry } from '../../../shared/queue'
 import type { LocalPlaybackContext } from './local'
+import type {
+  CollectionManager,
+  CollectionSnapshot,
+  CollectionSource,
+  CollectionKind,
+} from '../../../src/remote/collections'
+import {
+  deviceCollectionsSchema,
+  deviceGroupSchema,
+  devicePlaylistSchema,
+  emptyDeviceCollections,
+  type DeviceCollections,
+} from '../storage/collections'
 
 type Target = MusicClient['target']
 
@@ -17,6 +30,7 @@ type Target = MusicClient['target']
 export class PortableClient implements MusicClient {
   target: Target = 'local'
   private ids = new Map<string, number>()
+  private viewKeys = new Map<number, string>()
   private nextId = 1
   private remoteIds = new Map<number, number>()
   private localIds = new Map<number, number>()
@@ -31,6 +45,28 @@ export class PortableClient implements MusicClient {
   private sourceTarget: Target | null = null
   private targetRevision = 0
   private localQueue: { id: string; key: string }[] | null = null
+  private collectionSource: CollectionSource = 'pc'
+  private deviceCollections = emptyDeviceCollections()
+  private collectionError: string | null = null
+  private collectionWriting = false
+  private collectionRevision = 0
+  private collectionsReady = false
+  private collectionView: CollectionSnapshot = {
+    ready: false,
+    source: 'pc',
+    error: null,
+    playlists: [],
+    groups: [],
+    albums: [],
+  }
+  readonly collections: CollectionManager = {
+    snapshot: () => this.collectionView,
+    activeEntryId: () => this.local.playback.queueEntryId,
+    setSource: (source) => this.setCollectionSource(source),
+    savePlaylist: (id, details) => this.saveDevicePlaylist(id, details),
+    saveGroup: (id, details) => this.saveDeviceGroup(id, details),
+    remove: (kind, id) => this.removeDeviceCollection(kind, id),
+  }
   private library: RemoteLibrary = {
     albums: [],
     groups: [],
@@ -65,6 +101,7 @@ export class PortableClient implements MusicClient {
     if (!value) {
       value = this.nextId++
       this.ids.set(key, value)
+      this.viewKeys.set(value, key)
     }
     return value
   }
@@ -173,21 +210,46 @@ export class PortableClient implements MusicClient {
         ]
       }),
     )
+    this.projectCollections([...albums.values()])
     this.library = {
       albums: [...albums.values()],
-      groups: (source?.groups ?? []).map((group) => ({
-        ...group,
-        albumIds: group.albumIds.map((id) => albumIds.get(id)!).filter(Boolean),
-      })),
-      playlists: (source?.playlists ?? []).map((playlist) => ({
-        ...playlist,
-        entries: playlist.entries
-          .map((entry) => ({
-            ...entry,
-            trackId: this.remoteViewIds.get(entry.trackId)!,
-          }))
-          .filter((entry) => !!entry.trackId),
-      })),
+      groups:
+        this.collectionSource === 'device'
+          ? this.collectionView.groups.map((group) => ({
+              id: group.id,
+              name: group.name,
+              albumIds: group.albums.flatMap((member) => {
+                const candidate = this.collectionView.albums.find(
+                  (album) => album.key === member.key,
+                )
+                return candidate ? [candidate.album.id] : []
+              }),
+            }))
+          : (source?.groups ?? []).map((group) => ({
+              ...group,
+              albumIds: group.albumIds
+                .map((id) => albumIds.get(id)!)
+                .filter(Boolean),
+            })),
+      playlists:
+        this.collectionSource === 'device'
+          ? this.collectionView.playlists.map((playlist) => ({
+              id: playlist.id,
+              name: playlist.name,
+              entries: playlist.entries.map((entry) => ({
+                id: entry.id,
+                trackId: entry.trackId,
+              })),
+            }))
+          : (source?.playlists ?? []).map((playlist) => ({
+              ...playlist,
+              entries: playlist.entries
+                .map((entry) => ({
+                  ...entry,
+                  trackId: this.remoteViewIds.get(entry.trackId)!,
+                }))
+                .filter((entry) => !!entry.trackId),
+            })),
       queue:
         this.target === 'local' && this.localQueue !== null
           ? this.localQueue.flatMap((entry) => {
@@ -291,6 +353,13 @@ export class PortableClient implements MusicClient {
   }
   async command(command: RemoteCommand, expectedControlId?: string | null) {
     if (this.target === 'remote') {
+      if (
+        this.collectionSource === 'device' &&
+        (command.type === 'playPlaylist' || command.type === 'selectPlaylist')
+      )
+        throw new Error(
+          'この端末のプレイリストは「端末で再生」に切り替えて再生してください。',
+        )
       const mapped =
         'trackId' in command
           ? { ...command, trackId: this.remoteTrackId(command.trackId) }
@@ -351,6 +420,7 @@ export class PortableClient implements MusicClient {
               (playlist) => playlist.id === command.playlistId,
             )
           : null
+      const playlistSource = this.collectionSource
       const entries = playlist ? playlist.entries : this.library.queue
       const entry = entries.find((entry) => entry.id === command.entryId)
       const id = entry ? this.localIds.get(entry.trackId) : undefined
@@ -361,15 +431,24 @@ export class PortableClient implements MusicClient {
         command.type === 'playQueue' ||
         !this.local.playback.settings.selectOnly
       const revision = this.targetRevision
+      const collectionRevision = this.collectionRevision
+      const unchanged = () =>
+        revision === this.targetRevision &&
+        (!playlist ||
+          playlistSource !== 'device' ||
+          collectionRevision === this.collectionRevision)
       // Unlock output before the settings write yields out of the tap gesture.
       if (autoplay) await this.local.playback.prepareOutput()
-      if (revision !== this.targetRevision) return
+      if (!unchanged()) return
       // Lists play in their displayed order, skipping tracks not saved locally.
       await this.local.command({ type: 'mode', value: 'continuous' })
-      if (revision !== this.targetRevision) return
+      if (!unchanged()) return
       return this.local.select(
         id,
-        this.context(playlist ? `playlist:${playlist.id}` : 'queue', entries),
+        this.context(
+          playlist ? `playlist:${playlistSource}:${playlist.id}` : 'queue',
+          entries,
+        ),
         entry.id,
         autoplay,
       )
@@ -419,6 +498,16 @@ export class PortableClient implements MusicClient {
     }
   }
   async initialize() {
+    const stored = await getSetting<unknown>('deviceCollections')
+    if (stored !== undefined) {
+      const parsed = deviceCollectionsSchema.safeParse(stored)
+      if (parsed.success) this.deviceCollections = parsed.data
+      else
+        this.collectionError =
+          '端末のリストデータを読み込めませんでした。保存データを保護するため編集できません。音源の再生は利用できます。'
+    }
+    const source = await getSetting<unknown>('collectionSource')
+    if (source === 'pc' || source === 'device') this.collectionSource = source
     const queue = await getSetting<unknown>('localQueue')
     if (
       Array.isArray(queue) &&
@@ -431,8 +520,204 @@ export class PortableClient implements MusicClient {
       )
     )
       this.localQueue = queue
+    this.collectionsReady = true
     this.sourceTarget = null
     this.publish()
+  }
+  private projectCollections(albums: RemoteLibrary['albums']) {
+    const candidates = albums.flatMap((album) => {
+      const tracks = album.tracks.flatMap((track) =>
+        this.localIds.has(track.id)
+          ? [
+              {
+                key: this.viewKeys.get(track.id)!,
+                trackId: track.id,
+                title: track.title,
+                album: album.title,
+                available: true,
+              },
+            ]
+          : [],
+      )
+      return tracks.length
+        ? [{ key: this.viewKeys.get(album.id)!, album, tracks }]
+        : []
+    })
+    const available = new Map(
+      candidates
+        .flatMap((album) => album.tracks)
+        .map((track) => [track.key, track]),
+    )
+    this.collectionView = {
+      ready: this.collectionsReady,
+      source: this.collectionSource,
+      error: this.collectionError,
+      albums: candidates,
+      playlists: this.deviceCollections.playlists.map((playlist) => ({
+        id: this.id(`device-playlist:${playlist.id}`),
+        name: playlist.name,
+        entries: playlist.entries.map((entry) => {
+          const trackId = this.id(entry.key)
+          const current = available.get(entry.key)
+          return {
+            ...entry,
+            ...(current ?? {}),
+            trackId,
+            available: this.localIds.has(trackId),
+          }
+        }),
+      })),
+      groups: this.deviceCollections.groups.map((group) => ({
+        id: this.id(`device-group:${group.id}`),
+        name: group.name,
+        albums: group.albums,
+      })),
+    }
+  }
+  private async setCollectionSource(source: CollectionSource) {
+    if (!this.collectionsReady)
+      throw new Error('端末のリストを読み込んでいます。')
+    if (this.collectionWriting)
+      throw new Error('リストの保存が終わるまでお待ちください。')
+    if (source !== 'pc' && source !== 'device')
+      throw new Error('リストの保存先が正しくありません。')
+    this.collectionWriting = true
+    try {
+      await setSetting('collectionSource', source)
+      this.collectionSource = source
+      this.sourceTarget = null
+      this.publish()
+    } finally {
+      this.collectionWriting = false
+    }
+  }
+  private async writeCollections(next: DeviceCollections) {
+    if (!this.collectionsReady)
+      throw new Error('端末のリストを読み込んでいます。')
+    if (this.collectionError) throw new Error(this.collectionError)
+    if (this.collectionWriting)
+      throw new Error('リストの保存が終わるまでお待ちください。')
+    const parsed = deviceCollectionsSchema.safeParse(next)
+    if (!parsed.success)
+      throw new Error(
+        parsed.error.issues[0]?.message ?? 'リストの内容を確認してください。',
+      )
+    this.collectionWriting = true
+    try {
+      await setSetting('deviceCollections', parsed.data)
+      this.deviceCollections = parsed.data
+      this.collectionRevision++
+      this.sourceTarget = null
+      this.publish()
+      for (const playlist of this.collectionView.playlists)
+        this.local.playback.updateContext(
+          this.context(`playlist:device:${playlist.id}`, playlist.entries),
+        )
+    } finally {
+      this.collectionWriting = false
+    }
+  }
+  private async saveDevicePlaylist(
+    id: number | null,
+    details: { name: string; entries: { id: string; key: string }[] },
+  ) {
+    const old = this.deviceCollections.playlists.find(
+      (playlist) => this.ids.get(`device-playlist:${playlist.id}`) === id,
+    )
+    if (id !== null && !old) throw new Error('プレイリストが見つかりません。')
+    const available = new Map(
+      this.collectionView.albums
+        .flatMap((album) => album.tracks)
+        .map((track) => [track.key, track]),
+    )
+    const parsed = devicePlaylistSchema.safeParse({
+      id: old?.id ?? crypto.randomUUID(),
+      name: details.name,
+      entries: details.entries.map((entry) => {
+        const record =
+          available.get(entry.key) ??
+          old?.entries.find(
+            (item) => item.id === entry.id && item.key === entry.key,
+          )
+        if (!record) throw new Error('追加する曲を端末に保存してください。')
+        return {
+          id: entry.id,
+          key: entry.key,
+          title: record.title,
+          album: record.album,
+        }
+      }),
+    })
+    if (!parsed.success)
+      throw new Error(
+        parsed.error.issues[0]?.message ??
+          'プレイリストの内容を確認してください。',
+      )
+    const playlist = parsed.data
+    await this.writeCollections({
+      ...this.deviceCollections,
+      playlists: old
+        ? this.deviceCollections.playlists.map((item) =>
+            item.id === old.id ? playlist : item,
+          )
+        : [...this.deviceCollections.playlists, playlist],
+    })
+    return this.id(`device-playlist:${playlist.id}`)
+  }
+  private async saveDeviceGroup(
+    id: number | null,
+    details: { name: string; albumKeys: string[] },
+  ) {
+    const old = this.deviceCollections.groups.find(
+      (group) => this.ids.get(`device-group:${group.id}`) === id,
+    )
+    if (id !== null && !old) throw new Error('グループが見つかりません。')
+    const available = new Map(
+      this.collectionView.albums.map((album) => [album.key, album.album]),
+    )
+    const parsed = deviceGroupSchema.safeParse({
+      id: old?.id ?? crypto.randomUUID(),
+      name: details.name,
+      albums: details.albumKeys.map((key) => {
+        const record =
+          available.get(key) ?? old?.albums.find((album) => album.key === key)
+        if (!record)
+          throw new Error('追加するアルバムの曲を端末に保存してください。')
+        return { key, title: record.title }
+      }),
+    })
+    if (!parsed.success)
+      throw new Error(
+        parsed.error.issues[0]?.message ?? 'グループの内容を確認してください。',
+      )
+    const group = parsed.data
+    await this.writeCollections({
+      ...this.deviceCollections,
+      groups: old
+        ? this.deviceCollections.groups.map((item) =>
+            item.id === old.id ? group : item,
+          )
+        : [...this.deviceCollections.groups, group],
+    })
+    return this.id(`device-group:${group.id}`)
+  }
+  private async removeDeviceCollection(kind: CollectionKind, id: number) {
+    const prefix = kind === 'playlists' ? 'device-playlist' : 'device-group'
+    const record = this.deviceCollections[kind].find(
+      (item) => this.ids.get(`${prefix}:${item.id}`) === id,
+    )
+    if (!record) throw new Error('リストが見つかりません。')
+    await this.writeCollections({
+      ...this.deviceCollections,
+      [kind]: this.deviceCollections[kind].filter(
+        (item) => item.id !== record.id,
+      ),
+    })
+    if (kind === 'playlists')
+      this.local.playback.updateContext({
+        id: `playlist:device:${id}`,
+        items: [],
+      })
   }
   claim(takeOverFrom?: string) {
     return this.target === 'remote'
