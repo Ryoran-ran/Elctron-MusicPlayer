@@ -163,14 +163,20 @@ export function registerIpc(
   window.once('closed', offRemote)
   handle('remote:status', () => remote.status())
   handle('remote:start', () => remote.start())
+  handle('remote:portable-enabled', (enabled) =>
+    remote.setPortableEnabled(z.boolean().parse(enabled)),
+  )
   handle('remote:copy-url', (value) => {
     const url = z.string().max(2048).parse(value)
     const status = remote.status()
     if (
       !status.enabled ||
-      ![...status.connections, ...status.addresses].some(
-        (connection) => connection.url === url,
-      )
+      ![
+        ...status.connections,
+        ...status.addresses,
+        ...(status.portableConnections ?? []),
+        ...(status.portableAddresses ?? []),
+      ].some((connection) => connection.url === url)
     )
       throw new Error(
         '接続先が変わりました。接続画面からコピーし直してください。',

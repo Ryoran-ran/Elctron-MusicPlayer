@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { Disc3 } from 'lucide-react'
 import type { RemoteLibrary } from '../../shared/remote'
 import { coverImageStyle } from '../components/Cover'
 
 export type RemoteAlbum = RemoteLibrary['albums'][number]
+export const CoverLoaderContext = createContext<
+  ((source: string, signal: AbortSignal) => Promise<Blob>) | undefined
+>(undefined)
 export function RemoteCover({
   album,
   className = '',
@@ -14,12 +17,41 @@ export function RemoteCover({
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [failed, setFailed] = useState<string | null>(null)
   const source = album?.coverUrl
+  const loader = useContext(CoverLoaderContext)
+  const [resolved, setResolved] = useState<{
+    source: string
+    url: string
+  } | null>(null)
+  useEffect(() => {
+    if (!source || !loader) return
+    setFailed(null)
+    const controller = new AbortController()
+    let url: string | null = null
+    void loader(source, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return
+        url = URL.createObjectURL(blob)
+        setResolved({ source, url })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(source)
+      })
+    return () => {
+      controller.abort()
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [source, loader])
+  const imageSource = loader
+    ? resolved && resolved.source === source
+      ? resolved.url
+      : null
+    : source
   return (
     <span className={`remote-cover ${className}`}>
-      {source && source !== failed ? (
+      {source && imageSource && source !== failed ? (
         <img
-          key={source}
-          src={source}
+          key={imageSource}
+          src={imageSource}
           alt={`${album.title} のジャケット`}
           loading="lazy"
           style={coverImageStyle(album.coverAdjustment, size)}

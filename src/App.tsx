@@ -281,6 +281,7 @@ export default function App() {
       'getRemoteStatus',
       'startRemote',
       'copyRemoteUrl',
+      'setPortableRemoteEnabled',
       'disconnectRemote',
       'stopRemote',
       'forgetRemoteDevice',

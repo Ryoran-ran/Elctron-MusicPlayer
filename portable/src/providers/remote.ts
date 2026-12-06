@@ -1,0 +1,436 @@
+import {
+  parsePortableConnection,
+  portableAudioSchema,
+  PORTABLE_MAX_BYTES,
+} from '../../../shared/portable'
+import {
+  remotePlaybackSchema,
+  type RemoteCommand,
+  type RemoteLibrary,
+  type RemotePlayback,
+  type RemoteSession,
+} from '../../../shared/remote'
+import {
+  ApiError,
+  type MusicClient,
+  type MusicSnapshot,
+} from '../../../src/remote/client'
+import { pairs, savePair, storeAudio, type SavedPair } from '../storage/library'
+
+export interface RemoteSnapshot extends MusicSnapshot {
+  connected: boolean
+  session: RemoteSession | null
+  player: RemotePlayback | null
+  library: RemoteLibrary | null
+  error: string | null
+}
+const initial = (): RemoteSnapshot => ({
+  phase: 'failed',
+  connected: false,
+  session: null,
+  player: null,
+  library: null,
+  error: null,
+})
+export class RemoteProvider implements MusicClient {
+  readonly target = 'remote' as const
+  coverVersion = 0
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private enabled = false
+  private offline = () => {
+    if (!this.enabled) return
+    this.stream?.abort()
+    this.stream = null
+    this.update({
+      connected: false,
+      phase: 'offline',
+      error:
+        'PCとの通信が切れました。PCの再生は継続します。端末で再生へ切り替えることもできます。',
+    })
+    this.scheduleReconnect()
+  }
+  private online = () => {
+    if (this.enabled) void this.reconnect()
+  }
+  constructor() {
+    window.addEventListener('offline', this.offline)
+    window.addEventListener('online', this.online)
+  }
+  state = initial()
+  pair: SavedPair | null = null
+  private stream: AbortController | null = null
+  private revision = 0
+  private busy = false
+  private listeners = new Set<() => void>()
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  snapshot = () => this.state
+  private update(values: Partial<RemoteSnapshot>) {
+    this.state = { ...this.state, ...values }
+    for (const listener of this.listeners) listener()
+  }
+  private options(init: RequestInit, signal?: AbortSignal): RequestInit {
+    // Supported Chromium versions use this hint for local-network permission.
+    const options: RequestInit & { targetAddressSpace: string } = {
+      ...init,
+      mode: 'cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal,
+      targetAddressSpace:
+        this.pair?.base.includes('127.0.0.1') ||
+        this.pair?.base.includes('localhost')
+          ? 'loopback'
+          : 'local',
+      headers: {
+        ...init.headers,
+        ...(this.pair?.token
+          ? { Authorization: `Bearer ${this.pair.token}` }
+          : {}),
+      },
+    }
+    return options
+  }
+  private async json<T>(path: string, data?: unknown): Promise<T> {
+    if (!this.pair) throw new Error('PCを登録してください。')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 12000)
+    try {
+      const response = await fetch(
+        `${this.pair.base}${path}`,
+        this.options(
+          {
+            method: data === undefined ? 'GET' : 'POST',
+            headers: {
+              ...(data === undefined
+                ? {}
+                : { 'Content-Type': 'application/json' }),
+              ...(this.state.session?.controlId
+                ? { 'X-Remote-Control': this.state.session.controlId }
+                : {}),
+            },
+            body: data === undefined ? undefined : JSON.stringify(data),
+          },
+          controller.signal,
+        ),
+      )
+      const value = await response.json()
+      if (!response.ok)
+        throw new ApiError(
+          response.status,
+          value.error ?? 'PCへの操作に失敗しました。',
+        )
+      return value as T
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  async register(input: string, name: string) {
+    const { base, invitation } = parsePortableConnection(input)
+    if (!invitation) {
+      const saved = (await pairs()).find((pair) => pair.base === base)
+      if (!saved) throw new Error('初回登録用URLを入力してください。')
+      await this.connect(saved)
+      return
+    }
+    const temporary: SavedPair = { base, token: '', hostId: '', name }
+    this.disconnect()
+    this.pair = temporary
+    const result = await this.json<{
+      deviceToken: string
+      hostId: string
+      session: RemoteSession
+    }>('/api/portable/connect', { token: invitation, name })
+    if (
+      !/^[a-f0-9]{64}$/.test(result.deviceToken) ||
+      !/^[a-f0-9-]{36}$/.test(result.hostId)
+    )
+      throw new Error('登録情報が正しくありません。')
+    const pair = {
+      base,
+      token: result.deviceToken,
+      hostId: result.hostId,
+      name: result.session.device.name,
+    }
+    await savePair(pair)
+    await this.connect(pair)
+  }
+  async connect(pair: SavedPair) {
+    const changedHost = this.pair?.hostId !== pair.hostId
+    this.suspend()
+    const revision = this.revision
+    this.pair = pair
+    this.enabled = true
+    this.update({
+      ...(changedHost ? initial() : {}),
+      connected: false,
+      phase: !changedHost && this.state.library ? 'offline' : 'loading',
+      error: null,
+    })
+    try {
+      const [session, player, library] = await Promise.all([
+        this.json<RemoteSession>('/api/session'),
+        this.json<RemotePlayback>('/api/state'),
+        this.json<RemoteLibrary>('/api/library'),
+      ])
+      if (revision !== this.revision) return
+      this.coverVersion++
+      this.update({
+        session,
+        player: remotePlaybackSchema.parse(player),
+        library,
+        connected: true,
+        phase: 'connected',
+      })
+      const controller = new AbortController()
+      this.stream = controller
+      void this.watch(controller, revision)
+    } catch (error) {
+      if (revision === this.revision) {
+        this.update({
+          phase:
+            error instanceof ApiError && error.status === 401
+              ? 'revoked'
+              : this.state.library
+                ? 'offline'
+                : 'failed',
+          connected: false,
+          error:
+            'PCに接続できません。同じWi-Fi・PC側のPWA許可・ブラウザーのLAN権限を確認してください。HTTPSが必要なブラウザーではPCの信頼済み証明書も必要です。端末内の保存曲は利用できます。',
+        })
+        if (!(error instanceof ApiError && error.status === 401))
+          this.scheduleReconnect()
+      }
+    }
+  }
+  async reconnect() {
+    if (this.pair) await this.connect(this.pair)
+  }
+  private scheduleReconnect() {
+    if (!this.enabled || this.retryTimer) return
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      if (this.enabled) void this.reconnect()
+    }, 3000)
+  }
+  loadCover = async (source: string, signal: AbortSignal) => {
+    if (!this.pair || !/^\/api\/cover\/[1-9]\d*\?v=[a-f0-9]{64}$/.test(source))
+      throw new Error('画像が見つかりません。')
+    const response = await fetch(
+      `${this.pair.base}${source}`,
+      this.options({}, signal),
+    )
+    if (!response.ok) throw new Error('画像を取得できません。')
+    const blob = await response.blob()
+    if (blob.size > 2 * 1024 * 1024 || blob.type !== 'image/png')
+      throw new Error('画像を取得できません。')
+    return blob
+  }
+  private async watch(controller: AbortController, revision: number) {
+    try {
+      const response = await fetch(
+        `${this.pair!.base}/api/events`,
+        this.options({}, controller.signal),
+      )
+      if (!response.ok || !response.body) throw new Error('stream')
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      try {
+        while (!controller.signal.aborted) {
+          const { done, value } = await reader.read()
+          if (done) throw new Error('disconnected')
+          buffer += decoder.decode(value, { stream: true })
+          if (buffer.length > 1_000_000) throw new Error('oversized event')
+          let end: number
+          while ((end = buffer.indexOf('\n\n')) >= 0) {
+            const event = buffer.slice(0, end)
+            buffer = buffer.slice(end + 2)
+            if (revision !== this.revision) return
+            const type = /^event: (.+)$/m.exec(event)?.[1]
+            const data = /^data: (.+)$/m.exec(event)?.[1]
+            if (!data) continue
+            if (type === 'state')
+              this.update({
+                player: remotePlaybackSchema.parse(JSON.parse(data)),
+                connected: true,
+              })
+            if (type === 'session')
+              this.update({ session: JSON.parse(data) as RemoteSession })
+            if (type === 'revoked') throw new Error('revoked')
+            if (type === 'library') {
+              const library = await this.json<RemoteLibrary>('/api/library')
+              if (revision === this.revision) this.update({ library })
+            }
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => {})
+      }
+    } catch {
+      if (revision === this.revision && !controller.signal.aborted)
+        this.update({
+          connected: false,
+          phase: 'offline',
+          error:
+            'PCとの通信が切れました。PCの再生は継続します。再接続するか、端末で再生へ切り替えてください。',
+        })
+      if (!controller.signal.aborted && revision === this.revision)
+        this.scheduleReconnect()
+    }
+  }
+  suspend() {
+    this.enabled = false
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
+    this.revision++
+    this.stream?.abort()
+    this.stream = null
+    this.update({
+      connected: false,
+      phase: this.state.library ? 'offline' : 'failed',
+    })
+  }
+  dispose() {
+    this.suspend()
+    window.removeEventListener('offline', this.offline)
+    window.removeEventListener('online', this.online)
+    this.listeners.clear()
+  }
+  disconnect() {
+    this.suspend()
+    this.pair = null
+    this.update(initial())
+  }
+  async claim(takeOverFrom?: string) {
+    const session = await this.json<RemoteSession>(
+      '/api/claim',
+      takeOverFrom ? { takeOverFrom } : {},
+    )
+    this.update({ session })
+    return session
+  }
+  async release(expectedControlId?: string | null) {
+    if (
+      expectedControlId !== undefined &&
+      expectedControlId !== this.state.session?.controlId
+    )
+      throw new ApiError(
+        409,
+        '操作端末が変わりました。現在の状態を確認してください。',
+      )
+    if (!this.state.session) throw new Error('PCへ接続してください。')
+    const session = this.state.session.controlId
+      ? await this.json<RemoteSession>('/api/release', {})
+      : this.state.session
+    this.update({ session })
+    return session
+  }
+  async command(command: RemoteCommand, expectedControlId?: string | null) {
+    if (
+      expectedControlId !== undefined &&
+      expectedControlId !== this.state.session?.controlId
+    )
+      throw new ApiError(
+        409,
+        '操作端末が変わりました。現在の状態を確認してください。',
+      )
+    if (this.busy) throw new Error('前の操作の完了をお待ちください。')
+    if (!this.state.connected || !this.state.session?.controlId)
+      throw new Error('接続と操作権を確認してください。')
+    this.busy = true
+    try {
+      await this.json('/api/command', command)
+    } finally {
+      this.busy = false
+    }
+  }
+  async download(
+    trackId: number,
+    signal: AbortSignal,
+    progress: (value: string) => void,
+  ) {
+    if (!Number.isSafeInteger(trackId) || trackId <= 0)
+      throw new Error('曲を選択してください。')
+    const pair = this.pair
+    if (!pair || !this.state.connected)
+      throw new Error('PCへ接続してください。')
+    progress('音源と容量を確認中')
+    const metadata = portableAudioSchema.parse(
+      await this.json(`/api/portable/audio/${trackId}/metadata`),
+    )
+    if (metadata.hostId !== pair.hostId)
+      throw new Error('PCの識別情報が変わりました。登録し直してください。')
+    if (
+      !window.confirm(
+        `「${metadata.track.title}」1曲・約${(metadata.bytes / 1024 / 1024).toFixed(1)}MiBを端末へ保存しますか？`,
+      )
+    )
+      return
+    signal.throwIfAborted()
+    const response = await fetch(
+      `${pair.base}/api/portable/audio/${trackId}?v=${metadata.hash}`,
+      this.options({}, signal),
+    )
+    if (!response.ok || !response.body)
+      throw new Error(
+        '音源を取得できません。PCへの接続を確認して再試行してください。',
+      )
+    const reader = response.body.getReader()
+    const parts: Uint8Array<ArrayBuffer>[] = []
+    let size = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.length
+        if (size > metadata.bytes || size > PORTABLE_MAX_BYTES)
+          throw new Error('音源の容量が一致しません。')
+        parts.push(value as Uint8Array<ArrayBuffer>)
+        progress(`ダウンロード中 ${Math.floor((size / metadata.bytes) * 100)}%`)
+      }
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+    if (size !== metadata.bytes)
+      throw new Error('ダウンロードが途中で終了しました。保存していません。')
+    signal.throwIfAborted()
+    let cover: Blob | undefined
+    const album = this.state.library?.albums.find(
+      (album) => album.id === metadata.album.id,
+    )
+    if (
+      album?.coverUrl &&
+      /^\/api\/cover\/[1-9]\d*\?v=[a-f0-9]{64}$/.test(album.coverUrl)
+    ) {
+      const response = await fetch(
+        `${pair.base}${album.coverUrl}`,
+        this.options({}, signal),
+      )
+      if (response.ok) {
+        const blob = await response.blob()
+        if (blob.size <= 2 * 1024 * 1024 && blob.type === 'image/png')
+          cover = blob
+      }
+    }
+    progress('音源を検証して保存中')
+    return storeAudio(
+      new Blob(parts, { type: metadata.mime }),
+      {
+        key: `${metadata.hostId}:${metadata.track.id}:${metadata.hash}`,
+        title: metadata.track.title,
+        album: metadata.album.title,
+        mime: metadata.mime,
+        metadata,
+        cover,
+      },
+      metadata.hash,
+      signal,
+    )
+  }
+}
