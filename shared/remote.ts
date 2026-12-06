@@ -7,6 +7,9 @@ import {
 import type { LibrarySnapshot } from './types'
 
 export interface RemoteStatus {
+  portableEnabled?: boolean
+  portableConnections?: { label: string; url: string; qrCode: string }[]
+  portableAddresses?: { label: string; url: string }[]
   enabled: boolean
   controlled: boolean
   connected: boolean

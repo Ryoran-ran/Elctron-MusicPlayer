@@ -16,6 +16,8 @@ const api: LibraryApi = {
   getRemoteStatus: () => ipcRenderer.invoke('remote:status'),
   startRemote: () => ipcRenderer.invoke('remote:start'),
   copyRemoteUrl: (url) => ipcRenderer.invoke('remote:copy-url', url),
+  setPortableRemoteEnabled: (enabled) =>
+    ipcRenderer.invoke('remote:portable-enabled', enabled),
   disconnectRemote: () => ipcRenderer.invoke('remote:disconnect'),
   stopRemote: () => ipcRenderer.invoke('remote:stop'),
   forgetRemoteDevice: (id) => ipcRenderer.invoke('remote:forget', id),

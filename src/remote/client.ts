@@ -1,0 +1,39 @@
+import type {
+  RemoteCommand,
+  RemoteLibrary,
+  RemotePlayback,
+  RemoteSession,
+} from '../../shared/remote'
+
+export type ConnectionPhase =
+  'loading' | 'register' | 'connected' | 'offline' | 'revoked' | 'failed'
+export interface MusicSnapshot {
+  phase: ConnectionPhase
+  connected: boolean
+  library: RemoteLibrary | null
+  player: RemotePlayback | null
+  session: RemoteSession | null
+  error: string | null
+}
+export interface MusicClient {
+  readonly target: 'remote' | 'local'
+  readonly coverVersion?: number
+  snapshot(): MusicSnapshot
+  subscribe(listener: () => void): () => void
+  command(
+    command: RemoteCommand,
+    expectedControlId?: string | null,
+  ): Promise<void>
+  claim(takeOverFrom?: string): Promise<RemoteSession>
+  release(expectedControlId?: string | null): Promise<RemoteSession>
+  reconnect(): Promise<void>
+  loadCover?: (source: string, signal: AbortSignal) => Promise<Blob>
+}
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}

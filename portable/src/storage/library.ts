@@ -1,0 +1,215 @@
+import {
+  PORTABLE_MAX_BYTES,
+  type PortableAudio,
+} from '../../../shared/portable'
+
+export interface SavedTrack {
+  key: string
+  hash: string
+  title: string
+  album: string
+  bytes: number
+  mime: string
+  savedAt: string
+  metadata?: PortableAudio
+  cover?: Blob
+}
+export interface SavedPair {
+  base: string
+  token: string
+  hostId: string
+  name: string
+}
+const request = <T>(req: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+const complete = (tx: IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new Error('保存を中止しました。'))
+    tx.onerror = () => reject(tx.error)
+  })
+let database: Promise<IDBDatabase> | null = null
+export function openLibrary() {
+  database ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open('dance-portable', 1)
+    req.onupgradeneeded = () => {
+      for (const [name, keyPath] of [
+        ['tracks', 'key'],
+        ['media', 'hash'],
+        ['settings', 'key'],
+        ['pairs', 'base'],
+      ])
+        if (!req.result.objectStoreNames.contains(name))
+          req.result.createObjectStore(name, { keyPath })
+    }
+    req.onsuccess = () => {
+      req.result.onversionchange = () => {
+        req.result.close()
+        database = null
+      }
+      resolve(req.result)
+    }
+    req.onerror = () => {
+      database = null
+      reject(req.error)
+    }
+    req.onblocked = () =>
+      reject(new Error('他の画面を閉じてから開き直してください。'))
+  })
+  return database
+}
+export async function listTracks(): Promise<SavedTrack[]> {
+  return request(
+    (await openLibrary()).transaction('tracks').objectStore('tracks').getAll(),
+  )
+}
+export async function mediaBlob(hash: string): Promise<Blob> {
+  const value = await request(
+    (await openLibrary()).transaction('media').objectStore('media').get(hash),
+  )
+  if (!value?.blob)
+    throw new Error('保存した音源が見つかりません。再取り込みしてください。')
+  return value.blob
+}
+export async function getSetting<T>(key: string): Promise<T | undefined> {
+  const value = await request(
+    (await openLibrary())
+      .transaction('settings')
+      .objectStore('settings')
+      .get(key),
+  )
+  return value?.value as T | undefined
+}
+export async function setSetting(key: string, value: unknown) {
+  const tx = (await openLibrary()).transaction('settings', 'readwrite')
+  const done = complete(tx)
+  tx.objectStore('settings').put({ key, value })
+  await done
+}
+export async function pairs(): Promise<SavedPair[]> {
+  return request(
+    (await openLibrary()).transaction('pairs').objectStore('pairs').getAll(),
+  )
+}
+export async function savePair(pair: SavedPair) {
+  const tx = (await openLibrary()).transaction('pairs', 'readwrite')
+  const done = complete(tx)
+  tx.objectStore('pairs').put(pair)
+  await done
+}
+export async function forgetPair(base: string) {
+  const tx = (await openLibrary()).transaction('pairs', 'readwrite')
+  const done = complete(tx)
+  tx.objectStore('pairs').delete(base)
+  await done
+}
+export async function digest(blob: Blob) {
+  return [
+    ...new Uint8Array(
+      await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()),
+    ),
+  ]
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('')
+}
+export async function audioType(blob: Blob, filename: string) {
+  const b = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+  const text = new TextDecoder().decode(b)
+  if (
+    /\.wav$/i.test(filename) &&
+    text.startsWith('RIFF') &&
+    text.slice(8, 12) === 'WAVE'
+  )
+    return 'audio/wav'
+  if (/\.m4a$/i.test(filename) && text.slice(4, 8) === 'ftyp')
+    return 'audio/mp4'
+  if (
+    /\.mp3$/i.test(filename) &&
+    (text.startsWith('ID3') || (b[0] === 255 && (b[1] & 224) === 224))
+  )
+    return 'audio/mpeg'
+  throw new Error('MP3・M4A・WAVの音源ファイルを選択してください。')
+}
+export async function storeAudio(
+  blob: Blob,
+  details: Omit<SavedTrack, 'hash' | 'bytes' | 'savedAt'>,
+  expectedHash?: string,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted()
+  if (!blob.size || blob.size > PORTABLE_MAX_BYTES)
+    throw new Error('技術検証では1曲128MiB以下を使用してください。')
+  const estimate = await navigator.storage?.estimate?.()
+  if (
+    estimate?.quota &&
+    estimate.usage !== undefined &&
+    estimate.quota - estimate.usage < blob.size
+  )
+    throw new Error('保存容量が不足しています。既存の音源は変更していません。')
+  const hash = await digest(blob)
+  signal?.throwIfAborted()
+  if (expectedHash && expectedHash !== hash)
+    throw new Error('音源の検証に失敗しました。保存していません。')
+  const db = await openLibrary()
+  signal?.throwIfAborted()
+  const tx = db.transaction(['tracks', 'media'], 'readwrite')
+  const done = complete(tx)
+  const abort = () => tx.abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  const saved: SavedTrack = {
+    ...details,
+    hash,
+    bytes: blob.size,
+    savedAt: new Date().toISOString(),
+  }
+  tx.objectStore('media').put({
+    hash,
+    blob: new Blob([blob], { type: details.mime }),
+  })
+  tx.objectStore('tracks').put(saved)
+  try {
+    await done
+    return saved
+  } finally {
+    signal?.removeEventListener('abort', abort)
+  }
+}
+export async function importFile(file: File) {
+  if (!file.size || file.size > PORTABLE_MAX_BYTES)
+    throw new Error('技術検証では1曲128MiB以下を使用してください。')
+  const mime = await audioType(file, file.name)
+  const hash = await digest(file)
+  return storeAudio(
+    file,
+    {
+      key: `file:${hash}`,
+      title: file.name.replace(/\.[^.]+$/, '').slice(0, 200),
+      album: '端末から取り込み',
+      mime,
+    },
+    hash,
+  )
+}
+export async function deleteTrack(key: string) {
+  const db = await openLibrary()
+  const tx = db.transaction(['tracks', 'media'], 'readwrite')
+  const done = complete(tx)
+  const tracks = tx.objectStore('tracks')
+  const old = tracks.get(key)
+  old.onsuccess = () => {
+    const hash = (old.result as SavedTrack | undefined)?.hash
+    tracks.delete(key)
+    const remaining = tracks.getAll()
+    remaining.onsuccess = () => {
+      if (
+        hash &&
+        !(remaining.result as SavedTrack[]).some((track) => track.hash === hash)
+      )
+        tx.objectStore('media').delete(hash)
+    }
+  }
+  await done
+}

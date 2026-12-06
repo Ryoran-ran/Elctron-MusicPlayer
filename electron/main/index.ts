@@ -1,6 +1,7 @@
 import { app, BrowserWindow, nativeImage, protocol, session } from 'electron'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readFile } from 'node:fs/promises'
 import { LibraryService } from './services/library'
 import { PreferenceStore } from './services/preferences'
 import { mediaResponse } from './services/media'
@@ -34,6 +35,7 @@ const remote = new RemoteServer({
   staticRoot: path.join(directory, '../renderer'),
   storagePath: path.join(app.getPath('userData'), 'remote-devices.json'),
   library: () => library.snapshot(),
+  audioPath: (id, token) => library.mediaPath(token, 'track', id),
   coverPath: (id, expectedPath, token) =>
     library.mediaPath(token, 'cover', id, expectedPath),
   command: (request) => {
@@ -55,6 +57,16 @@ else {
       preferences = new PreferenceStore(app.getPath('userData'))
       await preferences.load()
       await history.initialize()
+      if (process.env.DANCE_REMOTE_CERT || process.env.DANCE_REMOTE_KEY) {
+        if (!process.env.DANCE_REMOTE_CERT || !process.env.DANCE_REMOTE_KEY)
+          throw new Error(
+            'DANCE_REMOTE_CERTとDANCE_REMOTE_KEYを両方設定してください。',
+          )
+        remote.configureTLS({
+          cert: await readFile(process.env.DANCE_REMOTE_CERT),
+          key: await readFile(process.env.DANCE_REMOTE_KEY),
+        })
+      }
       await remote.initialize().catch(console.error)
       protocol.handle('dance-media', (request) =>
         mediaResponse(request, library),

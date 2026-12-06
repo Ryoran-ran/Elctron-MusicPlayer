@@ -1,0 +1,51 @@
+name: Portable PWA preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: '技術検証用PWAをGitHub Pagesへ配布する（PagesのSourceをGitHub Actionsに設定）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Build portable proof of concept
+        env:
+          PORTABLE_BASE: /${{ github.event.repository.name }}/
+        run: npm run portable:build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-preview
+          path: out/portable
+      - uses: actions/upload-pages-artifact@v3
+        if: inputs.deploy
+        with:
+          path: out/portable
+
+  deploy:
+    if: inputs.deploy
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

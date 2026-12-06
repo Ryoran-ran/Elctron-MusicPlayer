@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { RemoteServer } from '../electron/main/services/remote'
@@ -13,6 +13,15 @@ import {
 import type { LibrarySnapshot } from '../shared/types'
 import sharp from 'sharp'
 import { DEFAULT_COVER_ADJUSTMENT } from '../shared/cover'
+import { createHash } from 'node:crypto'
+import {
+  parsePortableConnection,
+  PORTABLE_APP_URL,
+  portableLaunchUrl,
+  readPortableLaunch,
+} from '../shared/portable'
+import { execFileSync } from 'node:child_process'
+import { request as httpsRequest } from 'node:https'
 
 const player: RemotePlayback = {
   ready: true,
@@ -95,6 +104,7 @@ const library: LibrarySnapshot = {
 async function setup(
   command?: (request: RemoteRequest, server: RemoteServer) => void,
   withCover = false,
+  withAudio = false,
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-remote-server-'))
   await writeFile(
@@ -104,6 +114,13 @@ async function setup(
   await mkdir(path.join(root, 'assets'))
   await writeFile(path.join(root, 'assets', 'remote-test.js'), '/* remote */')
   const snapshot = structuredClone(library)
+  if (withAudio) {
+    snapshot.albums[0].tracks[0].filePath = 'audio.wav'
+    await writeFile(
+      path.join(root, 'audio.wav'),
+      Buffer.from('RIFF phase-one audio fixture'),
+    )
+  }
   if (withCover) {
     snapshot.albums[0].coverPath = 'PRIVATE_cover-one.png'
     await writeFile(
@@ -125,6 +142,11 @@ async function setup(
       staticRoot: root,
       storagePath: path.join(root, 'remote-devices.json'),
       library: () => snapshot,
+      audioPath: async (id, token) => {
+        assert.equal(id, 1)
+        assert.equal(token, snapshot.token)
+        return path.join(root, 'audio.wav')
+      },
       coverPath: async (_id, expected, token) => {
         assert.equal(token, snapshot.token)
         return path.join(root, expected)
@@ -1083,5 +1105,281 @@ test('remote settings validate every field, require ownership and forward the ex
     )
   } finally {
     await cleanup()
+  }
+})
+
+test('portable connection inputs accept only private LAN endpoints and never carry credentials in a public URL', () => {
+  const token = 'a'.repeat(64)
+  assert.deepEqual(
+    parsePortableConnection(`https://192.168.1.2:52443/#pair=${token}`),
+    { base: 'https://192.168.1.2:52443', invitation: token },
+  )
+  assert.equal(
+    parsePortableConnection('http://127.0.0.1:1234/').invitation,
+    null,
+  )
+  for (const url of [
+    'https://example.com/',
+    'https://192.168.1.2.evil.test/',
+    'https://192.168.1.2@evil.test/',
+    'file:///tmp/song',
+    'http://8.8.8.8/',
+    'http://192.168.1.2/api/state',
+    'http://192.168.1.2/?token=secret',
+    'http://192.168.1.2/#pair=invalid',
+  ])
+    assert.throws(() => parsePortableConnection(url))
+})
+
+test('smartphone launch links keep one-time invitations in a fragment and validate the PC endpoint before use', async () => {
+  const token = 'a'.repeat(64)
+  const connection = `https://192.168.1.2:52443/#pair=${token}`
+  const url = new URL(portableLaunchUrl(connection))
+  assert.equal(url.origin + url.pathname, PORTABLE_APP_URL)
+  assert.equal(url.search, '')
+  assert.equal(readPortableLaunch(url.hash), connection)
+  assert.equal(
+    readPortableLaunch(
+      new URL(portableLaunchUrl('http://192.168.1.2:1234/')).hash,
+    ),
+    'http://192.168.1.2:1234/',
+  )
+  assert.equal(readPortableLaunch(''), null)
+  assert.equal(readPortableLaunch('#something=else'), null)
+  for (const input of [
+    'https://evil.example/',
+    'javascript:alert(1)',
+    'http://192.168.1.2/#pair=invalid',
+    'http://user:password@192.168.1.2/',
+  ]) {
+    assert.throws(() => portableLaunchUrl(input))
+    assert.throws(() =>
+      readPortableLaunch(`#${new URLSearchParams({ pc: input })}`),
+    )
+  }
+  assert.throws(() =>
+    readPortableLaunch(
+      `#pc=${encodeURIComponent(connection)}&pc=${encodeURIComponent(connection)}`,
+    ),
+  )
+  assert.throws(() =>
+    readPortableLaunch(`#pc=${encodeURIComponent(connection)}&token=secret`),
+  )
+  const f = await setup(undefined, false, true)
+  try {
+    const { base, token } = await start(f.server)
+    assert.deepEqual(f.server.status().portableConnections, [])
+    f.server.setPortableEnabled(true)
+    const status = f.server.status()
+    assert.equal(
+      readPortableLaunch(new URL(status.portableConnections![0].url).hash),
+      `${base}/#pair=${token}`,
+    )
+    assert.ok(
+      status.portableConnections![0].qrCode.startsWith(
+        'data:image/png;base64,',
+      ),
+    )
+    assert.equal(
+      readPortableLaunch(new URL(status.portableAddresses![0].url).hash),
+      `${base}/`,
+    )
+    await pair(base, token)
+    assert.deepEqual(f.server.status().portableConnections, [])
+    f.server.setPortableEnabled(false)
+    assert.deepEqual(f.server.status().portableAddresses, [])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('portable bridge is opt-in, uses origin-bound bearer registration, preserves ownership and verifies audio versions', async () => {
+  const f = await setup(undefined, false, true)
+  try {
+    const { base, token } = await start(f.server)
+    const origin = 'https://ryoran-ran.github.io'
+    const register = () =>
+      fetch(`${base}/api/portable/connect`, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, name: 'PWA検証端末' }),
+      })
+    assert.equal((await register()).status, 403)
+    f.server.setPortableEnabled(true)
+    const preflight = await fetch(`${base}/api/portable/connect`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization, content-type',
+      },
+    })
+    assert.equal(preflight.status, 204)
+    assert.equal(preflight.headers.get('access-control-allow-origin'), origin)
+    assert.equal(
+      preflight.headers.get('access-control-allow-credentials'),
+      null,
+    )
+    const response = await register()
+    assert.equal(response.status, 200)
+    const identity = await response.json()
+    assert.match(identity.deviceToken, /^[a-f0-9]{64}$/)
+    const headers = {
+      Origin: origin,
+      Authorization: `Bearer ${identity.deviceToken}`,
+    }
+    const get = (route: string, extra = {}) =>
+      fetch(`${base}${route}`, { headers: { ...headers, ...extra } })
+    assert.equal(
+      (await fetch(`${base}/api/state`, { headers: { Origin: origin } }))
+        .status,
+      401,
+    )
+    assert.equal(
+      (await get('/api/state', { Origin: 'https://evil.test' })).status,
+      403,
+    )
+    assert.equal(
+      (
+        await fetch(`${base}/api/state`, {
+          headers: { Authorization: headers.Authorization },
+        })
+      ).status,
+      403,
+    )
+    assert.equal((await get('/api/state')).status, 200)
+    const claim = await fetch(`${base}/api/claim`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    const session = await claim.json()
+    assert.ok(session.controlId)
+    assert.equal(f.server.status().controllerName, 'PWA検証端末')
+    const command = await fetch(`${base}/api/command`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+        'X-Remote-Control': session.controlId,
+      },
+      body: JSON.stringify({ type: 'toggle' }),
+    })
+    assert.equal(command.status, 200)
+    const metadata = await (await get('/api/portable/audio/1/metadata')).json()
+    assert.equal(metadata.hostId, identity.hostId)
+    assert.equal(metadata.track.id, 1)
+    assert.equal(
+      JSON.stringify(metadata).includes('PRIVATE_MEDIA_TOKEN'),
+      false,
+    )
+    assert.equal(JSON.stringify(metadata).includes(f.root), false)
+    assert.equal((await get('/api/portable/audio/1?v=outdated')).status, 409)
+    const audio = await get(`/api/portable/audio/1?v=${metadata.hash}`)
+    assert.equal(audio.status, 200)
+    const bytes = Buffer.from(await audio.arrayBuffer())
+    assert.equal(bytes.length, metadata.bytes)
+    assert.equal(
+      createHash('sha256').update(bytes).digest('hex'),
+      metadata.hash,
+    )
+    assert.equal((await get('/api/portable/audio/999/metadata')).status, 404)
+    f.snapshot.albums[0].tracks[0].deletedAt = '2026-12-06'
+    assert.equal((await get('/api/portable/audio/1/metadata')).status, 404)
+    f.server.setPortableEnabled(false)
+    assert.equal(f.server.status().controlled, false)
+    assert.equal((await get('/api/state')).status, 403)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('optional PC HTTPS uses a trusted certificate and the same portable registration without bypassing TLS verification', async () => {
+  const f = await setup(undefined, false, true)
+  try {
+    const certFile = path.join(f.root, 'test-cert.pem')
+    const keyFile = path.join(f.root, 'test-key.pem')
+    const config = path.join(f.root, 'test-cert.cnf')
+    await writeFile(
+      config,
+      '[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=localhost\n[v3]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n',
+    )
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-days',
+        '1',
+        '-config',
+        config,
+        '-keyout',
+        keyFile,
+        '-out',
+        certFile,
+      ],
+      { stdio: 'pipe' },
+    )
+    const cert = await readFile(certFile)
+    f.server.configureTLS({ cert, key: await readFile(keyFile) })
+    const { base, token } = await start(f.server)
+    assert.ok(base.startsWith('https://'))
+    f.server.setPortableEnabled(true)
+    const origin = 'https://ryoran-ran.github.io'
+    const result = await new Promise<{
+      status: number
+      origin: string | string[] | undefined
+      data: { hostId: string; deviceToken: string }
+    }>((resolve, reject) => {
+      const req = httpsRequest(
+        `${base}/api/portable/connect`,
+        {
+          ca: cert,
+          method: 'POST',
+          headers: { Origin: origin, 'Content-Type': 'application/json' },
+        },
+        (response) => {
+          let body = ''
+          response.setEncoding('utf8')
+          response.on('data', (chunk) => {
+            body += chunk
+          })
+          response.on('end', () =>
+            resolve({
+              status: response.statusCode!,
+              origin: response.headers['access-control-allow-origin'],
+              data: JSON.parse(body),
+            }),
+          )
+        },
+      )
+      req.on('error', reject)
+      req.end(JSON.stringify({ token, name: 'HTTPS検証端末' }))
+    })
+    assert.equal(result.status, 200)
+    assert.equal(result.origin, origin)
+    assert.match(result.data.deviceToken, /^[a-f0-9]{64}$/)
+    const firstHost = result.data.hostId
+    await f.server.close()
+    const next = f.make()
+    try {
+      await next.initialize()
+      next.publish(player)
+      assert.equal(next.status().portableEnabled, false)
+      assert.equal(next.status().devices.length, 1)
+      assert.equal(
+        JSON.parse(
+          await readFile(path.join(f.root, 'portable-host.json'), 'utf8'),
+        ).id,
+        firstHost,
+      )
+    } finally {
+      await next.close()
+    }
+  } finally {
+    await f.cleanup()
   }
 })

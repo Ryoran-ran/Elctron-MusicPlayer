@@ -93,6 +93,7 @@ export interface LibraryApi {
   getRemoteStatus(): Promise<RemoteStatus>
   startRemote(): Promise<RemoteStatus>
   copyRemoteUrl(url: string): Promise<void>
+  setPortableRemoteEnabled(enabled: boolean): Promise<RemoteStatus>
   disconnectRemote(): Promise<RemoteStatus>
   stopRemote(): Promise<RemoteStatus>
   forgetRemoteDevice(id: string): Promise<RemoteStatus>

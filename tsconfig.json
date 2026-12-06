@@ -14,5 +14,5 @@
     "resolveJsonModule": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["electron", "src", "shared", "tests", "*.ts"]
+  "include": ["electron", "src", "shared", "portable", "tests", "*.ts"]
 }
