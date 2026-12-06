@@ -30,7 +30,6 @@ import {
   RotateCcw,
   GripVertical,
   SkipForward,
-  Download,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { SeekIcon } from '../components/SeekIcon'
@@ -102,6 +101,8 @@ export function RemoteApp({
   onNotice,
   onDownload,
   downloadDisabled = false,
+  onRemoveSaved,
+  removeSavedDisabled = false,
   savedTrackIds,
   downloadableTrackIds,
   canPlayTrack,
@@ -122,6 +123,8 @@ export function RemoteApp({
   onNotice?: (kind: ToastKind, message: string) => void
   onDownload?: (trackId: number) => void
   downloadDisabled?: boolean
+  onRemoveSaved?: (trackId: number) => void
+  removeSavedDisabled?: boolean
   savedTrackIds?: ReadonlySet<number>
   downloadableTrackIds?: ReadonlySet<number>
   canPlayTrack?: (id: number) => boolean
@@ -673,21 +676,6 @@ export function RemoteApp({
           <small className="remote-saved-label">保存済み</small>
         )}
         <span className="remote-duration">{time(item.track.duration)}</span>
-        {onDownload && (
-          <button
-            className="remote-icon"
-            aria-label={`${item.track.title}を端末へ保存`}
-            disabled={
-              downloadDisabled ||
-              (downloadableTrackIds
-                ? !downloadableTrackIds.has(item.track.id)
-                : item.track.missing)
-            }
-            onClick={() => onDownload(item.track.id)}
-          >
-            <Download size={20} />
-          </button>
-        )}
         <button
           className="remote-icon remote-row-play"
           aria-label={`${item.track.title}を再生`}
@@ -701,6 +689,27 @@ export function RemoteApp({
         </button>
         <RemoteTrackActions
           title={item.track.title}
+          storage={
+            savedTrackIds?.has(item.track.id)
+              ? onRemoveSaved
+                ? {
+                    saved: true,
+                    disabled: removeSavedDisabled,
+                    onSelect: () => onRemoveSaved(item.track.id),
+                  }
+                : undefined
+              : onDownload
+                ? {
+                    saved: false,
+                    disabled:
+                      downloadDisabled ||
+                      (downloadableTrackIds
+                        ? !downloadableTrackIds.has(item.track.id)
+                        : item.track.missing),
+                    onSelect: () => onDownload(item.track.id),
+                  }
+                : undefined
+          }
           disabled={
             disabled ||
             (tab !== 'queue' &&

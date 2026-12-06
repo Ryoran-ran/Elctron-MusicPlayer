@@ -1,6 +1,9 @@
 name: Portable PWA preview
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       deploy:
@@ -10,6 +13,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: portable-pages
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -32,12 +39,12 @@ jobs:
           name: portable-preview
           path: out/portable
       - uses: actions/upload-pages-artifact@v3
-        if: inputs.deploy
+        if: github.event_name == 'push' || inputs.deploy
         with:
           path: out/portable
 
   deploy:
-    if: inputs.deploy
+    if: github.event_name == 'push' || inputs.deploy
     needs: build
     runs-on: ubuntu-latest
     permissions:

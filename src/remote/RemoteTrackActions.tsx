@@ -6,6 +6,8 @@ import {
   ArrowUp,
   ArrowDown,
   X,
+  Download,
+  Trash2,
 } from 'lucide-react'
 export function RemoteTrackActions({
   title,
@@ -13,11 +15,17 @@ export function RemoteTrackActions({
   reserveDisabled = false,
   onReserve,
   queue,
+  storage,
 }: {
   title: string
   disabled: boolean
   reserveDisabled?: boolean
   onReserve: (kind: 'next' | 'final') => void
+  storage?: {
+    saved: boolean
+    disabled: boolean
+    onSelect: () => void
+  }
   queue?: {
     canMoveUp: boolean
     canMoveDown: boolean
@@ -53,14 +61,31 @@ export function RemoteTrackActions({
       <summary
         role="button"
         aria-label={`${title}の操作`}
-        aria-disabled={disabled}
+        aria-disabled={disabled && !storage}
         onClick={(event) => {
-          if (disabled) event.preventDefault()
+          if (disabled && !storage) event.preventDefault()
         }}
       >
         <MoreHorizontal size={21} />
       </summary>
       <div className="remote-track-menu" aria-label={`${title}の操作メニュー`}>
+        {storage && (
+          <>
+            <button
+              className={storage.saved ? 'remote-danger' : undefined}
+              aria-label={`${title}を${storage.saved ? '端末内から削除' : '端末へ保存'}`}
+              disabled={storage.disabled}
+              onClick={() => {
+                details.current!.open = false
+                storage.onSelect()
+              }}
+            >
+              {storage.saved ? <Trash2 size={18} /> : <Download size={18} />}
+              {storage.saved ? '端末内から削除' : '端末へダウンロード'}
+            </button>
+            <hr />
+          </>
+        )}
         <button
           disabled={disabled || reserveDisabled}
           onClick={() => {

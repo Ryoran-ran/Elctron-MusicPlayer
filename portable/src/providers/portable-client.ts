@@ -221,6 +221,12 @@ export class PortableClient implements MusicClient {
   get savedTrackIds() {
     return new Set(this.localIds.keys())
   }
+  savedTracks(id: number) {
+    return [...this.localViewIds].flatMap(([localId, viewId]) => {
+      const track = viewId === id ? this.local.savedTrack(localId) : undefined
+      return track ? [track] : []
+    })
+  }
   get downloadableTrackIds() {
     return this.availableRemoteIds
   }

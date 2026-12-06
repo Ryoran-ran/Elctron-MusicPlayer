@@ -410,7 +410,7 @@ function App() {
     else void finishSwitch(next, true)
   }
   function downloadTrack(id: number) {
-    if (transfer.current) return
+    if (transfer.current || gate.current || client.savedTrackIds.has(id)) return
     let actual: number
     try {
       actual = client.remoteTrackId(id)
@@ -438,6 +438,22 @@ function App() {
         transfer.current = null
         setDownload(null)
       })
+  }
+  function removeSavedTracks(saved: SavedTrack[]) {
+    if (!saved.length || transfer.current) return
+    void action(async () => {
+      const isCurrent = saved.some((track) => track.key === playback.track?.key)
+      if (
+        !confirm(
+          `「${saved[0].title}」を端末内から削除しますか？PCの音源は残ります。${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
+        )
+      )
+        return
+      if (isCurrent) playback.clear()
+      for (const track of saved) await deleteTrack(track.key)
+      await refresh()
+      notify('保存した楽曲を削除しました。', 'success')
+    })
   }
   async function leaveOldPC() {
     if (transfer.current)
@@ -917,26 +933,8 @@ function App() {
                           </span>
                           <button
                             aria-label={`${track.title}を端末から削除`}
-                            disabled={busy}
-                            onClick={() =>
-                              void action(async () => {
-                                if (
-                                  !confirm(
-                                    `「${track.title}」を端末から削除しますか？PCの音源は残ります。`,
-                                  )
-                                )
-                                  return
-                                if (playback.track?.key === track.key) {
-                                  playback.clear()
-                                }
-                                await deleteTrack(track.key)
-                                await refresh()
-                                notify(
-                                  '保存した楽曲を削除しました。',
-                                  'success',
-                                )
-                              })
-                            }
+                            disabled={busy || !!download}
+                            onClick={() => removeSavedTracks([track])}
                           >
                             端末から削除
                           </button>
@@ -1007,7 +1005,9 @@ function App() {
           )
         }
         onDownload={downloadTrack}
-        downloadDisabled={!state.connected || !!download}
+        downloadDisabled={busy || !state.connected || !!download}
+        onRemoveSaved={(id) => removeSavedTracks(client.savedTracks(id))}
+        removeSavedDisabled={busy || !!download}
         savedTrackIds={client.savedTrackIds}
         downloadableTrackIds={client.downloadableTrackIds}
         canPlayTrack={(id) => client.canPlay(id)}

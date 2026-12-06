@@ -295,6 +295,21 @@ async function storage(page: Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true')
     await toggle.click()
 }
+async function trackMenu(page: Page, title: string) {
+  const button = page
+    .getByRole('button', { name: `${title}の操作`, exact: true })
+    .first()
+  const details = button.locator('..')
+  if ((await details.getAttribute('open')) === null) await button.click()
+  return details.locator('.remote-track-menu')
+}
+async function downloadTrack(page: Page, title: string) {
+  await (
+    await trackMenu(page, title)
+  )
+    .getByRole('button', { name: `${title}を端末へ保存`, exact: true })
+    .click()
+}
 async function openPlayer(page: Page) {
   const dialog = page.getByRole('dialog', {
     name: '再生コントロール',
@@ -1043,7 +1058,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     expect(await operations()).toBe(beforeDisconnect)
     expect(await paused(pc)).toBe(false)
     await closePlayer(page)
-    await page.getByRole('button', { name: '01 Demoを端末へ保存' }).click()
+    await downloadTrack(page, '01 Demo')
     await expect(
       page.getByText('「01 Demo」を端末に保存しました。', { exact: true }),
     ).toBeVisible()
@@ -1163,6 +1178,12 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(
       page.getByRole('button', { name: '01 Demo Lesson', exact: true }),
     ).toBeVisible()
+    await (
+      await trackMenu(page, '01 Demo')
+    )
+      .getByRole('button', { name: '01 Demoを端末内から削除', exact: true })
+      .click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
     await page.route('**/api/portable/audio/*?v=*', async (route) => {
       const data = silence()
       data[data.length - 1] = 255
@@ -1173,9 +1194,9 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
         headers: { 'access-control-allow-origin': 'http://localhost:4174' },
       })
     })
-    await page.getByRole('button', { name: '01 Demoを端末へ保存' }).click()
+    await downloadTrack(page, '01 Demo')
     await expect(page.getByRole('alert')).toContainText('音源の検証に失敗')
-    expect(await counts(page)).toEqual({ tracks: 1, media: 1 })
+    expect(await counts(page)).toEqual({ tracks: 0, media: 0 })
     await page.unroute('**/api/portable/audio/*?v=*')
     let finishTransfer!: () => void
     let transferRequested!: () => void
@@ -1197,7 +1218,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
         })
         .catch(() => {})
     })
-    await page.getByRole('button', { name: '01 Demoを端末へ保存' }).click()
+    await downloadTrack(page, '01 Demo')
     await requested
     for (const button of await page.locator('.toast button').all())
       await button.click()
@@ -1209,7 +1230,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
         'ダウンロードを中止しました。完了前の音源は保存しません。',
       ),
     ).toBeVisible()
-    expect(await counts(page)).toEqual({ tracks: 1, media: 1 })
+    expect(await counts(page)).toEqual({ tracks: 0, media: 0 })
     finishTransfer()
     await page.unroute('**/api/portable/audio/*?v=*')
     await checkResponsiveLayout(page, 'remote')
@@ -1308,8 +1329,18 @@ test('playback modes share the album view and download while connected, without 
       name: 'PC Songを端末へ保存',
       exact: true,
     })
+    const remove = page.getByRole('button', {
+      name: 'PC Songを端末内から削除',
+      exact: true,
+    })
     await expect(select).toBeDisabled()
+    await expect(save).not.toBeVisible()
+    await trackMenu(page, 'PC Song')
     await expect(save).toBeEnabled()
+    await expect(remove).toHaveCount(0)
+    await expect(
+      page.getByRole('button', { name: '次に再生', exact: true }),
+    ).toBeDisabled()
     const commands: { type: string; trackId?: number }[] = []
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/command')
@@ -1317,6 +1348,9 @@ test('playback modes share the album view and download while connected, without 
     })
     await save.click()
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
+    await trackMenu(page, 'PC Song')
+    await expect(save).toHaveCount(0)
+    await expect(remove).toBeEnabled()
     await expect(select).toBeEnabled()
     await select.click()
     await (
@@ -1335,7 +1369,20 @@ test('playback modes share the album view and download while connected, without 
       .click()
     // Keep the same album open; only the destination changes.
     await expect(select).toBeVisible()
-    await expect(save).toBeEnabled()
+    await trackMenu(page, 'PC Song')
+    await expect(save).toHaveCount(0)
+    await expect(remove).toBeEnabled()
+    // Storage actions do not require ownership. Cancelling keeps saved audio.
+    page.removeAllListeners('dialog')
+    const confirmation = page.waitForEvent('dialog')
+    const removalClick = remove.click()
+    const dialog = await confirmation
+    expect(dialog.type()).toBe('confirm')
+    expect(dialog.message()).toContain('PCの音源は残ります')
+    await dialog.dismiss()
+    await removalClick
+    page.on('dialog', (dialog) => void dialog.accept())
+    expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
     await claim(page)
     await select.click()
     await (
@@ -1347,11 +1394,19 @@ test('playback modes share the album view and download while connected, without 
     expect(await paused(page)).toBe(true)
     expect(commands.some((command) => command.trackId === actualId)).toBe(true)
     await closePlayer(page)
-    await save.click()
+    const beforeDeletion = commands.length
+    await trackMenu(page, 'PC Song')
+    await remove.click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    expect(await paused(pc)).toBe(false)
+    expect(commands.length).toBe(beforeDeletion)
+    const pcLibrary = await pc.evaluate(() => window.libraryApi.initialize())
+    expect(pcLibrary.library!.albums[0].tracks[0].id).toBe(actualId)
+    await downloadTrack(page, 'PC Song')
     await expect(
       page.getByText('「PC Song」を端末に保存しました。', { exact: true }),
     ).toBeVisible()
-    await expect(save).toBeEnabled()
+    await expect(save).toHaveCount(0)
     expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
     await page.getByRole('button', { name: '端末で再生', exact: true }).click()
     await page
@@ -1373,23 +1428,30 @@ test('playback modes share the album view and download while connected, without 
     })
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await expect(page.locator('.remote-network')).toContainText('PC未接続')
-    await expect(save).toBeDisabled()
+    await trackMenu(page, 'PC Song')
+    await expect(save).toHaveCount(0)
+    await expect(remove).toBeEnabled()
     expect(await paused(page)).toBe(false)
     expect(await paused(pc)).toBe(true)
+    // Confirmed deletion works offline and stops only this device's current song.
+    await remove.click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    expect(await paused(page)).toBe(true)
+    await expect(select).toBeDisabled()
+    await trackMenu(page, 'PC Song')
+    await expect(save).toBeDisabled()
+    await expect(remove).toHaveCount(0)
     await app.evaluate(({ session }) =>
       session
         .fromPartition('persist:portable-proof')
         .enableNetworkEmulation({ offline: false }),
     )
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.locator('.remote-network')).toContainText('PC接続中')
     await expect(save).toBeEnabled()
-    expect(await paused(page)).toBe(false)
-    await (
-      await openPlayer(page)
-    )
-      .getByRole('button', { name: '停止', exact: true })
-      .click()
-    await closePlayer(page)
+    await save.click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
+    expect(await paused(page)).toBe(true)
     await page.reload()
     await expect(
       page.getByRole('button', { name: '端末で再生', exact: true }),
@@ -1397,7 +1459,12 @@ test('playback modes share the album view and download while connected, without 
     await expect(page.locator('.remote-network')).toContainText('PC接続中')
     expect(await paused(page)).toBe(true)
     await page.getByRole('button', { name: 'Shared 1曲', exact: true }).click()
-    await expect(save).toBeEnabled()
+    await trackMenu(page, 'PC Song')
+    await expect(save).toHaveCount(0)
+    await expect(remove).toBeEnabled()
+    await page
+      .getByRole('button', { name: 'PC Songの操作', exact: true })
+      .click()
     await checkResponsiveLayout(page, 'shared')
   } finally {
     await app.close()

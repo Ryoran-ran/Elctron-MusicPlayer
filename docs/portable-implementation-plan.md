@@ -71,7 +71,7 @@ npm run portable:serve
 
 ### 実際のHTTPS・iPhone/iPad/Android
 
-手動ワークフロー「Portable PWA preview」は標準ではビルド成果物だけを作る。GitHub PagesのSourceはGitHub Actionsへ設定済み。更新を公開する場合は手動実行でdeployをオンにする。リポジトリの公開設定・有料プランを変更しない。PWA URLは`https://ryoran-ran.github.io/Elctron-MusicPlayer/`。2026-12-06にPWA 0.0.3を初回公開し、PCのChromeで起動・両モードへの切り替え・アプリ本体のオフライン準備表示を確認した。スマホ実機のLAN接続・オフライン音源再生は未確認。
+ワークフロー「Portable PWA preview」は`main`へのpush（PRのマージを含む）で自動実行し、Lint・型チェック・ビルドが成功した場合だけGitHub Pagesへ公開する。他のブランチへのpushでは起動しない。手動実行も利用でき、標準ではビルド成果物の保存のみ、`deploy`をオンにすると公開まで行う。自動・手動の実行は共通のconcurrencyグループで直列化し、進行中の公開を中断しない。GitHub PagesのSourceはGitHub Actionsへ設定済み。リポジトリの公開設定・有料プランを変更しない。PWA URLは`https://ryoran-ran.github.io/Elctron-MusicPlayer/`。2026-12-06にPWA 0.0.3を初回公開し、PCのChromeで起動・両モードへの切り替え・アプリ本体のオフライン準備表示を確認した。スマホ実機のLAN接続・オフライン音源再生は未確認。
 
 PCの「PC・スマホで再生」用QRは、この公開URLのフラグメントにLANの接続先と一回限りの登録情報を含める。GitHub PagesへのHTTPリクエストやクエリーには登録情報を含めず、PWAが読み取ったら履歴からも削除する。接続先はLANのアドレスに限定し、開くだけで登録・操作権取得・再生はしない。「PCへ接続・登録」は利用者が押す。既存の登録済み端末用URLには招待情報を含めない。公開URLを変更する場合は固定URLとOrigin許可リストも見直す。
 
