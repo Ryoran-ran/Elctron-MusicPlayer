@@ -38,9 +38,12 @@ import {
   ListMusic,
   Download,
   Settings2,
+  ScanQrCode,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
 import { PortableDrawer } from './PortableDrawer'
+import { PortableQRScanner } from './PortableQRScanner'
+import { PortableQRPhoto } from './PortableQRPhoto'
 import { ToastViewport } from '../../src/components/ToastViewport'
 import { ToastStore, type ToastKind } from '../../src/components/toast-store'
 import { usePlaybackShortcuts } from '../../src/features/player/usePlaybackShortcuts'
@@ -78,6 +81,11 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(
     !!launch.connection || !!launch.error,
   )
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const scannerButton = useRef<HTMLButtonElement>(null)
+  const connectionInput = useRef<HTMLInputElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
   const menuButton = useRef<HTMLButtonElement>(null)
   const managementButton = useRef<HTMLButtonElement>(null)
   const [desktop, setDesktop] = useState(
@@ -114,6 +122,22 @@ function App() {
       )
     return () => toasts.dispose()
   }, [launch, toasts])
+  const closeScanner = useCallback(() => setScannerOpen(false), [])
+  const pasteConnection = useCallback(() => {
+    setScannerOpen(false)
+  }, [])
+  const readConnection = useCallback(
+    (value: string) => {
+      setConnection(value)
+      setConnectionError(null)
+      setScannerOpen(false)
+      requestAnimationFrame(() => nameInput.current?.focus())
+      notify(
+        '接続先を読み取りました。端末名を確認して「PCへ接続・登録」を押してください。',
+      )
+    },
+    [notify],
+  )
   const [busy, setBusy] = useState(false)
   const [initialized, setInitialized] = useState(false)
   const [managing, setManaging] = useState(false)
@@ -695,7 +719,25 @@ function App() {
               >
                 <summary>PC接続・登録</summary>
                 <p>
-                  PCの「端末接続」で「スマホでの再生・音源保存を許可」をオンにし、「PC・スマホで再生」のQRコードを読み取ってください。接続用URLの貼り付けでも登録できます。
+                  PCの「端末接続」で「スマホでの再生・音源保存を許可」をオンにし、下のボタンからQRコードを読み取ってください。接続用URLの貼り付けでも登録できます。
+                </p>
+                <button
+                  type="button"
+                  className="portable-scan-button"
+                  ref={scannerButton}
+                  disabled={busy || !!download || photoBusy}
+                  onClick={() => setScannerOpen(true)}
+                >
+                  <ScanQrCode size={20} />
+                  QRコードを読み取る
+                </button>
+                <PortableQRPhoto
+                  onRead={readConnection}
+                  onBusyChange={setPhotoBusy}
+                  disabled={busy || !!download}
+                />
+                <p className="portable-home-registration">
+                  ホーム画面版で使う場合は、先にホーム画面へ追加し、そのアイコンから開いて登録してください。
                 </p>
                 <form
                   onSubmit={(event) => {
@@ -721,6 +763,7 @@ function App() {
                   <label>
                     初回登録用URL・接続用URL
                     <input
+                      ref={connectionInput}
                       value={connection}
                       onChange={(event) => setConnection(event.target.value)}
                       autoComplete="off"
@@ -731,13 +774,14 @@ function App() {
                   <label>
                     端末名
                     <input
+                      ref={nameInput}
                       value={name}
                       onChange={(event) => setName(event.target.value)}
                       maxLength={40}
                       required
                     />
                   </label>
-                  <button disabled={busy || !!download}>
+                  <button disabled={busy || !!download || photoBusy}>
                     {busy ? '接続・登録中…' : 'PCへ接続・登録'}
                   </button>
                   {connectionError && (
@@ -970,6 +1014,16 @@ function App() {
         sharedLibrary
       />
       {!menuOpen && <ToastViewport store={toasts} />}
+      {scannerOpen && menuOpen && (
+        <PortableQRScanner
+          onRead={readConnection}
+          onClose={closeScanner}
+          onPaste={pasteConnection}
+          returnFocusRef={scannerButton}
+          connectionInputRef={connectionInput}
+          nameInputRef={nameInput}
+        />
+      )}
       {switchTo && (
         <div
           className="portable-modal"

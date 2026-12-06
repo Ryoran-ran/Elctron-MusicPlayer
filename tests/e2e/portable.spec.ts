@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import sharp from 'sharp'
+import QRCode from 'qrcode'
+import { portableLaunchUrl } from '../../shared/portable'
 import { X509Certificate } from 'node:crypto'
 import { createTestCA } from '../helpers/certificate'
 const require = createRequire(import.meta.url)
@@ -294,9 +296,20 @@ async function storage(page: Page) {
     await toggle.click()
 }
 async function openPlayer(page: Page) {
-  const open = page.getByRole('button', { name: '再生詳細を開く', exact: true })
-  if (await open.isVisible()) await open.click()
-  return page.getByRole('dialog', { name: '再生コントロール', exact: true })
+  const dialog = page.getByRole('dialog', {
+    name: '再生コントロール',
+    exact: true,
+  })
+  if (!(await dialog.isVisible())) {
+    // Resizing updates React's phone layout on the next render.
+    const open = page.getByRole('button', {
+      name: '再生詳細を開く',
+      exact: true,
+    })
+    await expect(open).toBeVisible()
+    await open.click()
+  }
+  return dialog
 }
 async function closePlayer(page: Page) {
   const close = page.getByRole('button', {
@@ -435,7 +448,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
     }
     await page.setViewportSize({ width: 430, height: 932 })
     await storage(page)
-    const fileInput = page.locator('input[type=file]')
+    const fileInput = page.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
     // Check the browser-rendered selector too: a successful import alone
     // doesn't tell us whether the native file button received our theme.
     for (const width of [430, 1440]) {
@@ -461,11 +474,13 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       })
     }
     await page.setViewportSize({ width: 430, height: 932 })
-    await page.locator('input[type=file]').setInputFiles({
-      name: 'Practice.wav',
-      mimeType: 'audio/wav',
-      buffer: silence(),
-    })
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'Practice.wav',
+        mimeType: 'audio/wav',
+        buffer: silence(),
+      })
     await expect(page.locator('.toast-success')).toContainText(
       '音源を端末に保存しました',
     )
@@ -618,12 +633,16 @@ test('portable shell and saved audio restart without network access, deduplicate
       mimeType: 'audio/wav',
       buffer: silence(),
     }
-    await page.locator('input[type=file]').setInputFiles(file)
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles(file)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await expect(
       page.getByRole('region', { name: '保存管理', exact: true }),
     ).toContainText(/1\s*曲を保存済み/)
-    await page.locator('input[type=file]').setInputFiles(file)
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles(file)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await closeMenu(page)
     await page
@@ -652,11 +671,13 @@ test('portable shell and saved audio restart without network access, deduplicate
       .click()
     await closePlayer(page)
     await storage(page)
-    await page.locator('input[type=file]').setInputFiles({
-      name: 'invalid.wav',
-      mimeType: 'audio/wav',
-      buffer: Buffer.from('not audio'),
-    })
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'invalid.wav',
+        mimeType: 'audio/wav',
+        buffer: Buffer.from('not audio'),
+      })
     await expect(
       page.getByRole('alert').filter({ hasText: 'MP3・M4A・WAV' }),
     ).toBeVisible()
@@ -670,7 +691,7 @@ test('portable shell and saved audio restart without network access, deduplicate
     const extra = silence()
     extra[100] = 1
     await page
-      .locator('input[type=file]')
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
       .setInputFiles({ name: 'Full.wav', mimeType: 'audio/wav', buffer: extra })
     await expect(
       page.getByRole('alert').filter({ hasText: '保存容量が不足' }),
@@ -875,6 +896,21 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(
       page.getByRole('heading', { name: '接続できませんでした', exact: true }),
     ).not.toBeVisible()
+    // A Home Screen app can scan the PC's QR without navigating back to a browser.
+    await page.getByLabel('初回登録用URL・接続用URL').fill('')
+    const scannedUrl = new URL(launchUrl)
+    scannedUrl.hash = params.toString()
+    await mockQRCamera(page, scannedUrl.href)
+    await (await scanButton(page)).click()
+    await expect(
+      page.getByRole('dialog', { name: 'QRコードを読み取る', exact: true }),
+    ).toHaveCount(0)
+    await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue(
+      link.href,
+    )
+    await expect.poll(() => cameraStopped(page)).toBe(true)
+    expect(new URL(page.url()).hash).toBe('')
+    expect(await paused(pc)).toBe(true)
     await page.route('**/api/portable/connect', (route) =>
       route.abort('failed'),
     )
@@ -1087,11 +1123,13 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await page.getByRole('button', { name: 'アルバム', exact: true }).click()
     await page.getByRole('button', { name: 'Lesson 1曲', exact: true }).click()
     await storage(page)
-    await page.locator('input[type=file]').setInputFiles({
-      name: 'Duplicate.wav',
-      mimeType: 'audio/wav',
-      buffer: silence(),
-    })
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'Duplicate.wav',
+        mimeType: 'audio/wav',
+        buffer: silence(),
+      })
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
     await page.getByRole('button', { name: 'Duplicateを端末から削除' }).click()
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
@@ -1246,7 +1284,7 @@ test('playback modes share the album view and download while connected, without 
     data[100] = 1
     // A pre-existing local ID must not accidentally address the same numeric PC ID.
     await page
-      .locator('input[type=file]')
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
       .setInputFiles({ name: 'Local.wav', mimeType: 'audio/wav', buffer: data })
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await page.getByRole('button', { name: '保存管理', exact: true }).click()
@@ -1415,11 +1453,13 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     ].entries()) {
       const data = silence()
       data[data.length - 1] = index + 1
-      await page.locator('input[type=file]').setInputFiles({
-        name: `${name}.wav`,
-        mimeType: 'audio/wav',
-        buffer: data,
-      })
+      await page
+        .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+        .setInputFiles({
+          name: `${name}.wav`,
+          mimeType: 'audio/wav',
+          buffer: data,
+        })
       await expect.poll(async () => (await counts(page)).tracks).toBe(index + 1)
     }
     await closeMenu(page)
@@ -1686,6 +1726,529 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await expect(
       settings.getByRole('switch', { name: '指定時間でフェードアウト' }),
     ).not.toBeChecked()
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// Test streams contain generated QR frames, never the user's actual camera.
+async function mockQRCamera(page: Page, value: string) {
+  const image = await QRCode.toDataURL(value, { width: 640, margin: 4 })
+  await page.evaluate(async (source) => {
+    const image = new Image()
+    image.src = source
+    await image.decode()
+    Reflect.set(globalThis, 'qrCameraTracks', [])
+    Reflect.set(globalThis, 'qrCameraCalls', 0)
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      configurable: true,
+      value: async (constraints: MediaStreamConstraints) => {
+        Reflect.set(
+          globalThis,
+          'qrCameraCalls',
+          Reflect.get(globalThis, 'qrCameraCalls') + 1,
+        )
+        Reflect.set(globalThis, 'qrCameraConstraints', constraints)
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 640
+        const context = canvas.getContext('2d')!
+        const stream = canvas.captureStream(10)
+        const track = stream.getVideoTracks()[0]
+        const tracks = Reflect.get(
+          globalThis,
+          'qrCameraTracks',
+        ) as MediaStreamTrack[]
+        tracks.push(track)
+        const draw = () => context.drawImage(image, 0, 0, 640, 640)
+        draw()
+        const interval = setInterval(draw, 100)
+        const stop = track.stop.bind(track)
+        track.stop = () => {
+          clearInterval(interval)
+          stop()
+        }
+        return stream
+      },
+    })
+  }, image)
+}
+async function cameraStopped(page: Page) {
+  return page.evaluate(() => {
+    const tracks = Reflect.get(globalThis, 'qrCameraTracks') as
+      MediaStreamTrack[] | undefined
+    return (
+      !!tracks?.length && tracks.every((track) => track.readyState === 'ended')
+    )
+  })
+}
+async function scanButton(page: Page) {
+  const drawer = await menu(page)
+  const section = drawer
+    .locator('details')
+    .filter({ has: page.locator('summary', { hasText: 'PC接続・登録' }) })
+  if (
+    !(await section.evaluate((element) => (element as HTMLDetailsElement).open))
+  )
+    await section.locator('summary').click()
+  return drawer.getByRole('button', { name: 'QRコードを読み取る', exact: true })
+}
+
+test('QR registration scans official and direct PC codes inside the app, rejects unrelated codes and stops capture', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-qr-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    let registrations = 0
+    await page.route('**/api/portable/connect', async (route) => {
+      registrations++
+      await route.abort()
+    })
+    const connection = `https://192.168.11.3:52443/#pair=${'a'.repeat(64)}`
+    for (const value of [portableLaunchUrl(connection), connection]) {
+      const button = await scanButton(page)
+      await mockQRCamera(page, value)
+      await button.click()
+      await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue(
+        connection,
+      )
+      await expect(
+        page.getByRole('dialog', { name: 'QRコードを読み取る', exact: true }),
+      ).toHaveCount(0)
+      await expect(page.getByLabel('端末名', { exact: true })).toBeFocused()
+      expect(await cameraStopped(page)).toBe(true)
+      expect(page.url()).toBe(PORTABLE)
+      expect(registrations).toBe(0)
+      expect(
+        await page.evaluate(
+          () => Reflect.get(globalThis, 'qrCameraConstraints').audio,
+        ),
+      ).toBe(false)
+      await page.getByLabel('初回登録用URL・接続用URL').fill('')
+    }
+    await mockQRCamera(
+      page,
+      `https://example.com/#pc=${encodeURIComponent(connection)}`,
+    )
+    await (await scanButton(page)).click()
+    const scanner = page.getByRole('dialog', {
+      name: 'QRコードを読み取る',
+      exact: true,
+    })
+    await expect(scanner.getByRole('alert')).toContainText(
+      '接続用QRコードではありません',
+    )
+    await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue('')
+    expect(registrations).toBe(0)
+    expect(await cameraStopped(page)).toBe(false)
+    for (const width of [320, 430, 820]) {
+      await page.setViewportSize({ width, height: 932 })
+      expect(
+        await scanner.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth,
+        ),
+      ).toBe(true)
+      await expect(
+        scanner.getByRole('button', { name: 'URLを入力する', exact: true }),
+      ).toBeInViewport()
+      await page.screenshot({
+        path: `.test-data/portable-qr-scanner-${width}.png`,
+      })
+    }
+    await page.keyboard.press('Escape')
+    await expect(scanner).toHaveCount(0)
+    expect(await cameraStopped(page)).toBe(true)
+    await expect(await scanButton(page)).toBeFocused()
+    expect(page.url()).toBe(PORTABLE)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('QR camera refusal, late permission and background suspension keep URL registration available', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-qr-errors-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.evaluate(() => {
+      Reflect.set(globalThis, 'qrCameraCalls', 0)
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true,
+        value: async () => {
+          Reflect.set(
+            globalThis,
+            'qrCameraCalls',
+            Reflect.get(globalThis, 'qrCameraCalls') + 1,
+          )
+          throw new DOMException('denied', 'NotAllowedError')
+        },
+      })
+    })
+    const button = await scanButton(page)
+    await button.click()
+    const scanner = page.getByRole('dialog', {
+      name: 'QRコードを読み取る',
+      exact: true,
+    })
+    await expect(scanner.getByRole('alert')).toContainText('カメラの許可を確認')
+    expect(
+      await page.evaluate(() => Reflect.get(globalThis, 'qrCameraCalls')),
+    ).toBe(1)
+    await scanner
+      .getByRole('button', { name: 'もう一度試す', exact: true })
+      .click()
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(globalThis, 'qrCameraCalls')))
+      .toBe(2)
+    await scanner
+      .getByRole('button', { name: 'URLを入力する', exact: true })
+      .click()
+    await expect(page.getByLabel('初回登録用URL・接続用URL')).toBeFocused()
+    await expect(scanner).toHaveCount(0)
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true,
+        value: () =>
+          new Promise<MediaStream>((resolve) =>
+            Reflect.set(globalThis, 'qrResolvePermission', resolve),
+          ),
+      })
+    })
+    await button.click()
+    await expect(scanner.getByRole('status')).toContainText(
+      'カメラの開始を待っています',
+    )
+    await scanner
+      .getByRole('button', { name: 'QR読み取りを閉じる', exact: true })
+      .click()
+    await page.evaluate(() => {
+      const stream = document.createElement('canvas').captureStream()
+      Reflect.set(globalThis, 'qrLateTrack', stream.getVideoTracks()[0])
+      Reflect.get(globalThis, 'qrResolvePermission')(stream)
+    })
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (Reflect.get(globalThis, 'qrLateTrack') as MediaStreamTrack)
+              .readyState,
+        ),
+      )
+      .toBe('ended')
+    await expect(scanner).toHaveCount(0)
+    // An active camera stops in the background and requires an explicit resume.
+    await mockQRCamera(page, 'not a connection')
+    await button.click()
+    await expect(scanner.getByRole('alert')).toContainText(
+      '接続用QRコードではありません',
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+    await expect(scanner.getByRole('status')).toContainText(
+      'カメラを停止しました',
+    )
+    expect(await cameraStopped(page)).toBe(true)
+    expect(
+      await page.evaluate(() => Reflect.get(globalThis, 'qrCameraCalls')),
+    ).toBe(1)
+    await scanner
+      .getByRole('button', { name: 'カメラを再開', exact: true })
+      .click()
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(globalThis, 'qrCameraCalls')))
+      .toBe(2)
+    await expect(scanner.getByRole('alert')).toContainText(
+      '接続用QRコードではありません',
+    )
+    await scanner
+      .getByRole('button', { name: 'URLを入力する', exact: true })
+      .click()
+    expect(await cameraStopped(page)).toBe(true)
+    await page
+      .getByLabel('初回登録用URL・接続用URL')
+      .fill('https://192.168.11.3:52443/')
+    await expect(
+      page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
+    ).toBeEnabled()
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+async function qrPhotoInput(page: Page) {
+  await scanButton(page)
+  return page
+    .getByRole('dialog', { name: 'メニュー', exact: true })
+    .locator('.portable-photo-qr input')
+}
+
+test('QR photos read PNG screenshots and rotated JPEG photos without camera access, preserve registration and reject invalid images', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-qr-photos-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    let registrations = 0
+    await page.route('**/api/portable/connect', async (route) => {
+      registrations++
+      await route.abort()
+    })
+    await page.evaluate(() => {
+      Reflect.set(globalThis, 'qrPhotoCameraCalls', 0)
+      Reflect.set(globalThis, 'qrPhotoURLs', { created: 0, revoked: 0 })
+      const create = URL.createObjectURL.bind(URL)
+      const revoke = URL.revokeObjectURL.bind(URL)
+      URL.createObjectURL = (blob) => {
+        Reflect.get(globalThis, 'qrPhotoURLs').created++
+        return create(blob)
+      }
+      URL.revokeObjectURL = (url) => {
+        Reflect.get(globalThis, 'qrPhotoURLs').revoked++
+        revoke(url)
+      }
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true,
+        value: async () => {
+          Reflect.set(
+            globalThis,
+            'qrPhotoCameraCalls',
+            Reflect.get(globalThis, 'qrPhotoCameraCalls') + 1,
+          )
+          throw new DOMException(
+            'Camera must not be requested',
+            'NotAllowedError',
+          )
+        },
+      })
+    })
+    const connection = `https://192.168.11.3:52443/#pair=${'a'.repeat(64)}`
+    const png = {
+      name: 'PC-QR.png',
+      mimeType: 'image/png',
+      buffer: await QRCode.toBuffer(portableLaunchUrl(connection), {
+        width: 520,
+        margin: 4,
+      }),
+    }
+    const jpeg = {
+      name: 'PC-photo.jpg',
+      mimeType: 'image/jpeg',
+      buffer: await sharp({
+        create: {
+          width: 1600,
+          height: 1200,
+          channels: 3,
+          background: '#f1f1f1',
+        },
+      })
+        .composite([
+          {
+            input: await QRCode.toBuffer(connection, { width: 500, margin: 4 }),
+            left: 550,
+            top: 350,
+          },
+        ])
+        .rotate(90)
+        .jpeg({ quality: 95 })
+        .toBuffer(),
+    }
+    await qrPhotoInput(page)
+    await page.getByLabel('端末名', { exact: true }).fill('写真のiPhone')
+    for (const file of [png, png, jpeg]) {
+      const input = await qrPhotoInput(page)
+      await page.getByLabel('初回登録用URL・接続用URL').fill('')
+      await qrPhotoInput(page)
+      const chosen = page.waitForEvent('filechooser')
+      await page
+        .getByRole('button', { name: '写真から読み取る', exact: true })
+        .click()
+      await (await chosen).setFiles(file)
+      await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue(
+        connection,
+      )
+      await expect(page.getByLabel('端末名', { exact: true })).toBeFocused()
+      await expect(input).toHaveValue('')
+      await expect(page.getByLabel('端末名', { exact: true })).toHaveValue(
+        '写真のiPhone',
+      )
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const count = Reflect.get(globalThis, 'qrPhotoURLs')
+            return count.created === count.revoked
+          }),
+        )
+        .toBe(true)
+      expect(registrations).toBe(0)
+      expect(page.url()).toBe(PORTABLE)
+    }
+    expect(
+      await page.evaluate(() => Reflect.get(globalThis, 'qrPhotoCameraCalls')),
+    ).toBe(0)
+    const cases = [
+      {
+        file: {
+          name: 'blank.png',
+          mimeType: 'image/png',
+          buffer: await sharp({
+            create: { width: 80, height: 80, channels: 3, background: '#fff' },
+          })
+            .png()
+            .toBuffer(),
+        },
+        message: 'QRコードが見つかりません',
+      },
+      {
+        file: {
+          name: 'other-QR.png',
+          mimeType: 'image/png',
+          buffer: await QRCode.toBuffer('https://example.com/'),
+        },
+        message: '接続用QRコード',
+      },
+      {
+        file: {
+          name: 'damaged.png',
+          mimeType: 'image/png',
+          buffer: Buffer.from('not an image'),
+        },
+        message: '画像を開けませんでした',
+      },
+    ]
+    for (const { file, message } of cases) {
+      await (await qrPhotoInput(page)).setInputFiles(file)
+      await expect(
+        page.locator('.portable-photo-qr').getByRole('alert'),
+      ).toContainText(message)
+      await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue(
+        connection,
+      )
+      expect(registrations).toBe(0)
+    }
+    await page.setViewportSize({ width: 320, height: 932 })
+    await page
+      .getByRole('button', { name: '写真から読み取る', exact: true })
+      .scrollIntoViewIfNeeded()
+    const drawer = page.getByRole('dialog', { name: 'メニュー', exact: true })
+    expect(
+      await drawer.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true)
+    await page.screenshot({
+      path: '.test-data/portable-qr-photo-error-320.png',
+    })
+    const oversized = path.join(root, 'large-photo.png')
+    await writeFile(oversized, Buffer.alloc(20 * 1024 * 1024 + 1))
+    await (await qrPhotoInput(page)).setInputFiles(oversized)
+    await expect(
+      page.locator('.portable-photo-qr').getByRole('alert'),
+    ).toContainText('20MiB以下')
+    await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue(
+      connection,
+    )
+    await expect(
+      page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
+    ).toBeEnabled()
+    expect(await counts(page)).toEqual({ tracks: 0, media: 0 })
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('choosing a QR photo stops capture and cancelling or closing discards late image results', async () => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), 'dance-portable-qr-photo-cancel-'),
+  )
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    const connection = `https://192.168.11.3:52443/#pair=${'b'.repeat(64)}`
+    const file = {
+      name: 'PC-QR.png',
+      mimeType: 'image/png',
+      buffer: await QRCode.toBuffer(connection, { width: 520 }),
+    }
+    await mockQRCamera(page, 'not a connection')
+    await (await scanButton(page)).click()
+    const scanner = page.getByRole('dialog', {
+      name: 'QRコードを読み取る',
+      exact: true,
+    })
+    await expect(scanner.getByRole('alert')).toContainText(
+      '接続用QRコードではありません',
+    )
+    const chosen = page.waitForEvent('filechooser')
+    await scanner
+      .getByRole('button', { name: '写真から読み取る', exact: true })
+      .click()
+    expect(await cameraStopped(page)).toBe(true)
+    await (await chosen).setFiles(file)
+    await expect(scanner).toHaveCount(0)
+    await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue(
+      connection,
+    )
+    await expect(page.getByLabel('端末名', { exact: true })).toBeFocused()
+    expect(await cameraStopped(page)).toBe(true)
+    await page.evaluate(() => {
+      Reflect.set(
+        globalThis,
+        'qrOriginalImageDecode',
+        HTMLImageElement.prototype.decode,
+      )
+      HTMLImageElement.prototype.decode = () =>
+        new Promise<void>((resolve) =>
+          Reflect.set(globalThis, 'qrPhotoFinishDecode', resolve),
+        )
+    })
+    // The same simulated slow decoder exercises explicit cancel and menu close.
+    for (const close of [false, true]) {
+      await page.getByLabel('初回登録用URL・接続用URL').fill('')
+      await (await qrPhotoInput(page)).setInputFiles(file)
+      await expect(
+        page.getByRole('status').filter({ hasText: '写真を読み取り中' }),
+      ).toBeVisible()
+      await expect(
+        page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
+      ).toBeDisabled()
+      if (close) await closeMenu(page)
+      else
+        await page
+          .getByRole('button', { name: '読み取りを中止', exact: true })
+          .click()
+      await page.evaluate(() =>
+        Reflect.get(globalThis, 'qrPhotoFinishDecode')(),
+      )
+      if (close)
+        await expect(
+          page.getByRole('dialog', { name: 'メニュー', exact: true }),
+        ).toHaveCount(0)
+      await qrPhotoInput(page)
+      await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue('')
+      await expect(
+        page.getByRole('button', { name: '写真から読み取る', exact: true }),
+      ).toBeEnabled()
+    }
+    await page.evaluate(() => {
+      HTMLImageElement.prototype.decode = Reflect.get(
+        globalThis,
+        'qrOriginalImageDecode',
+      )
+    })
+    await (await qrPhotoInput(page)).setInputFiles(file)
+    await expect(page.getByLabel('初回登録用URL・接続用URL')).toHaveValue(
+      connection,
+    )
+    expect(page.url()).toBe(PORTABLE)
   } finally {
     await app.close()
     await stopServer(host)

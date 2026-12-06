@@ -93,3 +93,36 @@ export function readPortableLaunch(hash: string) {
   const { base, invitation } = parsePortableConnection(params.get('pc')!)
   return `${base}/${invitation ? `#pair=${invitation}` : ''}`
 }
+
+// Accept either the PC's LAN link or the official PWA QR wrapper. Never
+// navigate to a scanned URL or trust a connection embedded by another site.
+export function normalizePortableRegistration(input: string): string {
+  try {
+    if (input.length > 8192) throw new Error('oversized')
+    const url = new URL(input.trim())
+    const app = new URL(PORTABLE_APP_URL)
+    if (
+      url.origin === app.origin &&
+      url.pathname === app.pathname &&
+      !url.search &&
+      !url.username &&
+      !url.password
+    ) {
+      const connection = readPortableLaunch(url.hash)
+      if (!connection) throw new Error('missing connection')
+      return connection
+    }
+    const params = new URLSearchParams(url.hash.slice(1))
+    if (
+      [...params.keys()].some((key) => key !== 'pair') ||
+      params.getAll('pair').length > 1
+    )
+      throw new Error('invalid fragment')
+    const { base, invitation } = parsePortableConnection(input)
+    return `${base}/${invitation ? `#pair=${invitation}` : ''}`
+  } catch {
+    throw new Error(
+      'PCの「端末接続」で表示した接続用QRコード、または初回登録用URLを使用してください。',
+    )
+  }
+}

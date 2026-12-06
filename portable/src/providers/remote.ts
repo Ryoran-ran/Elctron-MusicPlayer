@@ -1,5 +1,6 @@
 import {
   parsePortableConnection,
+  normalizePortableRegistration,
   portableAudioSchema,
   PORTABLE_MAX_BYTES,
 } from '../../../shared/portable'
@@ -139,7 +140,9 @@ export class RemoteProvider implements MusicClient {
       : 'PCへ接続できませんでした。同じWi-Fi・PC側の音源保存の許可・ブラウザーのLAN権限を確認してください。HTTPS接続ではPCの証明書をこの端末が信頼している必要があります。'
   }
   async register(input: string, name: string) {
-    const { base, invitation } = parsePortableConnection(input)
+    const { base, invitation } = parsePortableConnection(
+      normalizePortableRegistration(input),
+    )
     if (!invitation) {
       const saved = (await pairs()).find((pair) => pair.base === base)
       if (!saved) throw new Error('初回登録用URLを入力してください。')
