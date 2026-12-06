@@ -97,9 +97,16 @@ export class RemoteProvider implements MusicClient {
     }
     return options
   }
-  private async json<T>(path: string, data?: unknown): Promise<T> {
+  private async json<T>(
+    path: string,
+    data?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     if (!this.pair) throw new Error('PCを登録してください。')
     const controller = new AbortController()
+    const abort = () => controller.abort()
+    signal?.throwIfAborted()
+    signal?.addEventListener('abort', abort, { once: true })
     const timer = setTimeout(() => controller.abort(), 12000)
     try {
       const response = await fetch(
@@ -129,6 +136,7 @@ export class RemoteProvider implements MusicClient {
       return value as T
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
     }
   }
   private connectionMessage(error: unknown, base: string) {
@@ -373,7 +381,9 @@ export class RemoteProvider implements MusicClient {
     trackId: number,
     signal: AbortSignal,
     progress: (value: string) => void,
+    options: { confirm?: boolean } = {},
   ) {
+    signal.throwIfAborted()
     if (!Number.isSafeInteger(trackId) || trackId <= 0)
       throw new Error('曲を選択してください。')
     const pair = this.pair
@@ -381,11 +391,17 @@ export class RemoteProvider implements MusicClient {
       throw new Error('PCへ接続してください。')
     progress('音源と容量を確認中')
     const metadata = portableAudioSchema.parse(
-      await this.json(`/api/portable/audio/${trackId}/metadata`),
+      await this.json(
+        `/api/portable/audio/${trackId}/metadata`,
+        undefined,
+        signal,
+      ),
     )
+    signal.throwIfAborted()
     if (metadata.hostId !== pair.hostId)
       throw new Error('PCの識別情報が変わりました。登録し直してください。')
     if (
+      options.confirm !== false &&
       !window.confirm(
         `「${metadata.track.title}」1曲・約${(metadata.bytes / 1024 / 1024).toFixed(1)}MiBを端末へ保存しますか？`,
       )
@@ -446,6 +462,7 @@ export class RemoteProvider implements MusicClient {
         album: metadata.album.title,
         mime: metadata.mime,
         metadata,
+        albumTrackCount: album?.tracks.length,
         cover,
       },
       metadata.hash,

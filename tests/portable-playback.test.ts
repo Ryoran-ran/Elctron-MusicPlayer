@@ -157,6 +157,57 @@ test('local settings work before selection, preserve pitch and speed across trac
   assert.equal(audio.paused, true)
 })
 
+test('local music declares a playback audio session only when starting output', async (t) => {
+  const old = Object.getOwnPropertyDescriptor(navigator, 'audioSession')
+  const session = { type: 'auto' }
+  Object.defineProperty(navigator, 'audioSession', {
+    configurable: true,
+    value: session,
+  })
+  t.after(() => {
+    if (old) Object.defineProperty(navigator, 'audioSession', old)
+    else Reflect.deleteProperty(navigator, 'audioSession')
+  })
+  const { player, audio } = setup(t)
+  await player.select(tracks[0], context)
+  assert.equal(session.type, 'auto')
+  assert.equal(audio.plays, 0)
+  await player.command({ type: 'toggle' })
+  assert.equal(session.type, 'playback')
+  assert.equal(audio.paused, false)
+  player.stop()
+  assert.equal(audio.paused, true)
+})
+
+test('an unavailable audio session type does not block music or restart paused playback', async (t) => {
+  const old = Object.getOwnPropertyDescriptor(navigator, 'audioSession')
+  let attempts = 0
+  Object.defineProperty(navigator, 'audioSession', {
+    configurable: true,
+    value: {
+      get type() {
+        return 'auto'
+      },
+      set type(_type: string) {
+        attempts++
+        throw new Error('Audio session type is unavailable')
+      },
+    },
+  })
+  t.after(() => {
+    if (old) Object.defineProperty(navigator, 'audioSession', old)
+    else Reflect.deleteProperty(navigator, 'audioSession')
+  })
+  const { player, audio } = setup(t)
+  await player.select(tracks[0], context, null, true)
+  assert.ok(attempts > 0)
+  assert.equal(audio.paused, false)
+  assert.equal(audio.plays, 1)
+  await player.command({ type: 'toggle' })
+  assert.equal(audio.paused, true)
+  assert.equal(audio.plays, 1)
+})
+
 test('local volume uses an audio gain stage even when the media element ignores volume changes', async (t) => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext')
   const gain = { gain: { value: 1 }, connect() {} }

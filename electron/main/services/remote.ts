@@ -133,6 +133,7 @@ export class RemoteServer {
       addresses?: typeof localAddresses
       audioPath?: (id: number, token: string) => Promise<string>
       tls?: { cert: Buffer; key: Buffer }
+      previewOrigin?: () => string | null
     },
   ) {
     this.store = new RemoteDeviceStore(options.storagePath)
@@ -262,6 +263,12 @@ export class RemoteServer {
       enabled: this.enabled,
     }
   }
+  private portableOrigin(origin: string) {
+    return (
+      (PORTABLE_ORIGINS as readonly string[]).includes(origin) ||
+      origin === this.options.previewOrigin?.()
+    )
+  }
   private authorized(request: IncomingMessage) {
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(
       request.headers.authorization ?? '',
@@ -270,7 +277,7 @@ export class RemoteServer {
       !!request.headers.origin &&
       request.headers.origin !==
         `${this.options.tls ? 'https' : 'http'}://${request.headers.host}` &&
-      (PORTABLE_ORIGINS as readonly string[]).includes(request.headers.origin)
+      this.portableOrigin(request.headers.origin)
     if ((bearer || portable) && (!this.portableEnabled || !portable))
       throw new HttpError(403, 'PCでPWAの技術検証を許可してください。')
     const token = portable
@@ -541,7 +548,7 @@ export class RemoteServer {
     const portable =
       !!origin &&
       origin !== `${protocol}://${host}` &&
-      (PORTABLE_ORIGINS as readonly string[]).includes(origin) &&
+      this.portableOrigin(origin) &&
       this.portableEnabled &&
       this.enabled
     if (origin && origin !== `${protocol}://${host}` && !portable)

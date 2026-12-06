@@ -84,6 +84,9 @@ export interface AppState {
 }
 
 export interface LibraryApi {
+  openPortablePreview(
+    viewport: import('./preview').PreviewViewport,
+  ): Promise<void>
   getUpdateInfo(): Promise<UpdateInfo>
   checkForUpdates(): Promise<UpdateResult>
   openReleasePage(): Promise<void>

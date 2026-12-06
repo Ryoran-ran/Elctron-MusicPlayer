@@ -10,6 +10,7 @@ import { RemoteServer } from './services/remote'
 import { RemoteCertificateService } from './services/remote-certificate'
 import { HistoryStore } from './services/history'
 import { PC_ACTOR } from '../../shared/history'
+import { PortablePreview } from './services/portable-preview'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const certificateDirectory = path.resolve(directory, '../../.remote-https')
@@ -43,10 +44,15 @@ const library = new LibraryService()
 let window: BrowserWindow | null = null
 let preferences: PreferenceStore
 let quitting = false
+const portablePreview = new PortablePreview(
+  path.join(directory, '../portable'),
+  app.getPath('userData'),
+)
 const history = new HistoryStore(
   path.join(app.getPath('userData'), 'history.sqlite'),
 )
 const remote = new RemoteServer({
+  previewOrigin: () => portablePreview.activeOrigin,
   staticRoot: path.join(directory, '../renderer'),
   storagePath: path.join(app.getPath('userData'), 'remote-devices.json'),
   library: () => library.snapshot(),
@@ -149,6 +155,7 @@ function createWindow(): void {
     remote,
     history,
     remoteCertificate,
+    (viewport) => portablePreview.open(viewport, current),
   )
   const captureWindowSize = () => {
     if (!current.isMaximized() && !current.isFullScreen()) {
@@ -162,6 +169,7 @@ function createWindow(): void {
     if (!quitting) void preferences.save().catch(console.error)
   })
   current.on('closed', () => {
+    void portablePreview.close()
     remote.resetHost()
     window = null
   })
@@ -198,6 +206,7 @@ app.on('before-quit', (event) => {
     .then(() => library.stopImport())
     .then(() => library.stopBackup())
     .then(() => remote.close())
+    .then(() => portablePreview.close())
     .then(() => history.flush())
     .finally(() => {
       history.record({

@@ -1,0 +1,93 @@
+.settings-dialog {
+  width: min(680px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  color: #252939;
+  overflow: auto;
+}
+.settings-dialog::backdrop {
+  background: #25293988;
+}
+.settings-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.settings-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 24px 0;
+}
+.settings-choices button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: white;
+  color: #62567c;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.settings-choices button:hover:enabled {
+  border-color: var(--accent);
+  background: #f5f2ff;
+}
+.settings-choices button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.settings-choices span {
+  display: grid;
+  gap: 7px;
+}
+.settings-choices strong {
+  color: #252939;
+  font-size: 16px;
+}
+.settings-choices small,
+.settings-preview p,
+.settings-preview > small {
+  color: var(--muted);
+  line-height: 1.7;
+}
+.settings-preview {
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+.settings-preview h3 {
+  font-size: 17px;
+  margin-bottom: 8px;
+}
+.settings-preview p {
+  margin: 8px 0 18px;
+}
+.settings-preview > div {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.settings-preview label {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+}
+.settings-preview select {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: white;
+  padding: 10px;
+  color: #252939;
+  font: inherit;
+}
+.settings-preview .button {
+  min-height: 44px;
+  padding: 12px 18px;
+}
