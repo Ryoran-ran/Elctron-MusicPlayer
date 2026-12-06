@@ -6,6 +6,7 @@ import type {
 } from '../../../src/remote/client'
 import { LocalClient } from './local-client'
 import { RemoteProvider } from './remote'
+import { SavedArtworkSync } from './saved-artwork'
 import { getSetting, setSetting } from '../storage/library'
 import { moveQueueEntry, reorderQueueEntry } from '../../../shared/queue'
 import type { LocalPlaybackContext } from './local'
@@ -76,11 +77,13 @@ export class PortableClient implements MusicClient {
   private state: MusicSnapshot
   private listeners = new Set<() => void>()
   private unsubscribers: (() => void)[]
+  private artwork: SavedArtworkSync
   constructor(
     readonly remote: RemoteProvider,
     readonly local: LocalClient,
   ) {
     this.state = this.makeSnapshot()
+    this.artwork = new SavedArtworkSync(remote, local)
     this.unsubscribers = [
       remote.subscribe(this.publish),
       local.subscribe(this.publish),
@@ -305,6 +308,7 @@ export class PortableClient implements MusicClient {
     }
   }
   private publish = () => {
+    this.artwork.request()
     this.state = this.makeSnapshot()
     for (const listener of this.listeners) listener()
   }
@@ -735,6 +739,7 @@ export class PortableClient implements MusicClient {
       : this.local.reconnect()
   }
   dispose() {
+    this.artwork.dispose()
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.listeners.clear()
   }

@@ -1324,6 +1324,239 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
   }
 })
 
+test('saved album jackets follow later PC images and adjustments, survive offline restart and retain audio on failed image transfers', async () => {
+  test.setTimeout(90000)
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-artwork-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  let releaseImages = () => {}
+  try {
+    const pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '音源を追加', exact: true }),
+    ).toBeEnabled()
+    const source = path.join(root, 'Jackets')
+    await mkdir(source)
+    for (const title of ['One', 'Two']) {
+      const audio = silence()
+      audio[100] = title.length
+      await writeFile(path.join(source, `${title}.wav`), audio)
+    }
+    await app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = (async () => ({
+        canceled: false,
+        filePaths: [folder],
+      })) as typeof dialog.showOpenDialog
+    }, source)
+    await pc.getByRole('button', { name: '音源を追加', exact: true }).click()
+    await pc
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    const url = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      const status = await window.libraryApi.setPortableRemoteEnabled(true)
+      return status.connections[0].url
+    })
+    const link = new URL(url)
+    link.hostname = '127.0.0.1'
+    const page = await portable(app)
+    await menu(page)
+    await page.locator('summary', { hasText: '接続設定' }).click()
+    await page.getByLabel('初回登録用URL・接続用URL').fill(link.href)
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await closeMenu(page)
+    await page.getByRole('button', { name: 'Jackets 2曲', exact: true }).click()
+    await downloadAlbum(page, 'Jackets')
+    await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
+    // Read persisted jacket information separately from the connected PC view.
+    const saved = () =>
+      page.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((resolve) => {
+          const req = indexedDB.open('dance-portable', 1)
+          req.onsuccess = () => resolve(req.result)
+        })
+        const tx = db.transaction(['tracks', 'media'])
+        const req = tx.objectStore('tracks').getAll()
+        const tracks = await new Promise<
+          import('../../portable/src/storage/library').SavedTrack[]
+        >((resolve) => {
+          req.onsuccess = () => resolve(req.result)
+        })
+        const media = tx.objectStore('media').getAll()
+        const blobs = await new Promise<{ hash: string; blob: Blob }[]>(
+          (resolve) => {
+            media.onsuccess = () => resolve(media.result)
+          },
+        )
+        db.close()
+        const hash = async (blob: Blob) =>
+          [
+            ...new Uint8Array(
+              await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()),
+            ),
+          ]
+            .map((n) => n.toString(16).padStart(2, '0'))
+            .join('')
+        return {
+          tracks: await Promise.all(
+            tracks.map(async (track) => ({
+              key: track.key,
+              hash: track.hash,
+              savedAt: track.savedAt,
+              source: track.coverSource ?? null,
+              cover: track.cover ? await hash(track.cover) : null,
+              adjustment: track.metadata?.album.coverAdjustment,
+            })),
+          ),
+          media: await Promise.all(
+            blobs.map(async (entry) => ({
+              hash: entry.hash,
+              actual: await hash(entry.blob),
+            })),
+          ),
+        }
+      })
+    const initial = await saved()
+    expect(initial.tracks.every((track) => !track.cover)).toBe(true)
+    let audioRequests = 0
+    page.on('request', (request) => {
+      if (/\/api\/portable\/audio\/\d+(?:\?|$)/.test(request.url()))
+        audioRequests++
+    })
+    const setImage = async (color: string) => {
+      const bytes = await sharp({
+        create: { width: 80, height: 120, channels: 3, background: color },
+      })
+        .png()
+        .toBuffer()
+      await pc.evaluate(
+        async (bytes) => {
+          const album = (await window.libraryApi.initialize()).library!
+            .albums[0]
+          await window.libraryApi.importCover(
+            album.id,
+            new Uint8Array(bytes).buffer,
+          )
+        },
+        [...bytes],
+      )
+    }
+    await page.getByRole('button', { name: 'One Jackets', exact: true }).click()
+    await expect.poll(() => paused(page)).toBe(false)
+    const audioSource = await page.locator('audio').getAttribute('src')
+    await setImage('#6d5bd0')
+    await expect
+      .poll(
+        async () =>
+          (await saved()).tracks.filter((track) => track.cover && track.source)
+            .length,
+      )
+      .toBe(2)
+    const first = await saved()
+    expect(first.tracks[0].cover).toBe(first.tracks[1].cover)
+    await pc.evaluate(async () => {
+      const album = (await window.libraryApi.initialize()).library!.albums[0]
+      await window.libraryApi.adjustCover(
+        album.id,
+        { x: 25, y: 65, zoom: 1.4, rotation: 12 },
+        album.coverPath!,
+      )
+    })
+    await expect
+      .poll(async () =>
+        (await saved()).tracks.map((track) => track.adjustment?.rotation),
+      )
+      .toEqual([12, 12])
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    expect(await paused(page)).toBe(false)
+    let failedImages = 0
+    page.on('requestfailed', (request) => {
+      if (new URL(request.url()).pathname.startsWith('/api/cover/'))
+        failedImages++
+    })
+    await page.route('**/api/cover/**', (route) => route.abort())
+    await setImage('#dd5533')
+    await expect.poll(() => failedImages).toBeGreaterThan(0)
+    await expect
+      .poll(async () => (await saved()).tracks.map((track) => track.cover))
+      .toEqual(first.tracks.map((track) => track.cover))
+    await page.route('**/api/**', (route) => route.abort())
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(page.locator('.remote-network')).toContainText('PC未接続')
+    await page.reload()
+    await page.getByRole('button', { name: 'Jackets 2曲', exact: true }).click()
+    await expect(
+      page
+        .getByRole('img', { name: 'Jackets のジャケット', exact: true })
+        .first(),
+    ).toBeVisible()
+    expect((await saved()).tracks.map((track) => track.cover)).toEqual(
+      first.tracks.map((track) => track.cover),
+    )
+    await page.unroute('**/api/**')
+    await page.unroute('**/api/cover/**')
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect
+      .poll(async () => (await saved()).tracks[0].cover)
+      .not.toBe(first.tracks[0].cover)
+    const latest = await saved()
+    expect(latest.media).toEqual(initial.media)
+    expect(
+      latest.tracks.map(({ key, hash, savedAt }) => ({ key, hash, savedAt })),
+    ).toEqual(
+      initial.tracks.map(({ key, hash, savedAt }) => ({ key, hash, savedAt })),
+    )
+    expect(audioRequests).toBe(0)
+    await page.route('**/api/**', (route) => route.abort())
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await page.reload()
+    expect((await saved()).tracks.map((track) => track.cover)).toEqual(
+      latest.tracks.map((track) => track.cover),
+    )
+    // A late jacket response must not resurrect songs deleted while fetching.
+    await page.unroute('**/api/**')
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await page.getByRole('button', { name: 'Jackets 2曲', exact: true }).click()
+    const gate = new Promise<void>((resolve) => {
+      releaseImages = resolve
+    })
+    let pendingImages = 0
+    await page.route('**/api/cover/**', async (route) => {
+      pendingImages++
+      await gate
+      await route.continue().catch(() => {})
+      pendingImages--
+    })
+    await setImage('#337755')
+    await expect.poll(() => pendingImages).toBeGreaterThan(0)
+    await (
+      await albumMenu(page, 'Jackets')
+    )
+      .getByRole('button', {
+        name: 'Jacketsの保存曲を端末内から一括削除',
+        exact: true,
+      })
+      .click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
+    releaseImages()
+    await expect.poll(() => pendingImages).toBe(0)
+    await page.reload()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
+  } finally {
+    releaseImages()
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('one PWA controls PC audio, downloads and verifies a track, switches safely and preserves local audio on a corrupt transfer', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-bridge-'))
   const host = await server()
