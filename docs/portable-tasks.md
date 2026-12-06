@@ -2,7 +2,14 @@
 
 2026-12-06。要求原文: [仕様書](portable-specification.md)。設計・通信候補・実機手順: [実装計画](portable-implementation-plan.md)。チェックは実装済みと実機検証済みを分離する。
 
-現在のバージョン: PC版0.1.2、PWA0.0.3。公開前に番号と更新履歴を更新し、PC版のManifestとLockfileを同期した。
+現在のソースのバージョン: PC版0.1.3、PWA0.0.4。PC版のManifestとLockfileを同期し、両方の更新内容を`CHANGELOG.md`へまとめた。以下の過去の記録にある番号・公開状況は、それぞれの作業時点のもの。
+
+## バージョン更新（ローカル変更・2026-12-06）
+
+- PC版0.1.2 → 0.1.3、PWA0.0.3 → 0.0.4へ更新。画面・配布ファイル・Service Workerのバージョンは各Manifestを参照する。
+- PC版は`main`へのマージ後に未作成のタグとRelease下書きを自動作成する既存ワークフローを使用。PWAは「Portable PWA preview」の`deploy`指定による別公開を維持する。
+- 更新後の`release:check`、型チェック・Lint、PC版／PWAビルド、変更ファイルの整形確認が成功。ロジック102件と操作テスト72件がすべて成功し、PWAのService Workerに0.0.4が含まれることも確認した。DMG／ZIPの作成と実機での入れ替え確認はこの作業では行っていない。
+- この作業ではコミット・push・タグ作成・Release公開・GitHub Pages更新は実施していない。新機能のiPhone／iPad／Android実機確認は引き続き必要。
 
 ## iPhoneから接続できない事象の対応（ローカル変更・2026-12-06）
 
