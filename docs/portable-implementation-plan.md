@@ -11,7 +11,7 @@
 - 再利用: shared/remoteの型・再生命令・再生状態スキーマ、shared/playbackの速度正規化と5秒移動、AppIcon/SeekIcon、既存PCの操作権・接続解除・端末管理。
 - UI統合: Phase 2で画面を`src/remote/RemoteApp.tsx`へ抽出済み。既存のリモコン入口とPWAから同じ一覧・プレーヤーを使用し、接続と再生処理はMusicClientアダプターへ分離した。初期の検証用画面は置き換え、二重管理しない。
 
-独立した`portable/`にReact/TypeScriptの技術検証用エントリーを配置する。PC版ビルドとPWA版ビルド・バージョンを分離する。`portable/package.json`の0.0.2はPhase 2検証版の番号で、PCの0.1.1とは独立。依存パッケージは既存ルートのものを再利用し、新規の有料サービス・ライブラリは導入しない。
+独立した`portable/`にReact/TypeScriptの技術検証用エントリーを配置する。PC版ビルドとPWA版ビルド・バージョンを分離する。`portable/package.json`の0.0.3はPhase 2検証版の番号で、PCの0.1.2とは独立。依存パッケージは既存ルートのものを再利用し、新規の有料サービス・ライブラリは導入しない。
 
 ## Phase 1 実装範囲
 

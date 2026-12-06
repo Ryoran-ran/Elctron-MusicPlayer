@@ -2,6 +2,8 @@
 
 2026-12-06。要求原文: [仕様書](portable-specification.md)。設計・通信候補・実機手順: [実装計画](portable-implementation-plan.md)。チェックは実装済みと実機検証済みを分離する。
 
+現在のバージョン: PC版0.1.2、PWA0.0.3。公開前に番号と更新履歴を更新し、PC版のManifestとLockfileを同期した。
+
 ## Phase 1 実装
 
 - [x] 既存README・仕様・実装計画・リモコン認証・再生処理・テストを調査
