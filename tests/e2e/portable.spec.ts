@@ -698,6 +698,7 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
       return details
     }
     const url = page.getByLabel('初回登録用URL・接続用URL')
+    const initialURL = page.getByLabel('保存した初回登録用URL', { exact: true })
     const name = page.getByLabel('端末名', { exact: true })
     const wrapper = portableLaunchUrl(connection.href)
     await settings()
@@ -738,6 +739,12 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
       'PC接続中',
     )
     await expect(url).toHaveValue(connection.origin)
+    await expect(initialURL).toHaveValue(wrapper)
+    let registrations = 0
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/portable/connect')
+        registrations++
+    })
     await expect(
       page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
     ).toBeEnabled()
@@ -748,6 +755,49 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
     )
     await settings()
     await expect(url).toHaveValue(connection.origin)
+    await expect(initialURL).toHaveValue(wrapper)
+    // Reusing a consumed QR must reconnect with the saved credential, without
+    // consuming another invitation or creating another registered device.
+    await url.fill(wrapper)
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
+    ).toBeEnabled()
+    await expect(url).toHaveValue(connection.origin)
+    await expect(initialURL).toHaveValue(wrapper)
+    expect(registrations).toBe(0)
+    expect(
+      (await pc.evaluate(() => window.libraryApi.getRemoteStatus())).devices,
+    ).toHaveLength(1)
+    // Recover the selected PC from its stored connection URL when older saved
+    // settings lack the selection key; the registered credential stays intact.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open('dance-portable', 1)
+          req.onerror = () => reject(req.error)
+          req.onsuccess = () => {
+            const tx = req.result.transaction('settings', 'readwrite')
+            tx.objectStore('settings').delete('pc')
+            tx.oncomplete = () => {
+              req.result.close()
+              resolve()
+            }
+            tx.onabort = () => reject(tx.error)
+          }
+        }),
+    )
+    await page.reload()
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await settings()
+    await expect(url).toHaveValue(connection.origin)
+    await expect(initialURL).toHaveValue(wrapper)
+    expect(registrations).toBe(0)
     await page.evaluate(() =>
       localStorage.removeItem('dance-portable-connection-v1'),
     )
@@ -758,6 +808,29 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
     )
     await settings()
     await expect(url).toHaveValue(connection.origin)
+    // A PC-side revoked registration can still be replaced using a fresh QR.
+    const fresh = new URL(
+      await pc.evaluate(async () => {
+        const status = await window.libraryApi.getRemoteStatus()
+        await window.libraryApi.forgetRemoteDevice(status.devices[0].id)
+        return (await window.libraryApi.startRemote()).connections[0].url
+      }),
+    )
+    fresh.hostname = '127.0.0.1'
+    const freshWrapper = portableLaunchUrl(fresh.href)
+    await url.fill(freshWrapper)
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await expect(
+      page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
+    ).toBeEnabled()
+    await expect(initialURL).toHaveValue(freshWrapper)
+    expect(registrations).toBe(1)
     await closeMenu(page)
     const pcMode = page.getByRole('button', { name: 'PCで再生', exact: true })
     await pcMode.click()

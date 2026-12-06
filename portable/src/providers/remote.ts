@@ -151,12 +151,18 @@ export class RemoteProvider implements MusicClient {
     const { base, invitation } = parsePortableConnection(
       normalizePortableRegistration(input),
     )
-    if (!invitation) {
-      const saved = (await pairs()).find((pair) => pair.base === base)
-      if (!saved) throw new Error('初回登録用URLを入力してください。')
+    const saved = (await pairs()).find((pair) => pair.base === base)
+    if (saved) {
       await this.connect(saved)
-      return
+      // An old QR invitation may already be consumed. Reuse the registered
+      // credential first; only an explicit fresh invitation can replace a
+      // registration rejected by the PC. Network failures must not re-register.
+      if (this.state.phase !== 'revoked' || !invitation) return
     }
+    if (!invitation)
+      throw new Error(
+        'この接続先の登録情報がありません。PCの初回登録用QRコードを読み取ってください。',
+      )
     const temporary: SavedPair = { base, token: '', hostId: '', name }
     this.disconnect()
     this.pair = temporary

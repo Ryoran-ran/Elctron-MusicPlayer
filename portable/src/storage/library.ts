@@ -141,9 +141,13 @@ export async function pairs(): Promise<SavedPair[]> {
   )
 }
 export async function savePair(pair: SavedPair) {
-  const tx = (await openLibrary()).transaction('pairs', 'readwrite')
+  const tx = (await openLibrary()).transaction(
+    ['pairs', 'settings'],
+    'readwrite',
+  )
   const done = complete(tx)
   tx.objectStore('pairs').put(pair)
+  tx.objectStore('settings').put({ key: 'pc', value: pair.base })
   await done
 }
 export async function forgetPair(base: string) {

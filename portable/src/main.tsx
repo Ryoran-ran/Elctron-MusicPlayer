@@ -86,6 +86,9 @@ function App() {
     launch.connection ?? storedConnection?.url ?? '',
   )
   const [name, setName] = useState(storedConnection?.name || '持ち出し端末')
+  const [registrationConnection, setRegistrationConnection] = useState(
+    storedConnection?.registrationUrl ?? '',
+  )
   const nameRef = useRef(name)
   const [connectionSettingsOpen, setConnectionSettingsOpen] = useState(
     !!launch.connection || !!launch.error,
@@ -141,7 +144,8 @@ function App() {
   const rememberConnection = useCallback(
     (url: string, deviceName: string) => {
       try {
-        saveConnectionPreferences(url, deviceName)
+        const saved = saveConnectionPreferences(url, deviceName)
+        setRegistrationConnection(saved.registrationUrl ?? '')
       } catch {
         reportError(
           '接続情報を端末に保存できませんでした。ブラウザーの保存設定を確認してください。',
@@ -300,14 +304,20 @@ function App() {
       }
       const saved = await pairs()
       const base = await getSetting<string>('pc')
-      const pair = saved.find((pair) => pair.base === base)
+      const preferredBase = launch.connection
+        ? connectionBase(launch.connection)
+        : (base ?? connectionBase(storedConnection?.url ?? ''))
+      const pair = saved.find((pair) => pair.base === preferredBase)
       if (active && pair && !launch.connection && !storedConnection) {
         setConnection(pair.base)
         setName(pair.name)
         nameRef.current = pair.name
         rememberConnection(pair.base, pair.name)
       }
-      if (active && pair && !launch.connection) void remote.connect(pair)
+      if (active && pair) {
+        if (base !== pair.base) await setSetting('pc', pair.base)
+        if (active) void remote.connect(pair)
+      }
       if (active) setInitialized(true)
     })().catch((error) => {
       if (active) {
@@ -961,7 +971,7 @@ function App() {
                           await remote.register(connection, name)
                           if (remote.snapshot().connected)
                             notify('PCに接続しました。', 'success')
-                          if (remote.pair) {
+                          if (remote.pair && remote.snapshot().connected) {
                             setConnection(remote.pair.base)
                             rememberConnection(remote.pair.base, name)
                           }
@@ -1005,8 +1015,19 @@ function App() {
                         required
                       />
                     </label>
+                    {registrationConnection && (
+                      <label>
+                        保存した初回登録用URL
+                        <input
+                          value={registrationConnection}
+                          readOnly
+                          spellCheck={false}
+                          autoComplete="off"
+                        />
+                      </label>
+                    )}
                     <p className="portable-connection-hint">
-                      URLと端末名はこの端末に保存します。登録後は再接続用URLを保持します。
+                      初回登録用URLと再接続用URL、端末名を別々に保存します。通常は登録済みの情報で再接続します。初回登録用URLが使用済みの場合、再登録には新しいQRコードが必要です。
                     </p>
                     <button
                       disabled={busy || !initialized || !!download || photoBusy}
@@ -1030,6 +1051,7 @@ function App() {
                         return
                       try {
                         clearConnectionURL(name)
+                        setRegistrationConnection('')
                         setConnection('')
                         setConnectionError(null)
                       } catch {
@@ -1081,8 +1103,10 @@ function App() {
                               connectionBase(
                                 readConnectionPreferences()?.url ?? '',
                               ) === pair.base
-                            )
+                            ) {
                               clearConnectionURL(name)
+                              setRegistrationConnection('')
+                            }
                             if (connectionBase(connection) === pair.base) {
                               setConnection('')
                             }
