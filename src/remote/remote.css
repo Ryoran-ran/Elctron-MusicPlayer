@@ -307,6 +307,23 @@ select {
   color: #9b91aa;
   font-size: 11px;
 }
+.remote-card-text > .remote-album-save-status,
+.remote-album-heading div > .remote-album-save-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.remote-album-save-status svg {
+  flex-shrink: 0;
+}
+.remote-card-text > .remote-album-save-status[data-save-state='complete'],
+.remote-album-heading
+  div
+  > .remote-album-save-status[data-save-state='complete'] {
+  color: var(--accent);
+}
 .remote-cover {
   position: relative;
   display: block;
@@ -390,20 +407,15 @@ select {
 .remote-album-heading > div {
   min-width: 0;
 }
-.remote-album-download {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-height: 44px;
-  margin-top: 10px;
-  padding: 8px 12px;
-  color: var(--accent);
-  text-align: left;
-  font-size: 12px;
+.remote-album-description {
+  flex: 1;
 }
-.remote-album-download svg {
-  flex-shrink: 0;
+.remote-album-actions {
+  align-self: flex-start;
+}
+.remote-album-actions .remote-track-menu {
+  top: calc(100% + 5px);
+  bottom: auto;
 }
 .remote-album-heading small {
   color: #a08cbc;

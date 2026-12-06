@@ -21,6 +21,10 @@ export interface MusicSnapshot {
   session: RemoteSession | null
   error: string | null
 }
+export interface AlbumSaveStatus {
+  saved: number
+  total: number | null
+}
 export interface MusicClient {
   readonly target: 'remote' | 'local'
   readonly coverVersion?: number
@@ -34,6 +38,7 @@ export interface MusicClient {
   release(expectedControlId?: string | null): Promise<RemoteSession>
   reconnect(): Promise<void>
   loadCover?: (source: string, signal: AbortSignal) => Promise<Blob>
+  albumSaveStatus?: (albumId: number) => AlbumSaveStatus | undefined
 }
 export class ApiError extends Error {
   constructor(

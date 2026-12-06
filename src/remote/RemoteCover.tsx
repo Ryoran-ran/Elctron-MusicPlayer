@@ -23,7 +23,7 @@ export function RemoteCover({
     url: string
   } | null>(null)
   useEffect(() => {
-    if (!source || !loader) return
+    if (!source || !loader || source.startsWith('blob:')) return
     setFailed(null)
     const controller = new AbortController()
     let url: string | null = null
@@ -41,11 +41,12 @@ export function RemoteCover({
       if (url) URL.revokeObjectURL(url)
     }
   }, [source, loader])
-  const imageSource = loader
-    ? resolved && resolved.source === source
-      ? resolved.url
-      : null
-    : source
+  const imageSource =
+    loader && !source?.startsWith('blob:')
+      ? resolved && resolved.source === source
+        ? resolved.url
+        : null
+      : source
   return (
     <span className={`remote-cover ${className}`}>
       {source && imageSource && source !== failed ? (

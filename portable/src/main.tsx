@@ -14,7 +14,7 @@ import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
 import { readPortableLaunch } from '../../shared/portable'
 import {
-  deleteTrack,
+  deleteTracks,
   forgetPair,
   getSetting,
   importFile,
@@ -443,20 +443,42 @@ function App() {
         setDownload(null)
       })
   }
-  function removeSavedTracks(saved: SavedTrack[]) {
+  function removeSavedTracks(
+    saved: SavedTrack[],
+    album?: { title: string; count: number },
+  ) {
     if (!saved.length || transfer.current) return
     void action(async () => {
       const isCurrent = saved.some((track) => track.key === playback.track?.key)
+      const subject = album
+        ? `「${album.title}」の保存済み${album.count}曲`
+        : `「${saved[0].title}」`
       if (
         !confirm(
-          `「${saved[0].title}」を端末内から削除しますか？PCの音源は残ります。${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
+          `${subject}を端末内から${album ? '一括' : ''}削除しますか？PCの音源は残ります。${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
         )
       )
         return
-      if (isCurrent) playback.clear()
-      for (const track of saved) await deleteTrack(track.key)
+      await deleteTracks(saved.map((track) => track.key))
+      if (saved.some((track) => track.key === playback.track?.key))
+        playback.clear()
       await refresh()
-      notify('保存した楽曲を削除しました。', 'success')
+      notify(
+        album
+          ? `${subject}を端末内から削除しました。`
+          : '保存した楽曲を削除しました。',
+        'success',
+      )
+    })
+  }
+  function removeSavedAlbum(id: number) {
+    const album = client
+      .snapshot()
+      .library?.albums.find((album) => album.id === id)
+    if (!album) return
+    removeSavedTracks(client.savedAlbumTracks(id), {
+      title: album.title,
+      count: client.albumSaveStatus(id)?.saved ?? 0,
     })
   }
   function downloadAlbum(id: number) {
@@ -1094,6 +1116,7 @@ function App() {
         }
         onDownload={downloadTrack}
         onDownloadAlbum={downloadAlbum}
+        onRemoveSavedAlbum={removeSavedAlbum}
         downloadDisabled={busy || !state.connected || !!download}
         onRemoveSaved={(id) => removeSavedTracks(client.savedTracks(id))}
         removeSavedDisabled={busy || !!download}

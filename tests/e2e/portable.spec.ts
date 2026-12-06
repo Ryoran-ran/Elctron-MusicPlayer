@@ -310,6 +310,22 @@ async function downloadTrack(page: Page, title: string) {
     .getByRole('button', { name: `${title}を端末へ保存`, exact: true })
     .click()
 }
+async function albumMenu(page: Page, title: string) {
+  const button = page.getByRole('button', {
+    name: `${title}のアルバム操作`,
+    exact: true,
+  })
+  const details = button.locator('..')
+  if ((await details.getAttribute('open')) === null) await button.click()
+  return details.locator('.remote-track-menu')
+}
+async function downloadAlbum(page: Page, title: string) {
+  await (
+    await albumMenu(page, title)
+  )
+    .getByRole('button', { name: `${title}を端末へまとめて保存`, exact: true })
+    .click()
+}
 async function openPlayer(page: Page) {
   const dialog = page.getByRole('dialog', {
     name: '再生コントロール',
@@ -1496,7 +1512,9 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     const other = path.join(root, 'Unsaved')
     await mkdir(source)
     await mkdir(other)
-    await writeFile(path.join(other, 'Not saved.wav'), silence())
+    const sharedAudio = silence()
+    sharedAudio[100] = 1
+    await writeFile(path.join(other, 'Not saved.wav'), sharedAudio)
     for (const [index, title] of ['01 One', '02 Two', '03 Three'].entries()) {
       const data = silence()
       data[100] = index + 1
@@ -1581,6 +1599,12 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await expect(
       page.getByRole('button', { name: 'Unsaved 1曲', exact: true }),
     ).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'Album 3曲', exact: true }),
+    ).toHaveAccessibleDescription('3曲中0曲保存済み')
+    await expect(
+      page.getByRole('button', { name: 'Unsaved 1曲', exact: true }),
+    ).toHaveAccessibleDescription('1曲中0曲保存済み')
     await onlySaved.click()
     await expect(page.locator('.remote-albums > button')).toHaveCount(0)
     await expect(
@@ -1593,6 +1617,41 @@ test('album downloads and saved-album filters retain partial saves, combine sear
       name: 'Albumを端末へまとめて保存',
       exact: true,
     })
+    const detailStatus = page.locator(
+      '.remote-album-heading .remote-album-save-status',
+    )
+    await expect(detailStatus).toHaveText('3曲中0曲保存済み')
+    const removeAlbum = page.getByRole('button', {
+      name: 'Albumの保存曲を端末内から一括削除',
+      exact: true,
+    })
+    await albumMenu(page, 'Album')
+    await expect(removeAlbum).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(
+      page.getByRole('button', { name: 'Albumのアルバム操作', exact: true }),
+    ).toBeFocused()
+    for (const width of [320, 820, 1440]) {
+      await page.setViewportSize({ width, height: 932 })
+      const menu = await albumMenu(page, 'Album')
+      await expect(menu).toBeVisible()
+      expect(
+        await menu.evaluate((element) => {
+          const rect = element.getBoundingClientRect()
+          return (
+            rect.left >= 0 &&
+            rect.right <= innerWidth &&
+            rect.top >= 0 &&
+            rect.bottom <= innerHeight
+          )
+        }),
+      ).toBe(true)
+      await page.screenshot({
+        path: `.test-data/portable-album-actions-${width}.png`,
+      })
+      await page.keyboard.press('Escape')
+    }
+    await page.setViewportSize({ width: 430, height: 932 })
     const requests: string[] = []
     const commands: string[] = []
     page.on('request', (request) => {
@@ -1602,6 +1661,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
       if (pathname === '/api/command') commands.push(request.postData() ?? '')
     })
     // Cancelling the single album confirmation starts no metadata or audio request.
+    await albumMenu(page, 'Album')
     page.removeAllListeners('dialog')
     const prompt = page.waitForEvent('dialog')
     const click = bulk.click()
@@ -1614,6 +1674,19 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     expect(await counts(page)).toEqual({ tracks: 0, media: 0 })
     await downloadTrack(page, '01 One')
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    await expect(detailStatus).toHaveText('3曲中1曲保存済み')
+    // Partial albums offer both actions; deletion removes only saved songs.
+    await albumMenu(page, 'Album')
+    await expect(bulk).toBeEnabled()
+    await expect(removeAlbum).toBeEnabled()
+    await removeAlbum.click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
+    await expect(detailStatus).toHaveText('3曲中0曲保存済み')
+    await albumMenu(page, 'Album')
+    await expect(removeAlbum).toHaveCount(0)
+    await expect(bulk).toBeEnabled()
+    await downloadTrack(page, '01 One')
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await page
       .getByRole('button', { name: 'アルバム一覧', exact: true })
       .click()
@@ -1622,6 +1695,9 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await expect(
       page.getByRole('button', { name: 'Album 3曲', exact: true }),
     ).toBeVisible()
+    await expect(
+      page.locator('.remote-albums .remote-album-save-status'),
+    ).toHaveText('3曲中1曲保存済み')
     await expect(
       page.getByRole('button', { name: 'Unsaved 1曲', exact: true }),
     ).toHaveCount(0)
@@ -1636,6 +1712,9 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await page.getByRole('button', { name: 'Class 2枚', exact: true }).click()
     await expect(onlySaved).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('.remote-albums > button')).toHaveCount(1)
+    await expect(
+      page.locator('.remote-albums .remote-album-save-status'),
+    ).toHaveText('3曲中1曲保存済み')
     await page.getByRole('button', { name: 'アルバム', exact: true }).click()
     // Keep the selected filter across a reload and across playback modes.
     await page.reload()
@@ -1655,8 +1734,84 @@ test('album downloads and saved-album filters retain partial saves, combine sear
           )
         }),
       ).toBe(true)
+      await page.screenshot({
+        path: `.test-data/portable-album-save-status-${width}.png`,
+      })
     }
     await page.setViewportSize({ width: 430, height: 932 })
+    // Partial saves retain the original album total after an offline restart.
+    await page.route('**/api/**', (route) =>
+      route.abort('internetdisconnected'),
+    )
+    await app.evaluate(async ({ session }) => {
+      const browser = session.fromPartition('persist:portable-proof')
+      browser.enableNetworkEmulation({ offline: true })
+      await browser.closeAllConnections()
+    })
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await page.reload()
+    await expect(
+      page.locator('.remote-albums .remote-album-save-status'),
+    ).toHaveText('3曲中1曲保存済み')
+    await expect(page.locator('.remote-albums > button')).toHaveAccessibleName(
+      'Album 1曲',
+    )
+    await page.getByRole('button', { name: 'Album 1曲', exact: true }).click()
+    await expect(detailStatus).toHaveText('3曲中1曲保存済み')
+    await expect(page.getByText('すべて保存済み', { exact: true })).toHaveCount(
+      0,
+    )
+    await albumMenu(page, 'Album')
+    await expect(bulk).toBeDisabled()
+    // Older saved records have no total; do not incorrectly mark them complete.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const request = indexedDB.open('dance-portable', 1)
+          request.onerror = () => reject(request.error)
+          request.onsuccess = () => {
+            const db = request.result
+            const tx = db.transaction('tracks', 'readwrite')
+            const store = tx.objectStore('tracks')
+            const tracks = store.getAll()
+            tracks.onsuccess = () => {
+              for (const track of tracks.result) {
+                Reflect.deleteProperty(track, 'albumTrackCount')
+                store.put(track)
+              }
+            }
+            tx.oncomplete = () => {
+              db.close()
+              resolve()
+            }
+            tx.onabort = () => {
+              db.close()
+              reject(tx.error)
+            }
+          }
+        }),
+    )
+    await page.reload()
+    await expect(
+      page.locator('.remote-albums .remote-album-save-status'),
+    ).toHaveText('1曲保存済み（総曲数未確認）')
+    await page.getByRole('button', { name: 'Album 1曲', exact: true }).click()
+    await expect(detailStatus).toHaveText('1曲保存済み（総曲数未確認）')
+    await expect(page.getByText('すべて保存済み', { exact: true })).toHaveCount(
+      0,
+    )
+    await page.unroute('**/api/**')
+    await app.evaluate(({ session }) =>
+      session
+        .fromPartition('persist:portable-proof')
+        .enableNetworkEmulation({ offline: false }),
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(detailStatus).toHaveText('3曲中1曲保存済み')
+    await page
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
     await page.getByRole('button', { name: 'Album 3曲', exact: true }).click()
     requests.length = 0
     const prompts: string[] = []
@@ -1680,14 +1835,17 @@ test('album downloads and saved-album filters retain partial saves, combine sear
         await route.continue().catch(() => {})
       },
     )
-    await bulk.click()
+    await downloadAlbum(page, 'Album')
     await requested
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
+    await expect(detailStatus).toHaveText('3曲中2曲保存済み')
     expect(prompts).toHaveLength(1)
     expect(prompts[0]).toContain('未保存の2曲')
     expect(prompts[0]).toContain('保存済み1曲')
     await expect(page.locator('.portable-download')).toContainText('1/2曲')
+    await albumMenu(page, 'Album')
     await expect(bulk).toBeDisabled()
+    await expect(removeAlbum).toBeDisabled()
     await expect(
       (await trackMenu(page, '01 One')).getByRole('button', {
         name: '01 Oneを端末内から削除',
@@ -1724,16 +1882,17 @@ test('album downloads and saved-album filters retain partial saves, combine sear
         })
       },
     )
-    await bulk.click()
+    await downloadAlbum(page, 'Album')
     await expect(
       page.getByRole('alert').filter({ hasText: '音源の検証に失敗' }),
     ).toBeVisible()
+    await albumMenu(page, 'Album')
     await expect(bulk).toBeEnabled()
     expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toContain('未保存の1曲')
     await page.unroute(`**/api/portable/audio/${pcTracks[2].id}?v=*`)
-    await bulk.click()
+    await downloadAlbum(page, 'Album')
     await expect.poll(() => counts(page)).toEqual({ tracks: 3, media: 3 })
     await expect(
       page.getByText(
@@ -1741,7 +1900,15 @@ test('album downloads and saved-album filters retain partial saves, combine sear
         { exact: true },
       ),
     ).toBeVisible()
+    await albumMenu(page, 'Album')
     await expect(bulk).toHaveCount(0)
+    await expect(removeAlbum).toBeEnabled()
+    await page.keyboard.press('Escape')
+    await expect(detailStatus).toHaveText('3曲中3曲保存済み')
+    await expect(detailStatus).toHaveAttribute('data-save-state', 'complete')
+    await page.screenshot({
+      path: '.test-data/portable-album-save-status-complete.png',
+    })
     await expect(
       page.getByText('すべて保存済み', { exact: true }),
     ).toBeVisible()
@@ -1752,7 +1919,22 @@ test('album downloads and saved-album filters retain partial saves, combine sear
       (await pc.evaluate(() => window.libraryApi.initialize())).library!
         .albums[0].tracks,
     ).toEqual(pcTracks)
+    // Save another album sharing the first song's media blob.
+    await page
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
+    await filter.getByRole('button', { name: 'すべて', exact: true }).click()
+    await page.getByRole('button', { name: 'Unsaved 1曲', exact: true }).click()
+    await downloadTrack(page, 'Not saved')
+    await expect.poll(() => counts(page)).toEqual({ tracks: 4, media: 3 })
+    await page
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
+    await onlySaved.click()
     await page.getByRole('button', { name: '端末で再生', exact: true }).click()
+    await page.route('**/api/**', (route) =>
+      route.abort('internetdisconnected'),
+    )
     await app.evaluate(async ({ session }) => {
       const browser = session.fromPartition('persist:portable-proof')
       browser.enableNetworkEmulation({ offline: true })
@@ -1763,13 +1945,12 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await expect(
       page.getByRole('button', { name: 'Album 3曲', exact: true }),
     ).toBeVisible()
-    await page.getByRole('button', { name: 'Album 3曲', exact: true }).click()
     await expect(
-      page.getByText('すべて保存済み', { exact: true }),
-    ).toBeVisible()
-    await expect(page.locator('.remote-album-heading img')).toBeVisible()
+      page.getByRole('button', { name: 'Album 3曲', exact: true }),
+    ).toHaveAccessibleDescription('3曲中3曲保存済み')
+    await page.getByRole('button', { name: 'Unsaved 1曲', exact: true }).click()
     await page
-      .getByRole('button', { name: '02 Twoを再生', exact: true })
+      .getByRole('button', { name: 'Not savedを再生', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
     expect(await paused(pc)).toBe(true)
@@ -1778,14 +1959,104 @@ test('album downloads and saved-album filters retain partial saves, combine sear
       .getByRole('button', { name: 'アルバム一覧', exact: true })
       .click()
     await expect(onlySaved).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.locator('.remote-albums > button')).toHaveCount(1)
-    await storage(page)
-    for (const title of ['01 One', '02 Two', '03 Three'])
-      await page
-        .getByRole('button', { name: `${title}を端末から削除`, exact: true })
-        .click()
+    await expect(page.locator('.remote-albums > button')).toHaveCount(2)
+    await page.getByRole('button', { name: 'Album 3曲', exact: true }).click()
+    await expect(page.locator('.remote-album-heading img')).toBeVisible()
+    await expect(detailStatus).toHaveText('3曲中3曲保存済み')
+    await albumMenu(page, 'Album')
+    await expect(bulk).toHaveCount(0)
+    await expect(removeAlbum).toBeEnabled()
+    page.removeAllListeners('dialog')
+    const deletionPrompt = page.waitForEvent('dialog')
+    const deleteClick = removeAlbum.click()
+    const deletion = await deletionPrompt
+    expect(deletion.message()).toContain('保存済み3曲')
+    expect(deletion.message()).toContain('PCの音源は残ります')
+    await deletion.dismiss()
+    await deleteClick
+    page.on('dialog', (dialog) => void dialog.accept())
+    expect(await counts(page)).toEqual({ tracks: 4, media: 3 })
+    expect(await paused(page)).toBe(false)
+    // A failed batch must roll back every deletion, including shared media.
+    await page.evaluate(() => {
+      const original = IDBObjectStore.prototype.delete
+      Reflect.set(window, 'albumDeleteAborted', false)
+      Reflect.set(window, 'restoreAlbumDelete', () => {
+        IDBObjectStore.prototype.delete = original
+      })
+      IDBObjectStore.prototype.delete = function (key) {
+        const request = original.call(this, key)
+        if (
+          this.name === 'tracks' &&
+          !Reflect.get(window, 'albumDeleteAborted')
+        ) {
+          Reflect.set(window, 'albumDeleteAborted', true)
+          queueMicrotask(() => this.transaction.abort())
+        }
+        return request
+      }
+    })
+    await (
+      await albumMenu(page, 'Album')
+    )
+      .getByRole('button', {
+        name: 'Albumの保存曲を端末内から一括削除',
+        exact: true,
+      })
+      .click()
+    await expect
+      .poll(() =>
+        page.evaluate(() => Reflect.get(window, 'albumDeleteAborted')),
+      )
+      .toBe(true)
+    await expect.poll(() => counts(page)).toEqual({ tracks: 4, media: 3 })
+    expect(await paused(page)).toBe(false)
+    await page.evaluate(() => {
+      Reflect.get(window, 'restoreAlbumDelete')()
+      Reflect.deleteProperty(window, 'restoreAlbumDelete')
+      Reflect.deleteProperty(window, 'albumDeleteAborted')
+    })
+    await (
+      await albumMenu(page, 'Album')
+    )
+      .getByRole('button', {
+        name: 'Albumの保存曲を端末内から一括削除',
+        exact: true,
+      })
+      .click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    expect(await paused(page)).toBe(false)
+    expect(await paused(pc)).toBe(true)
+    expect(commands).toEqual([])
+    await expect(
+      page.getByRole('button', { name: 'Album 3曲', exact: true }),
+    ).toHaveCount(0)
+    await expect(
+      page.getByRole('button', { name: 'Unsaved 1曲', exact: true }),
+    ).toBeVisible()
+    // The other album's shared blob survives an offline restart and still plays.
+    await page.reload()
+    await page.getByRole('button', { name: 'Unsaved 1曲', exact: true }).click()
+    await page
+      .getByRole('button', { name: 'Not savedを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(page)).toBe(false)
+    await closePlayer(page)
+    const currentRemoval = (await albumMenu(page, 'Unsaved')).getByRole(
+      'button',
+      { name: 'Unsavedの保存曲を端末内から一括削除', exact: true },
+    )
+    page.removeAllListeners('dialog')
+    const currentPrompt = page.waitForEvent('dialog')
+    const currentClick = currentRemoval.click()
+    const currentConfirmation = await currentPrompt
+    expect(currentConfirmation.message()).toContain(
+      '再生・開始待ちは停止します',
+    )
+    await currentConfirmation.accept()
+    await currentClick
     await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
-    await closeMenu(page)
+    expect(await paused(page)).toBe(true)
     await expect(page.locator('.remote-albums > button')).toHaveCount(0)
     await expect(
       page.getByText(/保存済みの曲があるアルバムが見つかりません/),

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useRemoteActionMenu } from './useRemoteActionMenu'
 import {
   MoreHorizontal,
   ListPlus,
@@ -33,29 +33,7 @@ export function RemoteTrackActions({
     onRemove: () => void
   }
 }) {
-  const details = useRef<HTMLDetailsElement>(null)
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !details.current?.contains(event.target) &&
-        details.current
-      )
-        details.current.open = false
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && details.current?.open) {
-        details.current.open = false
-        details.current.querySelector('summary')?.focus()
-      }
-    }
-    document.addEventListener('pointerdown', outside)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', outside)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [])
+  const details = useRemoteActionMenu()
   return (
     <details ref={details} className="remote-track-actions">
       <summary

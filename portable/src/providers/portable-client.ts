@@ -1,5 +1,9 @@
 import type { RemoteCommand, RemoteLibrary } from '../../../shared/remote'
-import type { MusicClient, MusicSnapshot } from '../../../src/remote/client'
+import type {
+  AlbumSaveStatus,
+  MusicClient,
+  MusicSnapshot,
+} from '../../../src/remote/client'
 import { LocalClient } from './local-client'
 import { RemoteProvider } from './remote'
 import { getSetting, setSetting } from '../storage/library'
@@ -19,6 +23,7 @@ export class PortableClient implements MusicClient {
   private remoteViewIds = new Map<number, number>()
   private localViewIds = new Map<number, number>()
   private availableRemoteIds = new Set<number>()
+  private albumSaveStatuses = new Map<number, AlbumSaveStatus>()
   private sourceLibrary: RemoteLibrary | null = null
   private savedLibrary: RemoteLibrary | null = null
   private sourceHost: string | undefined
@@ -88,10 +93,14 @@ export class PortableClient implements MusicClient {
     this.availableRemoteIds.clear()
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const albumIds = new Map<number, number>()
+    const remoteTotals = new Map<number, number>()
+    const savedTotals = new Map<number, { total: number; savedAt: string }>()
+    const pcAlbums = new Set<number>()
     if (host && source)
       for (const album of source.albums) {
         const id = this.id(`album:${host}:${album.id}`)
         albumIds.set(album.id, id)
+        remoteTotals.set(id, album.tracks.length)
         albums.set(`${host}:${album.id}`, {
           ...album,
           id,
@@ -127,6 +136,18 @@ export class PortableClient implements MusicClient {
           destination = { ...album, id: this.id(`album:${key}`), tracks: [] }
           albums.set(key, destination)
         }
+        if (metadata) {
+          pcAlbums.add(destination.id)
+          const total = record.albumTrackCount
+          const previous = savedTotals.get(destination.id)
+          if (
+            typeof total === 'number' &&
+            Number.isSafeInteger(total) &&
+            total > 0 &&
+            (!previous || previous.savedAt <= record.savedAt)
+          )
+            savedTotals.set(destination.id, { total, savedAt: record.savedAt })
+        }
         // Keep a saved jacket available when the PC is disconnected.
         if (
           record.cover &&
@@ -136,6 +157,22 @@ export class PortableClient implements MusicClient {
         if (!destination.tracks.some((item) => item.id === id))
           destination.tracks.push({ ...track, id })
       }
+    this.albumSaveStatuses = new Map(
+      [...albums.values()].map((album) => {
+        const total =
+          remoteTotals.get(album.id) ??
+          savedTotals.get(album.id)?.total ??
+          (pcAlbums.has(album.id) ? null : album.tracks.length)
+        return [
+          album.id,
+          {
+            saved: album.tracks.filter((track) => this.localIds.has(track.id))
+              .length,
+            total: total === null ? null : Math.max(total, album.tracks.length),
+          },
+        ]
+      }),
+    )
     this.library = {
       albums: [...albums.values()],
       groups: (source?.groups ?? []).map((group) => ({
@@ -221,9 +258,20 @@ export class PortableClient implements MusicClient {
   get savedTrackIds() {
     return new Set(this.localIds.keys())
   }
+  albumSaveStatus(id: number) {
+    return this.albumSaveStatuses.get(id)
+  }
   savedTracks(id: number) {
     return [...this.localViewIds].flatMap(([localId, viewId]) => {
       const track = viewId === id ? this.local.savedTrack(localId) : undefined
+      return track ? [track] : []
+    })
+  }
+  savedAlbumTracks(id: number) {
+    const album = this.library.albums.find((album) => album.id === id)
+    const ids = new Set(album?.tracks.map((track) => track.id))
+    return [...this.localViewIds].flatMap(([localId, viewId]) => {
+      const track = ids.has(viewId) ? this.local.savedTrack(localId) : undefined
       return track ? [track] : []
     })
   }

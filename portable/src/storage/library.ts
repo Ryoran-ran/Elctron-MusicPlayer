@@ -12,6 +12,7 @@ export interface SavedTrack {
   mime: string
   savedAt: string
   metadata?: PortableAudio
+  albumTrackCount?: number
   cover?: Blob
 }
 export interface SavedPair {
@@ -194,22 +195,31 @@ export async function importFile(file: File) {
   )
 }
 export async function deleteTrack(key: string) {
+  return deleteTracks([key])
+}
+export async function deleteTracks(keys: readonly string[]) {
+  const selected = new Set(keys)
+  if (!selected.size) return
   const db = await openLibrary()
   const tx = db.transaction(['tracks', 'media'], 'readwrite')
   const done = complete(tx)
   const tracks = tx.objectStore('tracks')
-  const old = tracks.get(key)
-  old.onsuccess = () => {
-    const hash = (old.result as SavedTrack | undefined)?.hash
-    tracks.delete(key)
-    const remaining = tracks.getAll()
-    remaining.onsuccess = () => {
-      if (
-        hash &&
-        !(remaining.result as SavedTrack[]).some((track) => track.hash === hash)
-      )
-        tx.objectStore('media').delete(hash)
-    }
+  const all = tracks.getAll()
+  all.onsuccess = () => {
+    const saved = all.result as SavedTrack[]
+    const retainedHashes = new Set(
+      saved
+        .filter((track) => !selected.has(track.key))
+        .map((track) => track.hash),
+    )
+    const removedHashes = new Set(
+      saved
+        .filter((track) => selected.has(track.key))
+        .map((track) => track.hash),
+    )
+    for (const key of selected) tracks.delete(key)
+    for (const hash of removedHashes)
+      if (!retainedHashes.has(hash)) tx.objectStore('media').delete(hash)
   }
   await done
 }

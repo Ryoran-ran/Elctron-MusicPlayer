@@ -30,7 +30,7 @@ import {
   RotateCcw,
   GripVertical,
   SkipForward,
-  Download,
+  CheckCircle2,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { SeekIcon } from '../components/SeekIcon'
@@ -43,6 +43,7 @@ import type {
 import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
+import { RemoteAlbumActions } from './RemoteAlbumActions'
 import { RemoteQueueConfirmation } from './RemoteQueueConfirmation'
 import { useTrackReorder } from '../components/useTrackReorder'
 import './remote.css'
@@ -102,6 +103,7 @@ export function RemoteApp({
   onNotice,
   onDownload,
   onDownloadAlbum,
+  onRemoveSavedAlbum,
   downloadDisabled = false,
   onRemoveSaved,
   removeSavedDisabled = false,
@@ -127,6 +129,7 @@ export function RemoteApp({
   onNotice?: (kind: ToastKind, message: string) => void
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
+  onRemoveSavedAlbum?: (albumId: number) => void
   downloadDisabled?: boolean
   onRemoveSaved?: (trackId: number) => void
   removeSavedDisabled?: boolean
@@ -585,6 +588,35 @@ export function RemoteApp({
       matches(item.title) || item.tracks.some((track) => matches(track.title))
     )
   }
+  function albumFullySaved(item: RemoteLibrary['albums'][number]) {
+    const status = client?.albumSaveStatus?.(item.id)
+    return client?.albumSaveStatus
+      ? !!status &&
+          status.total !== null &&
+          status.total > 0 &&
+          status.saved === status.total
+      : item.tracks.length > 0 &&
+          item.tracks.every((track) => savedTrackIds?.has(track.id))
+  }
+  function albumSaveLabel(item: RemoteLibrary['albums'][number], id?: string) {
+    const status = client?.albumSaveStatus?.(item.id)
+    if (!status) return null
+    const complete = albumFullySaved(item)
+    return (
+      <span
+        id={id}
+        className="remote-album-save-status"
+        data-save-state={
+          complete ? 'complete' : status.saved ? 'partial' : 'empty'
+        }
+      >
+        {complete && <CheckCircle2 size={13} aria-hidden="true" />}
+        {status.total === null
+          ? `${status.saved}曲保存済み（総曲数未確認）`
+          : `${status.total}曲中${status.saved}曲保存済み`}
+      </span>
+    )
+  }
   function albumCards(items: RemoteLibrary['albums'], inGroup = false) {
     return (
       <div className="remote-albums">
@@ -592,13 +624,22 @@ export function RemoteApp({
           <button
             key={item.id}
             aria-label={`${item.title} ${item.tracks.length}曲`}
+            aria-describedby={
+              client?.albumSaveStatus
+                ? `album-save-status-${item.id}`
+                : undefined
+            }
             onClick={() => openAlbum(item.id, inGroup)}
           >
             <RemoteCover album={item} />
             <span className="remote-card-text">
               <strong>{item.title}</strong>
               <small>{item.artist || 'アーティスト未登録'}</small>
-              <span>{item.tracks.length}曲</span>
+              {client?.albumSaveStatus ? (
+                albumSaveLabel(item, `album-save-status-${item.id}`)
+              ) : (
+                <span>{item.tracks.length}曲</span>
+              )}
             </span>
           </button>
         ))}
@@ -1279,40 +1320,54 @@ export function RemoteApp({
                       </button>
                       <div className="remote-album-heading">
                         <RemoteCover album={album} />
-                        <div>
+                        <div className="remote-album-description">
                           <small>ALBUM</small>
                           <h2 className="remote-section-title">
                             {album.title}
                           </h2>
                           <p>{album.artist || 'アーティスト未登録'}</p>
-                          <span>{album.tracks.length}曲</span>
-                          {onDownloadAlbum &&
-                            (album.tracks.length > 0 &&
-                            album.tracks.every((track) =>
-                              savedTrackIds?.has(track.id),
-                            ) ? (
-                              <span>すべて保存済み</span>
-                            ) : (
-                              <button
-                                className="remote-album-download"
-                                aria-label={`${album.title}を端末へまとめて保存`}
-                                disabled={
-                                  downloadDisabled ||
-                                  !album.tracks.some(
-                                    (track) =>
-                                      !savedTrackIds?.has(track.id) &&
-                                      (downloadableTrackIds
-                                        ? downloadableTrackIds.has(track.id)
-                                        : !track.missing),
-                                  )
-                                }
-                                onClick={() => onDownloadAlbum(album.id)}
-                              >
-                                <Download size={18} />
-                                まとめてダウンロード
-                              </button>
-                            ))}
+                          {client?.albumSaveStatus ? (
+                            albumSaveLabel(album)
+                          ) : (
+                            <span>{album.tracks.length}曲</span>
+                          )}
+                          {onDownloadAlbum && albumFullySaved(album) && (
+                            <span>すべて保存済み</span>
+                          )}
                         </div>
+                        {(onDownloadAlbum || onRemoveSavedAlbum) && (
+                          <RemoteAlbumActions
+                            title={album.title}
+                            download={
+                              onDownloadAlbum && !albumFullySaved(album)
+                                ? {
+                                    disabled:
+                                      downloadDisabled ||
+                                      !album.tracks.some(
+                                        (track) =>
+                                          !savedTrackIds?.has(track.id) &&
+                                          (downloadableTrackIds
+                                            ? downloadableTrackIds.has(track.id)
+                                            : !track.missing),
+                                      ),
+                                    onSelect: () => onDownloadAlbum(album.id),
+                                  }
+                                : undefined
+                            }
+                            remove={
+                              onRemoveSavedAlbum &&
+                              album.tracks.some((track) =>
+                                savedTrackIds?.has(track.id),
+                              )
+                                ? {
+                                    disabled: removeSavedDisabled,
+                                    onSelect: () =>
+                                      onRemoveSavedAlbum(album.id),
+                                  }
+                                : undefined
+                            }
+                          />
+                        )}
                       </div>
                       {album.tracks
                         .filter(
