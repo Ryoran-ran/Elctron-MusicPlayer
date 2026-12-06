@@ -124,6 +124,7 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
       .getByRole('button', { name: /^グループ/ })
       .click()
     await page.getByRole('button', { name: 'Saved group', exact: true }).click()
+    await page.getByRole('button', { name: '設定', exact: true }).click()
     await page
       .getByRole('button', { name: 'バックアップ', exact: true })
       .click()
@@ -299,6 +300,7 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
       (await page.evaluate(() => window.libraryApi.initialize())).library!
         .playlists,
     ).toEqual(before.playlists)
+    await page.getByRole('button', { name: '設定', exact: true }).click()
     await page
       .getByRole('button', { name: 'バックアップ', exact: true })
       .click()
@@ -380,6 +382,7 @@ test('restore UI remains available for a corrupt live DB, rejects damaged backup
     await expect(page.getByRole('alert')).toContainText(
       'アプリの保存先を準備できませんでした',
     )
+    await page.getByRole('button', { name: '設定', exact: true }).click()
     await page
       .getByRole('button', { name: 'バックアップ', exact: true })
       .click()

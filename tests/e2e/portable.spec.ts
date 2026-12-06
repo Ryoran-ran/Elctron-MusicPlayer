@@ -13,7 +13,8 @@ import { createRequire } from 'node:module'
 import sharp from 'sharp'
 import QRCode from 'qrcode'
 import { portableLaunchUrl } from '../../shared/portable'
-import { X509Certificate } from 'node:crypto'
+import { X509Certificate, createHash } from 'node:crypto'
+import { createServer as createHttpServer } from 'node:http'
 import { createTestCA } from '../helpers/certificate'
 const require = createRequire(import.meta.url)
 const PORTABLE = 'http://localhost:4174/'
@@ -383,6 +384,290 @@ async function checkResponsiveLayout(page: Page, target: string) {
 }
 const paused = (page: Page) =>
   page.locator('audio').evaluate((audio) => (audio as HTMLAudioElement).paused)
+
+test('desktop settings open a separate built Portable preview, reuse sizes and preserve isolated storage without stopping playback', async () => {
+  test.setTimeout(90000)
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-preview-'))
+  const app = await launch(path.join(root, 'profile'))
+  const occupied = createHttpServer()
+  try {
+    const pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '音源を追加', exact: true }),
+    ).toBeEnabled()
+    await expect(
+      pc
+        .locator('.sidebar-bottom')
+        .getByRole('button', { name: 'バックアップ', exact: true }),
+    ).toHaveCount(0)
+    await expect(
+      pc
+        .locator('.sidebar-bottom')
+        .getByRole('button', { name: '使用履歴', exact: true }),
+    ).toHaveCount(0)
+    const album = path.join(root, 'PC Album')
+    await mkdir(album)
+    await writeFile(path.join(album, 'PC Song.wav'), silence())
+    await app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [folder],
+      })
+    }, album)
+    await pc.getByRole('button', { name: '音源を追加', exact: true }).click()
+    await pc
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    const initial = (await pc.evaluate(() => window.libraryApi.initialize()))
+      .library!
+    await pc.setViewportSize({ width: 920, height: 640 })
+    await pc.getByRole('button', { name: '設定', exact: true }).click()
+    const settings = pc.getByRole('dialog', { name: '設定', exact: true })
+    await expect(
+      settings.getByRole('button', { name: 'バックアップ', exact: true }),
+    ).toBeEnabled()
+    await expect(
+      settings.getByRole('button', { name: '使用履歴', exact: true }),
+    ).toBeEnabled()
+    await pc.screenshot({ path: '.test-data/desktop-settings.png' })
+    const open = settings.getByRole('button', {
+      name: 'テスト画面を開く',
+      exact: true,
+    })
+    const profilePath = await app.evaluate(({ app }) => app.getPath('userData'))
+    const port =
+      49152 +
+      (createHash('sha256').update(profilePath).digest().readUInt16BE(0) %
+        16384)
+    await new Promise<void>((resolve, reject) => {
+      occupied.once('error', reject)
+      occupied.listen(port, '127.0.0.1', resolve)
+    })
+    await open.click()
+    await expect(settings.getByRole('alert')).toContainText(
+      '待ち受けを開始できません',
+    )
+    await expect(open).toBeEnabled()
+    expect(app.windows()).toHaveLength(1)
+    await new Promise<void>((resolve) => occupied.close(() => resolve()))
+    const [preview] = await Promise.all([
+      app.waitForEvent('window'),
+      open.click(),
+    ])
+    preview.on('dialog', (dialog) => void dialog.accept())
+    await expect(
+      preview.getByRole('heading', { name: 'アルバム', exact: true }),
+    ).toBeVisible()
+    const previewOrigin = new URL(preview.url()).origin
+    expect(new URL(previewOrigin).hostname).toBe('127.0.0.1')
+    expect(
+      await preview.evaluate(() => ({
+        api: typeof window.libraryApi,
+        node: typeof Reflect.get(window, 'require'),
+      })),
+    ).toEqual({ api: 'undefined', node: 'undefined' })
+    await expect.poll(() => preview.evaluate(() => innerWidth)).toBe(430)
+    await expect(app.windows()).toHaveLength(2)
+    expect(
+      await preview.evaluate(async () => (await fetch('/package.json')).status),
+    ).toBe(404)
+    await expect.poll(() => counts(preview)).toEqual({ tracks: 6, media: 6 })
+    await expect(preview.locator('.remote-albums img')).toHaveCount(2)
+    expect(await paused(preview)).toBe(true)
+    await preview.screenshot({
+      path: '.test-data/portable-preview-samples.png',
+    })
+    await app.evaluate(({ BrowserWindow }, url) => {
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL() === url)
+        ?.webContents.setAudioMuted(true)
+    }, preview.url())
+    await preview
+      .getByRole('button', { name: 'サンプル・スタンダード 3曲', exact: true })
+      .click()
+    await preview
+      .getByRole('button', {
+        name: '01 ワルツ サンプル・スタンダード',
+        exact: true,
+      })
+      .click()
+    await expect.poll(() => paused(preview)).toBe(false)
+    await expect
+      .poll(() =>
+        preview
+          .locator('audio')
+          .evaluate((a) => (a as HTMLAudioElement).duration),
+      )
+      .toBe(30)
+    await closePlayer(preview)
+    await (
+      await trackMenu(preview, '01 ワルツ')
+    )
+      .getByRole('button', { name: '01 ワルツを端末内から削除', exact: true })
+      .click()
+    await expect.poll(() => counts(preview)).toEqual({ tracks: 5, media: 5 })
+    await preview.getByRole('button', { name: 'アルバム', exact: true }).click()
+    await storage(preview)
+    const data = silence()
+    data[100] = 7
+    await preview
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'Preview.wav',
+        mimeType: 'audio/wav',
+        buffer: data,
+      })
+    await expect.poll(() => counts(preview)).toEqual({ tracks: 6, media: 6 })
+    await closeMenu(preview)
+    await preview
+      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
+      .click()
+    await preview
+      .getByRole('button', { name: 'Preview 端末から取り込み', exact: true })
+      .click()
+    await expect.poll(() => paused(preview)).toBe(false)
+    const audio = await preview
+      .locator('audio')
+      .evaluate((a) => (a as HTMLAudioElement).currentSrc)
+    for (const [size, width] of [
+      ['tablet', 820],
+      ['desktop', 1280],
+    ] as const) {
+      await pc.bringToFront()
+      await settings
+        .getByRole('combobox', { name: 'テスト画面の表示サイズ' })
+        .selectOption(size)
+      await open.click()
+      await expect.poll(() => preview.evaluate(() => innerWidth)).toBe(width)
+      expect(app.windows()).toHaveLength(2)
+      expect(await paused(preview)).toBe(false)
+      expect(
+        await preview
+          .locator('audio')
+          .evaluate((a) => (a as HTMLAudioElement).currentSrc),
+      ).toBe(audio)
+    }
+    expect(await paused(pc)).toBe(true)
+    const pcData = (await pc.evaluate(() => window.libraryApi.initialize()))
+      .library!
+    expect(pcData.albums).toEqual(initial.albums)
+    await pc.bringToFront()
+    await settings
+      .getByRole('button', { name: '設定を閉じる', exact: true })
+      .click()
+    await expect(
+      pc.getByRole('button', { name: '設定', exact: true }),
+    ).toBeFocused()
+    // Register through the ordinary PWA API, without granting control or IPC.
+    const status = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      return window.libraryApi.setPortableRemoteEnabled(true)
+    })
+    const connection = new URL(status.connections[0].url)
+    connection.hostname = '127.0.0.1'
+    await closePlayer(preview)
+    await menu(preview)
+    const details = preview
+      .locator('details')
+      .filter({ has: preview.locator('summary', { hasText: 'PC接続・登録' }) })
+    if ((await details.getAttribute('open')) === null)
+      await details.locator('summary').click()
+    await preview.getByLabel('初回登録用URL・接続用URL').fill(connection.href)
+    await preview.getByLabel('端末名', { exact: true }).fill('テスト画面')
+    await preview
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(preview.locator('.remote-network')).toContainText('PC接続中')
+    await closeMenu(preview)
+    await preview.getByRole('button', { name: 'CD棚', exact: true }).click()
+    await preview
+      .getByRole('button', { name: 'PC Album 1曲', exact: true })
+      .click()
+    await downloadTrack(preview, 'PC Song')
+    await expect.poll(() => counts(preview)).toEqual({ tracks: 7, media: 7 })
+    const closed = preview.waitForEvent('close')
+    await app.evaluate(
+      ({ BrowserWindow }, url) =>
+        BrowserWindow.getAllWindows()
+          .find((w) => w.webContents.getURL() === url)
+          ?.close(),
+      preview.url(),
+    )
+    await closed
+    await pc.getByRole('button', { name: '設定', exact: true }).click()
+    const [reopened] = await Promise.all([
+      app.waitForEvent('window'),
+      open.click(),
+    ])
+    await expect(
+      reopened.getByRole('heading', { name: 'アルバム', exact: true }),
+    ).toBeVisible()
+    await expect.poll(() => counts(reopened)).toEqual({ tracks: 7, media: 7 })
+    expect(await paused(reopened)).toBe(true)
+    await expect(reopened.locator('.remote-network')).toContainText('PC接続中')
+    // Seeding is atomic, preserves existing files and can retry after failure.
+    await reopened.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const request = indexedDB.open('dance-portable', 1)
+          request.onsuccess = () => {
+            const db = request.result
+            const tx = db.transaction('settings', 'readwrite')
+            tx.objectStore('settings').delete('previewSamplesV1')
+            tx.oncomplete = () => {
+              db.close()
+              resolve()
+            }
+            tx.onabort = () => {
+              db.close()
+              reject(tx.error)
+            }
+          }
+        }),
+    )
+    await reopened.addInitScript(() => {
+      if (localStorage.getItem('fail-sample-save') !== '1') return
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        const request = put.call(this, value, key)
+        if (this.name === 'settings' && value.key === 'previewSamplesV1')
+          queueMicrotask(() => this.transaction.abort())
+        return request
+      }
+    })
+    await reopened.evaluate(() => localStorage.setItem('fail-sample-save', '1'))
+    await reopened.reload()
+    await expect(
+      reopened
+        .getByRole('alert')
+        .filter({ hasText: 'サンプル音源を追加できませんでした' }),
+    ).toBeVisible()
+    await expect.poll(() => counts(reopened)).toEqual({ tracks: 7, media: 7 })
+    await reopened.evaluate(() => localStorage.removeItem('fail-sample-save'))
+    await reopened.reload()
+    await expect.poll(() => counts(reopened)).toEqual({ tracks: 8, media: 8 })
+    expect(await paused(reopened)).toBe(true)
+    // Closing the primary window also closes its preview and releases its server.
+    const previewClosed = reopened.waitForEvent('close')
+    await pc.close()
+    await previewClosed
+    await expect
+      .poll(async () =>
+        fetch(previewOrigin).then(
+          () => 'open',
+          () => 'closed',
+        ),
+      )
+      .toBe('closed')
+  } finally {
+    if (occupied.listening)
+      await new Promise<void>((resolve) => occupied.close(() => resolve()))
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('portable drawer keeps the library compact, supports backdrop and keyboard closing, and preserves local playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-drawer-'))

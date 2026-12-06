@@ -106,6 +106,7 @@ async function setup(
   command?: (request: RemoteRequest, server: RemoteServer) => void,
   withCover = false,
   withAudio = false,
+  previewOrigin?: () => string | null,
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-remote-server-'))
   await writeFile(
@@ -140,6 +141,7 @@ async function setup(
   }
   const make = () => {
     const instance = new RemoteServer({
+      previewOrigin,
       staticRoot: root,
       storagePath: path.join(root, 'remote-devices.json'),
       library: () => snapshot,
@@ -1189,6 +1191,44 @@ test('smartphone launch links keep one-time invitations in a fragment and valida
     assert.deepEqual(f.server.status().portableConnections, [])
     f.server.setPortableEnabled(false)
     assert.deepEqual(f.server.status().portableAddresses, [])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test('the app preview accepts only its active exact origin and still requires opt-in and bearer registration', async () => {
+  let origin: string | null = 'http://127.0.0.1:58321'
+  const f = await setup(undefined, false, true, () => origin)
+  try {
+    const { base, token } = await start(f.server)
+    const register = () =>
+      fetch(`${base}/api/portable/connect`, {
+        method: 'POST',
+        headers: { Origin: origin!, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, name: 'Portableテスト画面' }),
+      })
+    assert.equal((await register()).status, 403)
+    f.server.setPortableEnabled(true)
+    const response = await register()
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('access-control-allow-origin'), origin)
+    const { deviceToken } = await response.json()
+    const state = (requestOrigin: string, authenticated = true) =>
+      fetch(`${base}/api/state`, {
+        headers: {
+          Origin: requestOrigin,
+          ...(authenticated ? { Authorization: `Bearer ${deviceToken}` } : {}),
+        },
+      })
+    assert.equal((await state(origin, false)).status, 401)
+    assert.equal((await state(origin)).status, 200)
+    assert.equal(f.server.status().controlled, false)
+    assert.equal((await state('http://127.0.0.1:58322')).status, 403)
+    assert.equal((await state('http://localhost:58321')).status, 403)
+    assert.equal((await state('https://evil.test')).status, 403)
+    const previous = origin
+    origin = null
+    assert.equal((await state(previous)).status, 403)
   } finally {
     await f.cleanup()
   }

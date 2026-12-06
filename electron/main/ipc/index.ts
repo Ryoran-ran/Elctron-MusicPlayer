@@ -66,6 +66,9 @@ export function registerIpc(
   remote: RemoteServer,
   history: HistoryStore,
   remoteCertificate: RemoteCertificateService,
+  openPortablePreview: (
+    viewport: import('../../../shared/preview').PreviewViewport,
+  ) => Promise<void>,
 ): void {
   function trusted(event: IpcMainInvokeEvent): void {
     if (
@@ -138,6 +141,9 @@ export function registerIpc(
   }))
   handle('updates:check', () => updates.check())
   handle('updates:open', () => shell.openExternal(updates.url))
+  handle('preview:open', (viewport) =>
+    openPortablePreview(z.enum(['phone', 'tablet', 'desktop']).parse(viewport)),
+  )
 
   handle('history:record', (input) =>
     history.record(historyInputSchema.parse(input)),

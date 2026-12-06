@@ -3,7 +3,6 @@ import { UpdatePanel } from './components/UpdatePanel'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Archive,
   ArrowLeft,
   ArrowUpRight,
   Disc3,
@@ -28,7 +27,7 @@ import {
   Clock,
   Tablet,
   Unplug,
-  History,
+  Settings,
 } from 'lucide-react'
 import type {
   Album,
@@ -48,6 +47,7 @@ import {
 } from './features/player/history'
 import { AppIcon } from './components/AppIcon'
 import { BackupPanel } from './components/BackupPanel'
+import { SettingsPanel } from './components/SettingsPanel'
 import type { BackupProgress, RestoreResult } from '../shared/backup'
 import { ImportProgressPanel } from './components/ImportProgress'
 import { AudioDropZone } from './components/AudioDropZone'
@@ -110,6 +110,7 @@ export default function App() {
     null,
   )
   const [showBackup, setShowBackup] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
   const [showUpdates, setShowUpdates] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   useEffect(() => {
@@ -196,6 +197,7 @@ export default function App() {
   useEffect(() => {
     if (!remote.status.controlled) return
     setShowBackup(false)
+    setShowSettings(false)
     setShowHistory(false)
     setShowQueue(false)
     setEnlarged(false)
@@ -271,6 +273,7 @@ export default function App() {
     }
     const methods: (keyof LibraryApi)[] = [
       'initialize',
+      'openPortablePreview',
       'getUpdateInfo',
       'checkForUpdates',
       'openReleasePage',
@@ -906,19 +909,11 @@ export default function App() {
           </button>
           <button
             className="nav-item"
-            disabled={!ready || (busy && !backupProgress)}
-            onClick={() => setShowBackup(true)}
-          >
-            <Archive size={19} />
-            <span>バックアップ</span>
-          </button>
-          <button
-            className="nav-item"
             disabled={!ready}
-            onClick={() => setShowHistory(true)}
+            onClick={() => setShowSettings(true)}
           >
-            <History size={19} />
-            <span>使用履歴</span>
+            <Settings size={19} />
+            <span>設定</span>
           </button>
           <button
             className="version"
@@ -1633,6 +1628,20 @@ export default function App() {
             openGroup(null)
           }}
           onClose={() => setDeletingGroup(null)}
+        />
+      )}
+      {showSettings && (
+        <SettingsPanel
+          backupDisabled={!ready || (busy && !backupProgress)}
+          onBackup={() => {
+            setShowSettings(false)
+            setShowBackup(true)
+          }}
+          onHistory={() => {
+            setShowSettings(false)
+            setShowHistory(true)
+          }}
+          onClose={() => setShowSettings(false)}
         />
       )}
       {showBackup && (

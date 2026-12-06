@@ -5,6 +5,8 @@ import type { LibraryApi } from '../../shared/types'
 import type { RemoteStatus, RemoteRequest } from '../../shared/remote'
 
 const api: LibraryApi = {
+  openPortablePreview: (viewport) =>
+    ipcRenderer.invoke('preview:open', viewport),
   getUpdateInfo: () => ipcRenderer.invoke('updates:info'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   openReleasePage: () => ipcRenderer.invoke('updates:open'),

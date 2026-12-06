@@ -362,6 +362,7 @@ test('usage history records actual remote playback, searches and exports, and it
       .getByRole('dialog', { name: '端末接続', exact: true })
       .getByRole('button', { name: '接続画面を閉じる', exact: true })
       .click()
+    await pc.getByRole('button', { name: '設定', exact: true }).click()
     await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
     const panel = pc.getByRole('dialog', { name: '使用履歴', exact: true })
     await expect(
@@ -435,6 +436,7 @@ test('usage history records actual remote playback, searches and exports, and it
     })
     pc = await app.firstWindow()
     await expect(pc.locator('.album-card')).toHaveCount(2)
+    await pc.getByRole('button', { name: '設定', exact: true }).click()
     await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
     const restoredPanel = pc.getByRole('dialog', {
       name: '使用履歴',
@@ -498,6 +500,7 @@ test('a corrupt usage history shows an error without blocking library operations
       .getByRole('button', { name: '01 Firstを再生', exact: true })
       .click()
     await expect.poll(() => paused(pc)).toBe(false)
+    await pc.getByRole('button', { name: '設定', exact: true }).click()
     await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
     const panel = pc.getByRole('dialog', { name: '使用履歴', exact: true })
     await expect(panel.getByRole('alert')).toContainText('使用履歴を開けません')

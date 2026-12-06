@@ -221,6 +221,17 @@ function App() {
     document.body.append(playback.audio)
     let active = true
     void (async () => {
+      if (document.documentElement.dataset.portablePreview === 'true') {
+        try {
+          const { seedPreviewSamples } = await import('./preview/samples')
+          const added = await seedPreviewSamples()
+          if (active && added)
+            notify(`サンプル音源を${added}曲追加しました。`, 'info')
+        } catch (error) {
+          if (active)
+            reportError(`サンプル音源を追加できませんでした。${message(error)}`)
+        }
+      }
       await refresh()
       await client.initialize()
       const previous = await getSetting<Target>('mode')
