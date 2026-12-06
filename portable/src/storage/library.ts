@@ -2,6 +2,7 @@ import {
   PORTABLE_MAX_BYTES,
   type PortableAudio,
 } from '../../../shared/portable'
+import type { CoverAdjustment } from '../../../shared/cover'
 
 export interface SavedTrack {
   key: string
@@ -14,6 +15,7 @@ export interface SavedTrack {
   metadata?: PortableAudio
   albumTrackCount?: number
   cover?: Blob
+  coverSource?: string | null
 }
 export interface SavedPair {
   base: string
@@ -66,6 +68,49 @@ export async function listTracks(): Promise<SavedTrack[]> {
   return request(
     (await openLibrary()).transaction('tracks').objectStore('tracks').getAll(),
   )
+}
+// Read and update only records that still exist inside one transaction. A late
+// image response must never recreate a deleted song or overwrite its audio.
+export async function updateSavedAlbumArtwork(
+  hostId: string,
+  albumId: number,
+  source: string | null,
+  cover: Blob | undefined,
+  adjustment: CoverAdjustment,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  const db = await openLibrary()
+  signal.throwIfAborted()
+  const tx = db.transaction('tracks', 'readwrite')
+  const done = complete(tx)
+  const abort = () => tx.abort()
+  signal.addEventListener('abort', abort, { once: true })
+  const store = tx.objectStore('tracks')
+  const all = store.getAll()
+  all.onsuccess = () => {
+    for (const track of all.result as SavedTrack[]) {
+      if (
+        track.metadata?.hostId !== hostId ||
+        track.metadata.album.id !== albumId
+      )
+        continue
+      store.put({
+        ...track,
+        cover,
+        coverSource: source,
+        metadata: {
+          ...track.metadata,
+          album: { ...track.metadata.album, coverAdjustment: adjustment },
+        },
+      } satisfies SavedTrack)
+    }
+  }
+  try {
+    await done
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
 }
 export async function mediaBlob(hash: string): Promise<Blob> {
   const value = await request(

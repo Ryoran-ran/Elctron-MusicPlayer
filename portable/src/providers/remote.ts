@@ -464,6 +464,11 @@ export class RemoteProvider implements MusicClient {
         metadata,
         albumTrackCount: album?.tracks.length,
         cover,
+        coverSource: cover
+          ? album?.coverUrl
+          : album?.coverUrl
+            ? undefined
+            : null,
       },
       metadata.hash,
       signal,
