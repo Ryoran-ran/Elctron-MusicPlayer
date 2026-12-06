@@ -28,7 +28,7 @@ interface Selection extends LocalPlaybackItem {
 }
 export const DEFAULT_LOCAL_SETTINGS: RemoteSettings = {
   mode: 'single',
-  selectOnly: true,
+  selectOnly: false,
   startDelay: 0,
   trackGap: 0,
   startDelayEnabled: false,

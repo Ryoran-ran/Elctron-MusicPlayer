@@ -533,11 +533,6 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
     await page
       .getByRole('button', { name: 'Practice 端末から取り込み', exact: true })
       .click()
-    await (
-      await openPlayer(page)
-    )
-      .getByRole('button', { name: '再生', exact: true })
-      .click()
     await closePlayer(page)
     await expect.poll(() => paused(page)).toBe(false)
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -648,7 +643,7 @@ async function counts(page: Page) {
   )
 }
 
-test('portable shell and saved audio restart without network access, deduplicate files and never autoplay', async () => {
+test('portable saved audio plays on song clicks, respects persisted select-only settings and never starts on reload', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-offline-'))
   const profile = path.join(root, 'profile')
   let host: ChildProcess | null = await server()
@@ -679,6 +674,22 @@ test('portable shell and saved audio restart without network access, deduplicate
     await page
       .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
       .click()
+    await page
+      .getByRole('button', { name: 'Lesson 端末から取り込み', exact: true })
+      .click()
+    await expect.poll(() => paused(page)).toBe(false)
+    let settings = await localSettings(page)
+    const selectOnly = () =>
+      settings.getByRole('switch', {
+        name: '曲名のクリックは選択だけ',
+        exact: true,
+      })
+    await expect(selectOnly()).not.toBeChecked()
+    await selectOnly().check()
+    await settings
+      .getByRole('button', { name: '保存する', exact: true })
+      .click()
+    // Explicitly enabled select-only stops current playback and waits for ▶.
     await page
       .getByRole('button', { name: 'Lesson 端末から取り込み', exact: true })
       .click()
@@ -782,6 +793,27 @@ test('portable shell and saved audio restart without network access, deduplicate
         .locator('audio')
         .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
     ).toBe(0)
+    settings = await localSettings(page)
+    await expect(selectOnly()).toBeChecked()
+    await selectOnly().uncheck()
+    await settings
+      .getByRole('button', { name: '保存する', exact: true })
+      .click()
+    await expect(settings).not.toBeVisible()
+    await page.reload()
+    expect(await paused(page)).toBe(true)
+    settings = await localSettings(page)
+    await expect(selectOnly()).not.toBeChecked()
+    await settings
+      .getByRole('button', { name: '再生設定を閉じる', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: 'Lesson 端末から取り込み', exact: true })
+      .click()
+    await expect.poll(() => paused(page)).toBe(false)
   } finally {
     await app.close()
     await stopServer(host)
@@ -1171,18 +1203,12 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await page
       .getByRole('button', { name: '01 Demo Lesson', exact: true })
       .click()
-    expect(await paused(page)).toBe(true)
+    await expect.poll(() => paused(page)).toBe(false)
     expect(
       await page
         .locator('audio')
         .evaluate((audio) => (audio as HTMLAudioElement).defaultPlaybackRate),
     ).toBe(1)
-    await (
-      await openPlayer(page)
-    )
-      .getByRole('button', { name: '再生', exact: true })
-      .click()
-    await expect.poll(() => paused(page)).toBe(false)
     await closePlayer(page)
     await page.getByRole('button', { name: 'PCで再生', exact: true }).click()
     await switcher
@@ -1369,11 +1395,6 @@ test('playback modes share the album view and download while connected, without 
     await expect(remove).toBeEnabled()
     await expect(select).toBeEnabled()
     await select.click()
-    await (
-      await openPlayer(page)
-    )
-      .getByRole('button', { name: '再生', exact: true })
-      .click()
     await expect.poll(() => paused(page)).toBe(false)
     expect(await paused(pc)).toBe(true)
     expect(commands).toEqual([])
@@ -1431,11 +1452,7 @@ test('playback modes share the album view and download while connected, without 
       .click()
     await expect(select).toBeVisible()
     await select.click()
-    await (
-      await openPlayer(page)
-    )
-      .getByRole('button', { name: '再生', exact: true })
-      .click()
+    await expect.poll(() => paused(page)).toBe(false)
     await closePlayer(page)
     await app.evaluate(async ({ session }) => {
       const browser = session.fromPartition('persist:portable-proof')
@@ -1932,6 +1949,12 @@ test('album downloads and saved-album filters retain partial saves, combine sear
       .click()
     await onlySaved.click()
     await page.getByRole('button', { name: '端末で再生', exact: true }).click()
+    await expect(
+      page.getByRole('button', { name: '端末で再生', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    await expect(
+      page.getByRole('button', { name: '端末で再生', exact: true }),
+    ).toBeEnabled()
     await page.route('**/api/**', (route) =>
       route.abort('internetdisconnected'),
     )
@@ -1942,6 +1965,9 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     })
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await page.reload()
+    await expect(
+      page.getByRole('button', { name: '端末で再生', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
     await expect(
       page.getByRole('button', { name: 'Album 3曲', exact: true }),
     ).toBeVisible()
@@ -2367,7 +2393,9 @@ test('device playlists and album groups edit offline, persist per browser, prese
     await page
       .getByRole('button', { name: 'Lesson renamed 2曲', exact: true })
       .click()
-    await page.getByRole('button', { name: 'Bを再生', exact: true }).click()
+    await page
+      .getByRole('button', { name: 'B 端末から取り込み', exact: true })
+      .click()
     await expect.poll(() => paused(page)).toBe(false)
     await finishAudio(page)
     await expect(
@@ -2823,9 +2851,16 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       name: '01 First 端末から取り込み',
       exact: true,
     })
+    let settings = await localSettings(page)
+    await settings
+      .getByRole('switch', { name: '曲名のクリックは選択だけ', exact: true })
+      .check()
+    await settings
+      .getByRole('button', { name: '保存する', exact: true })
+      .click()
     await first.click()
     expect(await paused(page)).toBe(true)
-    let settings = await localSettings(page)
+    settings = await localSettings(page)
     await settings
       .getByRole('combobox', { name: '再生モード' })
       .selectOption('continuous')
