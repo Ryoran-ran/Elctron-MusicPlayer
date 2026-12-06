@@ -10,6 +10,8 @@
   },
   "scripts": {
     "dev": "electron-vite dev --watch",
+    "dev:https": "node scripts/dev-https.mjs",
+    "remote:https:setup": "node scripts/remote-https.mjs",
     "build": "npm run typecheck && electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",

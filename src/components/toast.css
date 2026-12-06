@@ -1,0 +1,108 @@
+.toast-viewport {
+  position: fixed;
+  z-index: 200;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 24px));
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #d1d8ed;
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #25293920;
+  background: #f0effb;
+  color: #574a8a;
+  font-size: 13px;
+  line-height: 1.6;
+  pointer-events: auto;
+  animation: toast-in 180ms ease-out;
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+.toast > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.toast p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 6px;
+  margin: -4px -4px -4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.toast-success {
+  background: #e8f4ec;
+  color: #245639;
+  border-color: #c9e1d1;
+}
+.toast-warning {
+  background: #fff3df;
+  color: #815523;
+  border-color: #ead3ad;
+}
+.toast-error {
+  background: #fcebed;
+  color: #9c3349;
+  border-color: #eec6ce;
+}
+.toast-closing {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+    transition: none;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .toast-info {
+    background: #34304a;
+    color: #e2d9ff;
+    border-color: #5a4f7a;
+  }
+  .toast-success {
+    background: #1f402f;
+    color: #bcf0cf;
+    border-color: #3b6550;
+  }
+  .toast-warning {
+    background: #49371f;
+    color: #f6d7a6;
+    border-color: #765c34;
+  }
+  .toast-error {
+    background: #4b2530;
+    color: #ffd1db;
+    border-color: #794153;
+  }
+}

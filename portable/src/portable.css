@@ -2,7 +2,7 @@
   display: none !important;
 }
 .portable-toolbar {
-  margin: 0 0 20px;
+  margin: 0 0 12px;
 }
 .portable-toolbar > nav {
   display: flex;
@@ -43,8 +43,7 @@
   font-weight: 600;
   min-height: 28px;
 }
-.portable-panel p,
-.portable-help {
+.portable-panel p {
   font-size: 12px;
   line-height: 1.7;
   margin-top: 10px;
@@ -64,6 +63,44 @@
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+.portable-panel input[type='file'] {
+  padding: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 36px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.portable-panel input[type='file']::file-selector-button {
+  min-height: 36px;
+  margin: 0 10px 0 0;
+  padding: 8px 12px;
+  border: 1px solid #d9cff4;
+  border-radius: 8px;
+  background: #eee9ff;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.portable-panel input[type='file']:disabled,
+.portable-panel input[type='file']:disabled::file-selector-button {
+  cursor: default;
+}
+@media (hover: hover) {
+  .portable-panel
+    input[type='file']:not(:disabled):hover::file-selector-button {
+    border-color: var(--accent);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .portable-panel input[type='file']::file-selector-button {
+    background: #3b3155;
+    border-color: #65577e;
+  }
 }
 .portable-panel ul {
   list-style: none;
@@ -92,17 +129,14 @@
 .portable-pair {
   margin-top: 14px;
 }
-.portable-notice,
 .portable-download {
-  padding: 12px 14px;
-  background: #e8f4ec;
-  color: #245639;
+  padding: 10px 12px;
+  background: #eee9fb;
+  color: #574a8a;
   border-radius: 10px;
-  margin-top: 12px;
-  font-size: 13px;
-  line-height: 1.7;
-}
-.portable-download {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -160,9 +194,626 @@
   .portable-toolbar button[aria-pressed='true'] {
     background: #3b3155;
   }
-  .portable-notice,
   .portable-download {
     background: #1f402f;
     color: #bcf0cf;
+  }
+}
+
+.portable-header {
+  min-height: calc(64px + env(safe-area-inset-top, 0px));
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px;
+  gap: 10px;
+}
+.portable-header h1 {
+  flex: 1;
+  min-width: 0;
+  font-size: 20px;
+  white-space: nowrap;
+}
+.portable-header .remote-network {
+  flex-shrink: 0;
+  padding: 10px;
+}
+.portable-playback-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.portable-playback-state button {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.portable-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(380px, 92vw);
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0 18px 18px 0;
+  padding: 0 18px calc(24px + env(safe-area-inset-bottom, 0px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #f7f8fc;
+  color: inherit;
+  animation: portable-drawer-in 200ms ease-out;
+}
+.portable-drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.portable-drawer::backdrop {
+  background: #25293980;
+}
+.portable-drawer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 0 12px;
+  background: inherit;
+}
+.portable-drawer h2 {
+  font-size: 20px;
+}
+.portable-drawer h3 {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 12px 0;
+}
+.portable-drawer > section,
+.portable-drawer > details,
+.portable-drawer > footer {
+  flex-shrink: 0;
+}
+.portable-drawer .remote-ownership {
+  margin: 12px 0;
+  padding: 12px;
+  flex-wrap: wrap;
+}
+.portable-drawer .remote-ownership > div {
+  flex: 1 1 170px;
+}
+.portable-drawer button {
+  max-width: 100%;
+}
+.portable-menu-connection > button,
+.portable-menu-actions > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  margin-top: 8px;
+}
+.portable-device-info,
+.portable-menu-actions > p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.portable-menu-actions {
+  margin-top: 12px;
+}
+.portable-menu-footer {
+  margin-top: auto;
+  padding-top: 28px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.portable-menu-footer > small {
+  display: block;
+  margin-top: 16px;
+}
+.portable-menu-footer button {
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+.portable-drawer .toast-viewport {
+  left: 12px;
+  right: auto;
+  width: min(356px, calc(92vw - 24px));
+  transform: none;
+}
+.portable-spin {
+  animation: portable-spin 1s linear infinite;
+}
+@keyframes portable-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes portable-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@media (max-width: 360px) {
+  .portable-header h1 {
+    font-size: 18px;
+    gap: 6px;
+  }
+  .portable-header h1 img {
+    width: 23px;
+    height: 23px;
+  }
+  .portable-header {
+    gap: 4px;
+  }
+  .portable-drawer {
+    padding-inline: 14px;
+  }
+}
+@media (min-width: 700px) {
+  .remote-shell.portable-shell {
+    padding-bottom: calc(var(--remote-player-height, 240px) + 24px);
+  }
+  .portable-shell .remote-workspace {
+    display: block;
+  }
+  .portable-shell .remote-listening {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .portable-shell .remote-now {
+    display: none;
+  }
+  .portable-shell .remote-mini-track {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 10px;
+  }
+  .portable-shell .remote-mini-track > button {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    gap: 10px;
+    background: transparent;
+    text-align: left;
+  }
+  .portable-shell .remote-mini-track .remote-cover {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    border-radius: 7px;
+  }
+  .portable-shell .remote-mini-track .remote-cover-placeholder > span {
+    display: none;
+  }
+  .portable-shell .remote-mini-track > button > span:last-child {
+    min-width: 0;
+  }
+  .portable-shell .remote-mini-track strong,
+  .portable-shell .remote-mini-track small {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .portable-shell .remote-mini-track strong {
+    font-size: 13px;
+  }
+  .portable-shell .remote-mini-track small {
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .portable-shell .remote-mini-track > .remote-play-status {
+    flex-shrink: 0;
+    max-width: 120px;
+    text-align: right;
+    font-size: 10px;
+  }
+  .portable-shell .remote-player {
+    position: fixed;
+    z-index: 25;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(100%, 820px);
+    padding: 12px 24px calc(10px + env(safe-area-inset-bottom, 0px));
+    border-radius: 18px 18px 0 0;
+  }
+}
+@media (min-width: 700px) and (max-width: 1099px) {
+  .portable-shell .remote-player {
+    padding-top: 10px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .portable-shell .remote-mini-track {
+    padding-bottom: 6px;
+  }
+  .portable-shell .remote-player .remote-adjustments {
+    gap: 4px;
+  }
+  .portable-shell .remote-player-top {
+    margin-bottom: 6px;
+  }
+  .portable-shell .remote-seek {
+    margin: 8px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .portable-drawer,
+  .portable-spin {
+    animation: none;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .portable-drawer {
+    background: #171520;
+  }
+  .portable-drawer .remote-ownership {
+    background: #242130;
+  }
+}
+
+/* Desktop uses the same three areas as the native app. Playback is shared
+   with the narrow layout; only navigation placement and presentation change. */
+.remote-shell.portable-desktop {
+  --portable-sidebar-width: 230px;
+  max-width: none;
+  margin: 0 0 0 var(--portable-sidebar-width);
+  padding: 0 40px calc(var(--remote-player-height, 180px) + 32px);
+  font-size: 14px;
+}
+.remote-shell.portable-desktop.portable-sidebar-closed {
+  --portable-sidebar-width: 0px;
+}
+.portable-sidebar {
+  position: fixed;
+  z-index: 21;
+  top: 0;
+  left: 0;
+  bottom: var(--remote-player-height, 180px);
+  width: var(--portable-sidebar-width);
+  background: #fff;
+  border-right: 1px solid var(--line);
+  padding: 30px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.portable-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px;
+}
+.portable-sidebar-brand > div {
+  min-width: 0;
+}
+.portable-sidebar-brand strong {
+  display: block;
+  font-size: 19px;
+  letter-spacing: -0.7px;
+  white-space: nowrap;
+}
+.portable-sidebar-brand small {
+  display: block;
+  margin-top: 5px;
+  font-size: 9px;
+  letter-spacing: 4px;
+  color: var(--muted);
+}
+.portable-sidebar-label {
+  margin: 52px 12px 16px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+.portable-sidebar .remote-tabs {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  gap: 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  margin: 0;
+}
+.portable-sidebar .remote-tabs button {
+  flex: none;
+  min-height: 48px;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.portable-sidebar .remote-tabs button[aria-pressed='true'] {
+  background: #eee9fb;
+  box-shadow: none;
+}
+.portable-sidebar .remote-tabs button small {
+  display: block;
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--accent);
+  background: #e4dcf8;
+  font-size: 11px;
+}
+.portable-sidebar-status {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 24px 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.portable-sidebar-status > span {
+  width: 6px;
+  height: 6px;
+  background: #66a58d;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.portable-sidebar-bottom {
+  margin-top: auto;
+  padding-top: 20px;
+}
+.portable-sidebar-bottom > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  color: #777086;
+  font-size: 13px;
+}
+.portable-sidebar-bottom > small {
+  display: block;
+  margin-top: 24px;
+  text-align: center;
+  font-size: 10px;
+  color: var(--muted);
+}
+.portable-desktop .portable-header {
+  min-height: 82px;
+  margin: 0 -40px;
+  padding: 16px 28px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.portable-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  color: var(--muted);
+}
+.portable-breadcrumb > strong {
+  font-weight: 600;
+  color: #656277;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.portable-header-actions {
+  display: flex;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.portable-header-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #7d699f;
+}
+.portable-header-actions small {
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: #eee8fa;
+}
+.portable-desktop .portable-toolbar {
+  margin: 18px 0 0;
+}
+.portable-desktop .portable-toolbar > nav {
+  width: min(100%, 340px);
+}
+.portable-desktop .portable-toolbar > nav button {
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+.portable-library-intro {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  margin: 38px 0 34px;
+}
+.portable-library-intro > div:first-child > span {
+  color: #9381b8;
+  letter-spacing: 2.5px;
+  font-size: 9px;
+  font-weight: 700;
+}
+.portable-library-intro h2 {
+  margin: 16px 0 12px;
+  font-size: 32px;
+  letter-spacing: -1px;
+}
+.portable-library-intro h2 > span {
+  color: #a08bda;
+}
+.portable-library-intro p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.portable-library-actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.portable-library-actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.portable-desktop .remote-search {
+  margin: 28px 0;
+}
+.portable-desktop .remote-results-heading {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+  margin: 0 0 24px;
+}
+.portable-desktop .remote-results-heading h2 {
+  font-size: 14px;
+}
+.portable-desktop .remote-albums {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 24px;
+}
+.portable-desktop .remote-albums > button {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+.portable-desktop .remote-albums .remote-cover,
+.portable-desktop .remote-albums .remote-playlist-cover {
+  border-radius: 10px;
+}
+.portable-desktop .remote-card-text {
+  padding: 14px 0 4px;
+  gap: 7px;
+}
+.portable-desktop .remote-card-text strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.portable-desktop .remote-albums .remote-cover-placeholder > svg {
+  width: 33%;
+  height: 33%;
+}
+.portable-desktop .remote-player {
+  left: 0;
+  right: 0;
+  transform: none;
+  width: 100%;
+  border-radius: 0;
+  display: grid;
+  grid-template-columns: minmax(190px, 0.85fr) minmax(320px, 1.35fr) minmax(
+      230px,
+      0.8fr
+    );
+  align-items: center;
+  gap: 24px;
+  padding: 20px 28px calc(20px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -3px 18px #30284906;
+}
+.portable-desktop .remote-mini-track {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  padding: 0;
+  gap: 8px;
+}
+.portable-desktop .remote-mini-track > .remote-play-status {
+  order: -1;
+  max-width: none;
+  text-align: left;
+  padding-left: 66px;
+}
+.portable-desktop .remote-mini-track > .remote-play-status small {
+  display: none;
+}
+.portable-desktop .remote-mini-track .remote-cover {
+  flex-basis: 56px;
+  width: 56px;
+  height: 56px;
+}
+.portable-desktop .remote-mini-track > button {
+  flex: none;
+}
+.portable-desktop .remote-control-main {
+  min-width: 0;
+}
+.portable-desktop .remote-player-top {
+  display: none;
+}
+.portable-desktop .remote-player-top > span {
+  display: none;
+}
+.portable-desktop .remote-seek {
+  margin: 6px 0 0;
+}
+.portable-desktop .remote-adjustments {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  min-height: 100px;
+  padding-left: 24px;
+  border-left: 1px solid var(--line);
+  gap: 10px;
+}
+.portable-desktop .remote-speed {
+  justify-content: center;
+}
+.portable-desktop .remote-speed > span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 6px;
+}
+.portable-desktop .remote-volume {
+  flex: none;
+  width: 100%;
+}
+@media (prefers-color-scheme: dark) {
+  .portable-sidebar,
+  .portable-desktop .portable-header {
+    background: #242130;
+  }
+  .portable-sidebar .remote-tabs button[aria-pressed='true'] {
+    background: #3b3155;
+  }
+  .portable-sidebar .remote-tabs small {
+    background: #493a65;
+  }
+  .portable-breadcrumb > strong {
+    color: #d1c7e4;
   }
 }

@@ -7,7 +7,10 @@ import type {
 } from '../../../shared/remote'
 import { DEFAULT_COVER_ADJUSTMENT } from '../../../shared/cover'
 import { listTracks, setSetting, type SavedTrack } from '../storage/library'
-import { LocalPlayback } from './local'
+import { remoteSettingsSchema } from '../../../shared/remote'
+import { normalizeSpeed } from '../../../shared/playback'
+import { getSetting } from '../storage/library'
+import { LocalPlayback, type LocalPlaybackContext } from './local'
 
 const session: RemoteSession = {
   device: { id: 'local', name: 'この端末' },
@@ -30,6 +33,7 @@ export class LocalClient implements MusicClient {
   private listeners = new Set<() => void>()
   private state: MusicSnapshot
   private unsubscribe: () => void
+  private initialized = false
   constructor(readonly playback: LocalPlayback) {
     this.state = this.makeSnapshot()
     this.unsubscribe = playback.subscribe(() => this.publish())
@@ -51,33 +55,33 @@ export class LocalClient implements MusicClient {
         null)
       : null
     const player: RemotePlayback = {
-      ready: true,
+      ready: this.initialized,
       trackId: id,
-      queueEntryId: null,
+      queueEntryId: this.playback.queueEntryId,
       playing: !audio.paused,
       position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
       duration: Number.isFinite(audio.duration) ? audio.duration : 0,
-      speed: Math.round(audio.playbackRate * 100),
-      volume: audio.volume,
-      muted: audio.muted,
-      mode: 'single',
-      canPrevious: false,
-      canNext: false,
-      selectOnly: true,
-      settings: {
-        mode: 'single',
-        selectOnly: true,
-        startDelay: 0,
-        trackGap: 0,
-        startDelayEnabled: false,
-        trackGapEnabled: false,
-        fadeOutEnabled: false,
-        fadeOutAfter: 120,
-      },
-      waiting: null,
-      fading: false,
-      fadeRemaining: null,
-      reservation: null,
+      speed: this.playback.speed,
+      volume: this.playback.volume,
+      muted: this.playback.muted,
+      mode: this.playback.settings.mode,
+      canPrevious: this.playback.canPrevious,
+      canNext: this.playback.canNext,
+      selectOnly: this.playback.settings.selectOnly,
+      settings: this.playback.settings,
+      waiting: this.playback.waiting,
+      fading: this.playback.fadeState?.phase === 'fading',
+      fadeRemaining: this.playback.fadeState?.remaining ?? null,
+      reservation: this.playback.reservation
+        ? {
+            trackId:
+              [...this.tracks].find(
+                ([, track]) =>
+                  track.key === this.playback.reservation!.track.key,
+              )?.[0] ?? 0,
+            kind: this.playback.reservation.kind,
+          }
+        : null,
     }
     return {
       phase: 'connected',
@@ -85,9 +89,11 @@ export class LocalClient implements MusicClient {
       library: this.library,
       player,
       session,
-      error: audio.error
-        ? '音源を再生できません。保存し直すか、別の音源を選択してください。'
-        : null,
+      error:
+        this.playback.error ??
+        (audio.error
+          ? '音源を再生できません。保存し直すか、別の音源を選択してください。'
+          : null),
     }
   }
   private publish() {
@@ -95,6 +101,34 @@ export class LocalClient implements MusicClient {
     for (const listener of this.listeners) listener()
   }
   async reconnect() {
+    if (!this.initialized) {
+      const preferences = await getSetting<{
+        settings?: unknown
+        speed?: number
+        volume?: number
+        muted?: boolean
+      }>('localPlayback')
+      const settings = remoteSettingsSchema.safeParse(preferences?.settings)
+      if (settings.success)
+        await this.playback.command({ type: 'settings', value: settings.data })
+      const speed = preferences?.speed ?? (await getSetting<number>('speed'))
+      if (typeof speed === 'number' && Number.isFinite(speed))
+        await this.playback.command({
+          type: 'speed',
+          value: normalizeSpeed(speed),
+        })
+      if (
+        typeof preferences?.volume === 'number' &&
+        Number.isFinite(preferences.volume)
+      )
+        await this.playback.command({
+          type: 'volume',
+          value: preferences.volume,
+        })
+      if (typeof preferences?.muted === 'boolean')
+        await this.playback.command({ type: 'muted', value: preferences.muted })
+      this.initialized = true
+    }
     const saved = await listTracks()
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const covers: string[] = []
@@ -134,6 +168,13 @@ export class LocalClient implements MusicClient {
         tags: track.metadata?.track.tags ?? [],
       })
     }
+    for (const album of albums.values())
+      album.tracks.sort(
+        (a, b) =>
+          (tracks.get(a.id)?.metadata?.track.trackNumber ?? 0) -
+            (tracks.get(b.id)?.metadata?.track.trackNumber ?? 0) ||
+          a.title.localeCompare(b.title, 'ja', { numeric: true }),
+      )
     for (const url of this.covers) URL.revokeObjectURL(url)
     this.covers = covers
     this.tracks = tracks
@@ -143,40 +184,66 @@ export class LocalClient implements MusicClient {
       playlists: [],
       queue: [],
     }
+    this.playback.reconcile(saved)
     this.publish()
+  }
+  async select(
+    trackId: number,
+    context?: LocalPlaybackContext,
+    entryId: string | null = null,
+    autoplay = false,
+  ) {
+    const track = this.tracks.get(trackId)
+    if (!track) throw new Error('この曲を端末に保存してから再生してください。')
+    const album = this.library.albums.find((album) =>
+      album.tracks.some((item) => item.id === trackId),
+    )!
+    const selectionContext = context ?? {
+      id: `album:${album.id}`,
+      items: album.tracks.flatMap((item) => {
+        const track = this.tracks.get(item.id)
+        return track ? [{ track, entryId: null }] : []
+      }),
+    }
+    await this.playback.select(track, selectionContext, entryId, autoplay)
+    this.publish()
+  }
+  private async savePreferences() {
+    await setSetting('localPlayback', {
+      settings: this.playback.settings,
+      speed: this.playback.speed,
+      volume: this.playback.volume,
+      muted: this.playback.muted,
+    })
+    await setSetting('speed', this.playback.speed)
   }
   async command(command: RemoteCommand) {
     if (command.type === 'selectTrack' || command.type === 'playTrack') {
+      await this.select(
+        command.trackId,
+        undefined,
+        null,
+        command.type === 'playTrack' || !this.playback.settings.selectOnly,
+      )
+    } else if (command.type === 'reserve') {
       const track = this.tracks.get(command.trackId)
-      if (!track) throw new Error('保存曲が見つかりません。')
-      await this.playback.select(track)
-      if (command.type === 'playTrack')
-        await this.playback.command({ type: 'toggle' })
-    } else if (command.type === 'seek') {
-      this.playback.audio.currentTime = Math.max(
-        0,
-        Math.min(this.playback.audio.duration || 0, command.seconds),
-      )
-    } else if (command.type === 'adjustSpeed') {
-      const value = Math.max(
-        50,
-        Math.min(
-          150,
-          Math.round(this.playback.audio.defaultPlaybackRate * 100) +
-            command.direction * 5,
-        ),
-      )
-      await this.playback.command({ type: 'speed', value })
-      await setSetting('speed', value)
-    } else if (
-      command.type === 'toggle' ||
-      command.type === 'stop' ||
-      command.type === 'speed' ||
-      command.type === 'seekBy'
-    ) {
+      if (!track)
+        throw new Error('この曲を端末に保存してから予約してください。')
+      this.playback.reserve(track, command.kind)
+    } else {
       await this.playback.command(command)
-      if (command.type === 'speed') await setSetting('speed', command.value)
-    } else throw new Error('この操作は端末で再生では利用できません。')
+      if (
+        [
+          'settings',
+          'mode',
+          'speed',
+          'adjustSpeed',
+          'volume',
+          'muted',
+        ].includes(command.type)
+      )
+        await this.savePreferences()
+    }
     this.publish()
   }
   async claim() {

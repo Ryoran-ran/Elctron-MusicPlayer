@@ -7,10 +7,12 @@ import { PreferenceStore } from './services/preferences'
 import { mediaResponse } from './services/media'
 import { registerIpc } from './ipc'
 import { RemoteServer } from './services/remote'
+import { RemoteCertificateService } from './services/remote-certificate'
 import { HistoryStore } from './services/history'
 import { PC_ACTOR } from '../../shared/history'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
+const certificateDirectory = path.resolve(directory, '../../.remote-https')
 const iconPath = path.join(directory, '../renderer/assets/app-icon-512.png')
 protocol.registerSchemesAsPrivileged([
   {
@@ -24,6 +26,19 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 app.setName('Dance Music Library')
+const remoteCertificate = new RemoteCertificateService({
+  caPath:
+    process.env.DANCE_REMOTE_CA ??
+    (!app.isPackaged && !process.env.DANCE_REMOTE_CERT
+      ? path.join(certificateDirectory, 'ca.pem')
+      : undefined),
+  serverCertificatePath:
+    process.env.DANCE_REMOTE_CERT ||
+    (!app.isPackaged
+      ? path.join(certificateDirectory, 'server.pem')
+      : undefined),
+  exportRoot: path.join(app.getPath('userData'), 'remote-public-certificates'),
+})
 const library = new LibraryService()
 let window: BrowserWindow | null = null
 let preferences: PreferenceStore
@@ -133,6 +148,7 @@ function createWindow(): void {
     path.join(app.getPath('userData'), 'Library'),
     remote,
     history,
+    remoteCertificate,
   )
   const captureWindowSize = () => {
     if (!current.isMaximized() && !current.isFullScreen()) {

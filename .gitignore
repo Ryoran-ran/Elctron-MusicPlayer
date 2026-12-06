@@ -10,3 +10,6 @@ playwright-report/
 .DS_Store
 
 release/
+
+# Local HTTPS credentials stay on this PC.
+.remote-https/

@@ -6,6 +6,15 @@ import {
 } from './playback'
 import type { LibrarySnapshot } from './types'
 
+export type RemoteCertificateInfo =
+  | { available: false }
+  | {
+      available: true
+      canNativeShare: boolean
+      name: string
+      fingerprint: string
+    }
+
 export interface RemoteStatus {
   portableEnabled?: boolean
   portableConnections?: { label: string; url: string; qrCode: string }[]
