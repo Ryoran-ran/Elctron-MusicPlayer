@@ -138,6 +138,16 @@ export class LocalPlayback {
   // Create/resume during the original button gesture, before reading IndexedDB.
   // Web Audio also supplies volume/fade on iOS, where audio.volume is ignored.
   prepareOutput() {
+    // Web Audio defaults to ambient audio. Declare music playback where the
+    // platform supports it, including when continuing with the screen locked.
+    try {
+      const session = (
+        navigator as Navigator & { audioSession?: { type: string } }
+      ).audioSession
+      if (session && session.type !== 'playback') session.type = 'playback'
+    } catch {
+      // This optional API must not prevent playback on other browsers.
+    }
     if (!this.output && typeof AudioContext !== 'undefined') {
       this.output = new AudioContext()
       this.gain = this.output.createGain()
