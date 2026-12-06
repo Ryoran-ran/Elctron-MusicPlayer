@@ -406,13 +406,13 @@ function App() {
     if (!('mediaSession' in navigator) || mode !== 'local') return
     const handlers = {
       play: () => {
-        if (playback.track && playback.audio.paused)
+        if (playback.track && !playback.playing)
           void local
             .command({ type: 'toggle' })
             .catch((error) => reportError(message(error)))
       },
       pause: () => {
-        if (!playback.audio.paused || playback.waiting !== null)
+        if (playback.playing || playback.waiting !== null)
           void local
             .command({ type: 'toggle' })
             .catch((error) => reportError(message(error)))
@@ -1250,7 +1250,7 @@ function App() {
                     disabled={busy}
                     onClick={() => {
                       if (
-                        !playback.audio.paused ||
+                        playback.playing ||
                         playback.waiting !== null ||
                         (mode === 'remote' &&
                           (state.player?.playing ||

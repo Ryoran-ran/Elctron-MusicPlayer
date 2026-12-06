@@ -76,6 +76,164 @@ function setup(t: TestContext, read = async () => new Blob(['audio'])) {
   return { player, audio: player.audio as unknown as TestAudio }
 }
 
+class DeferredSeekAudio extends TestAudio {
+  seeking = false
+  private actualTime = 0
+  private requestedTime = 0
+  constructor() {
+    super()
+    Object.defineProperty(this, 'currentTime', {
+      get: () => this.actualTime,
+      set: (value: number) => {
+        this.requestedTime = value
+        this.seeking = true
+      },
+    })
+  }
+  load() {
+    this.readyState = 0
+    this.duration = NaN
+    this.actualTime = 0
+    this.seeking = false
+    this.ended = false
+  }
+  metadataReady() {
+    this.readyState = 4
+    this.duration = 30
+    this.dispatchEvent(new Event('loadedmetadata'))
+  }
+  finishSeek() {
+    this.actualTime = this.requestedTime
+    this.seeking = false
+    this.dispatchEvent(new Event('seeked'))
+  }
+}
+async function setupWebKitSeek(t: TestContext) {
+  const audioDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Audio')
+  const outputDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'AudioContext',
+  )
+  const agent = Object.getOwnPropertyDescriptor(navigator, 'userAgent')
+  Object.defineProperty(navigator, 'userAgent', {
+    configurable: true,
+    value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/27.3 Safari/605.1.15',
+  })
+  Object.defineProperty(globalThis, 'Audio', {
+    configurable: true,
+    value: DeferredSeekAudio,
+  })
+  class Output extends EventTarget {
+    state = 'running'
+    destination = {}
+    createGain() {
+      return { gain: { value: 1 }, connect() {} }
+    }
+    createMediaElementSource() {
+      return { connect() {} }
+    }
+    async resume() {}
+    async close() {}
+  }
+  Object.defineProperty(globalThis, 'AudioContext', {
+    configurable: true,
+    value: Output,
+  })
+  const player = new LocalPlayback(async () => new Blob(['audio']))
+  const audio = player.audio as unknown as DeferredSeekAudio
+  t.after(() => {
+    player.dispose()
+    if (audioDescriptor)
+      Object.defineProperty(globalThis, 'Audio', audioDescriptor)
+    else Reflect.deleteProperty(globalThis, 'Audio')
+    if (outputDescriptor)
+      Object.defineProperty(globalThis, 'AudioContext', outputDescriptor)
+    else Reflect.deleteProperty(globalThis, 'AudioContext')
+    if (agent) Object.defineProperty(navigator, 'userAgent', agent)
+    else Reflect.deleteProperty(navigator, 'userAgent')
+  })
+  await player.select(tracks[0], context)
+  audio.metadataReady()
+  await player.command({ type: 'toggle' })
+  return { player, audio }
+}
+
+test('WebKit seeks and stop/replay wait for real media readiness while retaining the requested position and duration', async (t) => {
+  const { player, audio } = await setupWebKitSeek(t)
+  await player.command({ type: 'speed', value: 105 })
+  await player.command({ type: 'volume', value: 0.4 })
+  const seek = player.command({ type: 'seek', seconds: 12 })
+  assert.equal(player.position, 12)
+  assert.equal(player.duration, 30)
+  assert.equal(player.playing, true)
+  assert.equal(audio.paused, true)
+  assert.equal(audio.plays, 1)
+  audio.metadataReady()
+  assert.equal(audio.plays, 1)
+  audio.finishSeek()
+  await seek
+  assert.equal(audio.currentTime, 12)
+  assert.equal(audio.plays, 2)
+  assert.equal(audio.paused, false)
+  player.stop()
+  const replay = player.command({ type: 'toggle' })
+  await flush()
+  assert.equal(player.position, 0)
+  assert.equal(player.duration, 30)
+  assert.equal(audio.plays, 2)
+  audio.metadataReady()
+  audio.finishSeek()
+  await replay
+  assert.equal(audio.currentTime, 0)
+  assert.equal(audio.plays, 3)
+  assert.equal(player.speed, 105)
+  assert.equal(player.volume, 0.4)
+})
+
+test('WebKit stop and pause cancel resume after a pending seek without reviving old audio', async (t) => {
+  const { player, audio } = await setupWebKitSeek(t)
+  const seek = player.command({ type: 'seek', seconds: 12 })
+  player.stop()
+  audio.metadataReady()
+  audio.finishSeek()
+  await seek
+  assert.equal(audio.currentTime, 0)
+  assert.equal(audio.paused, true)
+  assert.equal(audio.plays, 1)
+  const play = player.command({ type: 'toggle' })
+  await play
+  const secondSeek = player.command({ type: 'seek', seconds: 15 })
+  await player.command({ type: 'toggle' })
+  audio.metadataReady()
+  audio.finishSeek()
+  await secondSeek
+  assert.equal(audio.currentTime, 15)
+  assert.equal(player.playing, false)
+  assert.equal(audio.paused, true)
+  assert.equal(audio.plays, 2)
+})
+
+test('WebKit rapid seeks retain only the latest target and a stopped pending play never restarts', async (t) => {
+  const { player, audio } = await setupWebKitSeek(t)
+  const first = player.command({ type: 'seek', seconds: 8 })
+  const second = player.command({ type: 'seek', seconds: 16 })
+  audio.metadataReady()
+  audio.finishSeek()
+  await Promise.all([first, second])
+  assert.equal(audio.currentTime, 16)
+  assert.equal(audio.plays, 2)
+  player.stop()
+  const pendingPlay = player.command({ type: 'toggle' })
+  await flush()
+  player.stop()
+  audio.metadataReady()
+  audio.finishSeek()
+  await pendingPlay
+  assert.equal(audio.currentTime, 0)
+  assert.equal(audio.paused, true)
+  assert.equal(audio.plays, 2)
+})
+
 test('local playback invalidates older media loads and does not start a cancelled selection', async (t) => {
   let resolveA!: (blob: Blob) => void
   const pending = new Promise<Blob>((resolve) => {

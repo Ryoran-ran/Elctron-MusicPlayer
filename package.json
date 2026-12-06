@@ -24,6 +24,7 @@
     "portable:build": "vite build --config portable/vite.config.ts",
     "portable:serve": "node portable/scripts/serve.mjs",
     "test:portable": "npm run build && playwright test tests/e2e/portable.spec.ts",
+    "test:portable:webkit": "playwright test --config playwright.webkit.config.ts",
     "fixtures": "node scripts/create-fixtures.mjs",
     "icons": "node scripts/create-icons.mjs",
     "release:check": "node scripts/check-release.mjs",

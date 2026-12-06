@@ -26,6 +26,13 @@ interface Selection extends LocalPlaybackItem {
     resume: Selection
   }
 }
+interface PendingSeek {
+  seconds: number
+  duration: number
+  resume: boolean
+  done: Promise<boolean>
+  cancel: () => void
+}
 export const DEFAULT_LOCAL_SETTINGS: RemoteSettings = {
   mode: 'single',
   selectOnly: false,
@@ -53,6 +60,12 @@ export class LocalPlayback {
   private listeners = new Set<() => void>()
   private output: AudioContext | null = null
   private gain: GainNode | null = null
+  private pendingSeek: PendingSeek | null = null
+  // WebKit's media-element Web Audio bridge can keep playing old buffered
+  // samples after currentTime changes. Reload the local Blob before seeking.
+  private readonly reloadOnSeek =
+    /AppleWebKit/.test(navigator.userAgent) &&
+    !/Chrome\/|Chromium\/|Edg\/|OPR\/|Android/.test(navigator.userAgent)
   private readonly countdown = new PlaybackCountdown((state) => {
     this.waiting = state?.remaining ?? null
     this.notify()
@@ -97,6 +110,95 @@ export class LocalPlayback {
   get speed() {
     return Math.round(this.audio.defaultPlaybackRate * 100)
   }
+  get position() {
+    return (
+      this.pendingSeek?.seconds ??
+      (Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0)
+    )
+  }
+  get duration() {
+    return (
+      this.pendingSeek?.duration ??
+      (Number.isFinite(this.audio.duration) ? this.audio.duration : 0)
+    )
+  }
+  get playing() {
+    return this.pendingSeek?.resume ?? !this.audio.paused
+  }
+  private resetMediaPosition(
+    seconds: number,
+    resume = false,
+    duration = this.duration,
+  ) {
+    this.pendingSeek?.cancel()
+    if (!this.reloadOnSeek || !this.output || !this.audio.src) {
+      if (this.audio.src) this.audio.currentTime = seconds
+      return Promise.resolve(true)
+    }
+    let settle!: (value: boolean) => void
+    const done = new Promise<boolean>((resolve) => {
+      settle = resolve
+    })
+    const listeners = new AbortController()
+    const task: PendingSeek = {
+      seconds,
+      duration,
+      resume,
+      done,
+      cancel: () => finish(false),
+    }
+    let finished = false
+    const finish = (success: boolean) => {
+      if (finished) return
+      finished = true
+      clearTimeout(timeout)
+      listeners.abort()
+      if (this.pendingSeek === task) this.pendingSeek = null
+      settle(success)
+      this.notify()
+    }
+    const timeout = setTimeout(() => {
+      this.error =
+        '再生位置の変更が完了しませんでした。もう一度操作してください。'
+      finish(false)
+    }, 12000)
+    const seeked = () => {
+      if (
+        !this.audio.seeking &&
+        Math.abs(this.audio.currentTime - seconds) < 0.1
+      )
+        finish(true)
+    }
+    const ready = () => {
+      if (finished || this.audio.readyState < 1) return
+      try {
+        this.audio.playbackRate = this.audio.defaultPlaybackRate
+        this.audio.currentTime = seconds
+        if (!this.audio.seeking) seeked()
+      } catch {
+        this.error =
+          '再生位置を変更できませんでした。もう一度操作してください。'
+        finish(false)
+      }
+    }
+    this.pendingSeek = task
+    this.audio.addEventListener('loadedmetadata', ready, {
+      signal: listeners.signal,
+    })
+    this.audio.addEventListener('seeked', seeked, { signal: listeners.signal })
+    this.audio.addEventListener('error', () => finish(false), {
+      signal: listeners.signal,
+    })
+    try {
+      this.audio.pause()
+      this.audio.load()
+      ready()
+    } catch {
+      this.error = '再生位置を変更できませんでした。もう一度操作してください。'
+      finish(false)
+    }
+    return done
+  }
   get canNext() {
     return !!(this.reservation || this.adjacent(1))
   }
@@ -130,7 +232,7 @@ export class LocalPlayback {
   }
   private failed = () => {
     if (!this.track || !this.audio.error) return
-    this.stop()
+    this.stop(false)
     this.error =
       '音源を再生できません。保存し直すか、別の音源を選択してください。'
     this.notify()
@@ -211,7 +313,7 @@ export class LocalPlayback {
   }
   private async load(selection: Selection, autoplay: boolean, delay: number) {
     // Stop invalidates pending blob reads, countdowns and old play promises.
-    this.stop()
+    this.stop(false)
     const revision = this.revision
     this.error = null
     const [blob] = await Promise.all([
@@ -250,7 +352,11 @@ export class LocalPlayback {
           this.fade.arm(this.settings.fadeOutAfter)
       }
       try {
+        const seek = this.pendingSeek
+        if (seek) seek.resume = true
         await this.prepareOutput()
+        if (revision !== this.revision) return
+        if (seek && !(await seek.done)) return
         if (revision !== this.revision) return
         await this.audio.play()
         if (revision === this.revision) this.restart = false
@@ -309,17 +415,20 @@ export class LocalPlayback {
         this.notify()
       })
   }
-  stop() {
+  stop(resetSource = true) {
+    const duration = this.duration
     ++this.revision
     this.countdown.cancel()
+    this.pendingSeek?.cancel()
     this.audio.pause()
     this.fade.cancel()
     this.restart = true
-    if (this.audio.src) this.audio.currentTime = 0
+    if (resetSource) void this.resetMediaPosition(0, false, duration)
+    else if (this.audio.src) this.audio.currentTime = 0
     this.notify()
   }
   clear() {
-    this.stop()
+    this.stop(false)
     this.selection = null
     this.reservation = null
     this.audio.removeAttribute('src')
@@ -391,8 +500,7 @@ export class LocalPlayback {
         if (this.countdown.pending) {
           ++this.revision
           this.countdown.cancel()
-        } else if (this.audio.paused) {
-          await this.prepareOutput()
+        } else if (!this.playing) {
           await this.begin(
             this.restart && this.settings.startDelayEnabled
               ? this.settings.startDelay
@@ -400,11 +508,11 @@ export class LocalPlayback {
           )
         } else {
           ++this.revision
+          if (this.pendingSeek) this.pendingSeek.resume = false
           this.audio.pause()
         }
       } else if (command.type === 'startNow') {
         if (this.countdown.pending) {
-          await this.prepareOutput()
           await this.begin(0)
         }
       } else if (command.type === 'stop') this.stop()
@@ -413,13 +521,20 @@ export class LocalPlayback {
         const seconds =
           command.type === 'seek'
             ? command.seconds
-            : this.audio.currentTime + command.direction * SEEK_STEP_SECONDS
-        this.audio.currentTime = Math.max(
-          0,
-          Math.min(this.audio.duration || 0, seconds),
-        )
+            : this.position + command.direction * SEEK_STEP_SECONDS
+        const target = Math.max(0, Math.min(this.duration, seconds))
+        if (this.reloadOnSeek && this.output) {
+          const resume = this.playing
+          const revision = ++this.revision
+          const output = resume ? this.prepareOutput() : Promise.resolve()
+          const [ready] = await Promise.all([
+            this.resetMediaPosition(target, resume),
+            output,
+          ])
+          if (ready && resume && revision === this.revision) await this.begin(0)
+        } else this.audio.currentTime = target
       } else if (command.type === 'step') {
-        const autoplay = !this.audio.paused || this.countdown.pending
+        const autoplay = this.playing || this.countdown.pending
         const pending = command.direction === 1 ? this.reservation : null
         const next: Selection | null = pending
           ? {
