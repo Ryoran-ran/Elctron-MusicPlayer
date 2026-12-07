@@ -1,8 +1,8 @@
 # Mac版の配布と更新
 
-現在のソースのバージョンは **0.1.4**（初回テスト配布は **0.1.0**）。Portable版0.0.7の更新ではPC版の番号を維持し、新しいPC版リリースは作成しません。Windows版と、アプリ内での自動入れ替えは今回の対象外です。
+現在のソースのバージョンはPC版 **0.1.5**／Portable版 **0.0.8**（初回テスト配布は **0.1.0**）。今回は両方を更新し、PCアプリにもPortable版0.0.8を同梱します。Windows版と、アプリ内での自動入れ替えは今回の対象外です。
 
-未リリースの「PC再起動後もPortable接続の許可を保持する」修正はPC側の変更です。配布する際はPC版にも新しいバージョンを設定してください。Portable版だけを公開しても既存のPCアプリには反映されません。
+「PC再起動後もPortable接続の許可を保持する」修正とPC側のフェード再生修正は、PC版0.1.5への更新が必要です。Portable版だけを公開しても既存のPCアプリには反映されません。断続的な無音の原因は調査中で、Portable版0.0.8には診断ログを追加しています。
 
 ## 利用者の更新操作
 
@@ -27,8 +27,8 @@ npm run test:packaged
 
 `release/`へ次のファイルを作ります（Apple Siliconの場合）。Intel Macで実行すると`x64`になります。
 
-- `Dance-Music-Library-0.1.4-mac-arm64.dmg`
-- `Dance-Music-Library-0.1.4-mac-arm64.zip`
+- `Dance-Music-Library-0.1.5-mac-arm64.dmg`
+- `Dance-Music-Library-0.1.5-mac-arm64.zip`
 - `mac-arm64/Dance Music Library.app`
 
 `dist:mac`はバージョンと更新履歴を確認してからビルドし、公開はしません。`test:packaged`は作成済みアプリを使い、起動・バージョン・SQLite・音源の取り込み・画像処理・再起動後の保存状態を一時プロファイルで検証します。普段のデータには触れません。

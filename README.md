@@ -1,6 +1,6 @@
 # Dance Music Library
 
-社交ダンス教室のCD棚をローカルで管理するmacOS向け音楽プレーヤー。**v0.1.4 / テスト配布版**。
+社交ダンス教室のCD棚をローカルで管理するmacOS向け音楽プレーヤー。**v0.1.5 / テスト配布版**。
 
 Electron・React・TypeScript（strict）・Vite・SQLite（better-sqlite3）を使用します。バックエンドサーバーは不要です。
 
@@ -51,9 +51,9 @@ npm run portable:serve
 
 PCで`http://localhost:4174/`を開いて開発確認できます。スマホ実機にはHTTPS配信が必要です。配信方法・信頼済み証明書・PC側の明示許可・機内モードの確認手順は[統合PWAの実装計画](docs/portable-implementation-plan.md)、未検証項目は[タスク一覧](docs/portable-tasks.md)を参照してください。追加指示に従いUI統合を先に進めていますが、iPhone/iPad/Androidの実機確認は未完了です。
 
-現在のソースはPC版 **0.1.4**／Portable版 **0.0.7** です。今回はPortable版のみの更新で、PC版のバージョンは維持します。変更内容は[更新履歴](CHANGELOG.md)を参照してください。この作業ではGitHub ReleaseやPagesへの公開は行っていません。`main`へのマージ後、Portable版は「Portable PWA preview」がLint・型チェック・ビルドの成功後にGitHub Pagesへ自動公開します。PC版の配布ビルドは同じバージョンのタグがあればスキップします。Portable版の手動実行も残し、`deploy`をオフにした場合は成果物の保存のみ、オンにした場合は公開まで行います。
+現在のソースはPC版 **0.1.5**／Portable版 **0.0.8** です。今回は両方のバージョンを更新します。変更内容は[更新履歴](CHANGELOG.md)を参照してください。この作業ではGitHub ReleaseやPagesへの公開は行っていません。`main`へのマージ後、Portable版は「Portable PWA preview」がLint・型チェック・ビルドの成功後にGitHub Pagesへ自動公開します。PC版は未作成のバージョンのタグとRelease下書きを自動作成し、同じバージョンのタグがある場合は配布ビルドをスキップします。Portable版の手動実行も残し、`deploy`をオフにした場合は成果物の保存のみ、オンにした場合は公開まで行います。
 
-未リリースのPC再起動後の接続修正はPCアプリ側も変更しているため、配布時にはPC版のバージョン更新が必要です。Portable版0.0.7の更新履歴とは分けて記録しています。
+PC再起動後の接続許可保持とPC側のフェード再生修正は、PC版0.1.5への更新で反映されます。Portable版だけの更新では既存のPCアプリには反映されません。断続的な無音の原因は引き続き調査中で、Portable版0.0.8には調査用の診断ログを追加しています。
 
 PWA 0.0.3は[統合プレーヤー](https://ryoran-ran.github.io/Elctron-MusicPlayer/)として公開済みです。PC版0.1.2の「端末接続」で「スマホでの再生・音源保存を許可」をオンにし、「PC・スマホで再生」のQRコードをスマホで読み取ります。統合画面にPCの接続先が自動入力されるので、端末名を確認して「PCへ接続・登録」を押してください。以後はスマホ画面上部の「PCで再生／端末で再生」で切り替えます。従来のリモコン用QRも引き続き利用できます。公開画面の起動・再生先切り替え・アプリ本体のオフライン準備表示はPCのChromeで確認済みです。実際のスマホからPCへの接続と音源保存は別途確認が必要です。
 
