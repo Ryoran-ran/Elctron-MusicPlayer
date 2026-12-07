@@ -954,3 +954,19 @@
 .portable-qr-scanner > footer > .portable-photo-qr {
   flex-basis: 100%;
 }
+.portable-diagnostics summary {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.portable-diagnostics button {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  margin: 0.6rem 0;
+}
+.portable-diagnostics small {
+  display: block;
+  margin-top: 0.6rem;
+}

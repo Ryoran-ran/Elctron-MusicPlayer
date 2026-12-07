@@ -3739,6 +3739,156 @@ async function finishAudio(page: Page) {
   })
 }
 
+test('local diagnostics mark incidents without interrupting playback and export prior sessions after restart while offline', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-diagnostics-'))
+  const host = await server()
+  let app = await launch(path.join(root, 'profile'))
+  try {
+    let page = await portable(app)
+    await storage(page)
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'Private Song.wav',
+        mimeType: 'audio/wav',
+        buffer: silence(),
+      })
+    await expect.poll(async () => (await counts(page)).tracks).toBe(1)
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: 'Private Songを再生', exact: true })
+      .click()
+    await expect.poll(() => paused(page)).toBe(false)
+    const audio = page.locator('audio')
+    const position = await audio.evaluate(
+      (a) => (a as HTMLAudioElement).currentTime,
+    )
+    await menu(page)
+    await page.locator('.portable-diagnostics summary').click()
+    await page
+      .getByRole('button', { name: '音が出ない状態を記録', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', { name: '音が出ない状態を記録', exact: true }),
+    ).toBeEnabled()
+    await expect(
+      page.locator('.portable-diagnostics [role=status]'),
+    ).toContainText('保存済み')
+    expect(await paused(page)).toBe(false)
+    await expect
+      .poll(() => audio.evaluate((a) => (a as HTMLAudioElement).currentTime))
+      .toBeGreaterThan(position)
+    const readRecords = () =>
+      page.evaluate(
+        () =>
+          new Promise<
+            import('../../portable/src/diagnostics/journal').DiagnosticRecord[]
+          >((resolve, reject) => {
+            const req = indexedDB.open('dance-portable-diagnostics', 1)
+            req.onerror = () => reject(req.error)
+            req.onsuccess = () => {
+              const db = req.result
+              const tx = db.transaction('events')
+              const records = tx.objectStore('events').getAll()
+              records.onsuccess = () =>
+                resolve(records.result.map((item) => item.record))
+              tx.oncomplete = () => db.close()
+            }
+          }),
+      )
+    const marker = (await readRecords()).findLast(
+      (record) => record.event === 'user-report',
+    )!
+    expect(marker).toBeTruthy()
+    expect(marker.state).toMatchObject({
+      audio: { paused: false, muted: false },
+      output: { state: 'running', gain: 1 },
+      settings: { fadeOutEnabled: false },
+    })
+    const exported = path.join(root, 'diagnostics.json')
+    await app.evaluate(({ session }, target) => {
+      session
+        .fromPartition('persist:portable-proof')
+        .on('will-download', (_event, item) => item.setSavePath(target))
+    }, exported)
+    await page
+      .getByRole('button', { name: '診断ログを出力', exact: true })
+      .click()
+    await expect
+      .poll(async () => {
+        try {
+          return JSON.parse(await readFile(exported, 'utf8')).format
+        } catch {
+          return null
+        }
+      })
+      .toBe('dance-portable-playback-diagnostics')
+    let report = JSON.parse(await readFile(exported, 'utf8'))
+    expect(
+      report.records.some((record: { id: string }) => record.id === marker.id),
+    ).toBe(true)
+    expect(JSON.stringify(report)).not.toContain('Private Song')
+    expect(JSON.stringify(report)).not.toContain('blob:')
+    expect(report.storageError).toBeNull()
+    await app.close()
+    app = await launch(path.join(root, 'profile'))
+    page = await portable(app)
+    await app.evaluate(async ({ session }) => {
+      const browser = session.fromPartition('persist:portable-proof')
+      browser.enableNetworkEmulation({ offline: true })
+      await browser.closeAllConnections()
+    })
+    await page.reload()
+    expect(await paused(page)).toBe(true)
+    await menu(page)
+    await page.locator('.portable-diagnostics summary').click()
+    await app.evaluate(
+      ({ session }, target) => {
+        session
+          .fromPartition('persist:portable-proof')
+          .on('will-download', (_event, item) => item.setSavePath(target))
+      },
+      path.join(root, 'after-restart.json'),
+    )
+    await page
+      .getByRole('button', { name: '診断ログを出力', exact: true })
+      .click()
+    await expect
+      .poll(async () => {
+        try {
+          return JSON.parse(
+            await readFile(path.join(root, 'after-restart.json'), 'utf8'),
+          ).format
+        } catch {
+          return null
+        }
+      })
+      .toBe('dance-portable-playback-diagnostics')
+    report = JSON.parse(
+      await readFile(path.join(root, 'after-restart.json'), 'utf8'),
+    )
+    expect(report.currentSession).not.toBe(marker.session)
+    expect(
+      report.records.some((record: { id: string }) => record.id === marker.id),
+    ).toBe(true)
+    expect(report.storageError).toBeNull()
+    await expect(page.locator('.portable-diagnostics')).toBeVisible()
+    await page.screenshot({ path: '.test-data/portable-diagnostics-phone.png' })
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('local playback supports modes, timers, reservations, actual-play-time fades and persisted independent preferences', async () => {
   test.setTimeout(90000)
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-playback-'))

@@ -88,6 +88,47 @@ function playbackClock(t: TestContext) {
   }
 }
 
+test('diagnostic snapshots observe output state without resuming, reloading, changing volume or starting playback, and a broken logger cannot interrupt playback', async (t) => {
+  setup(t)
+  const records: { event: string; state: unknown }[] = []
+  const player = new LocalPlayback(
+    async () => new Blob(['audio']),
+    (event, state) => {
+      records.push({ event, state })
+      throw new Error('logger failure')
+    },
+  )
+  t.after(() => player.dispose())
+  const audio = player.audio as unknown as TestAudio
+  await player.select(tracks[0], context, null, true)
+  const before = {
+    plays: audio.plays,
+    position: audio.currentTime,
+    volume: audio.volume,
+    paused: audio.paused,
+  }
+  player.diagnosticSnapshot()
+  assert.deepEqual(
+    {
+      plays: audio.plays,
+      position: audio.currentTime,
+      volume: audio.volume,
+      paused: audio.paused,
+    },
+    before,
+  )
+  audio.finish()
+  await player.select(tracks[1], context, null, true)
+  assert.equal(audio.plays, 2)
+  assert.equal(audio.paused, false)
+  assert.ok(records.some((item) => item.event === 'play-resolved'))
+  assert.ok(records.some((item) => item.event === 'completion-request'))
+  const snapshots = records.length
+  audio.dispatchEvent(new Event('timeupdate'))
+  audio.dispatchEvent(new Event('timeupdate'))
+  assert.ok(records.length <= snapshots + 1)
+})
+
 const modes: PlaybackMode[] = [
   'single',
   'continuous',

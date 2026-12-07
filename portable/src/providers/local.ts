@@ -80,7 +80,37 @@ export class LocalPlayback {
     },
     () => this.finishPlayback(),
   )
-  constructor(private readonly readMedia = mediaBlob) {
+  private sourceRevision = 0
+  private lastSample = -Infinity
+  private lastVolumeSample = -Infinity
+  private readonly diagnosticEvents = [
+    'loadstart',
+    'loadedmetadata',
+    'canplay',
+    'play',
+    'playing',
+    'pause',
+    'ended',
+    'waiting',
+    'stalled',
+    'suspend',
+    'seeking',
+    'seeked',
+    'emptied',
+    'abort',
+    'error',
+    'ratechange',
+    'volumechange',
+    'timeupdate',
+  ]
+  constructor(
+    private readonly readMedia = mediaBlob,
+    private readonly diagnosticSink?: (
+      event: string,
+      state: unknown,
+      detail?: unknown,
+    ) => unknown,
+  ) {
     this.audio.preload = 'metadata'
     this.audio.preservesPitch = true
     for (const event of [
@@ -98,6 +128,123 @@ export class LocalPlayback {
     this.audio.addEventListener('pause', this.paused)
     this.audio.addEventListener('ended', this.ended)
     this.audio.addEventListener('error', this.failed)
+    if (this.diagnosticSink)
+      for (const event of this.diagnosticEvents)
+        this.audio.addEventListener(event, this.mediaDiagnostic)
+  }
+  // Read-only snapshots: no analyser, output rerouting, resume or reload is
+  // performed for diagnostics. A moving media clock does not prove audibility.
+  diagnosticSnapshot() {
+    try {
+      return this.captureDiagnosticSnapshot()
+    } catch (error) {
+      return {
+        revision: this.revision,
+        snapshotError: error instanceof Error ? error.name : 'unknown',
+      }
+    }
+  }
+  private captureDiagnosticSnapshot() {
+    const audio = this.audio
+    const ranges = (value: TimeRanges) =>
+      Array.from({ length: Math.min(value?.length ?? 0, 4) }, (_, i) => [
+        value.start(i),
+        value.end(i),
+      ])
+    let timestamp: AudioTimestamp | null = null
+    try {
+      timestamp = this.output?.getOutputTimestamp?.() ?? null
+    } catch {
+      /* Optional. */
+    }
+    const session = (
+      navigator as Navigator & {
+        audioSession?: { type?: string; state?: string }
+      }
+    ).audioSession
+    return {
+      revision: this.revision,
+      sourceRevision: this.sourceRevision,
+      track: this.track
+        ? {
+            hash: this.track.hash,
+            bytes: this.track.bytes,
+            mime: this.track.mime,
+          }
+        : null,
+      context: this.selection
+        ? {
+            queued: !!this.selection.entryId,
+            count: this.selection.context.items.length,
+            reserved: this.selection.reserved?.kind ?? null,
+          }
+        : null,
+      audio: {
+        paused: audio.paused,
+        ended: audio.ended,
+        seeking: audio.seeking,
+        readyState: audio.readyState,
+        networkState: audio.networkState,
+        currentTime: audio.currentTime,
+        duration: audio.duration,
+        hasSource: !!audio.src,
+        currentSourceMatches: audio.currentSrc === audio.src,
+        buffered: ranges(audio.buffered),
+        seekable: ranges(audio.seekable),
+        volume: audio.volume,
+        muted: audio.muted,
+        playbackRate: audio.playbackRate,
+        defaultPlaybackRate: audio.defaultPlaybackRate,
+        preservesPitch: audio.preservesPitch,
+        error: audio.error ? { code: audio.error.code } : null,
+      },
+      output: this.output
+        ? {
+            state: this.output.state,
+            currentTime: this.output.currentTime,
+            sampleRate: this.output.sampleRate,
+            baseLatency: this.output.baseLatency,
+            outputLatency: this.output.outputLatency,
+            timestamp,
+            gain: this.gain?.gain.value ?? null,
+          }
+        : null,
+      volume: this.volume,
+      muted: this.muted,
+      fadeGain: this.fade.gain,
+      settings: { ...this.settings },
+      waiting: this.waiting,
+      restart: this.restart,
+      pendingSeek: this.pendingSeek
+        ? { seconds: this.pendingSeek.seconds, resume: this.pendingSeek.resume }
+        : null,
+      audioSession: session
+        ? { type: session.type, state: session.state }
+        : null,
+      visibility:
+        typeof document === 'undefined' ? null : document.visibilityState,
+      online: navigator.onLine,
+    }
+  }
+  private diagnostic(event: string, detail?: unknown) {
+    if (!this.diagnosticSink) return
+    try {
+      this.diagnosticSink(event, this.diagnosticSnapshot(), detail)
+    } catch {
+      /* Never interrupt playback. */
+    }
+  }
+  private mediaDiagnostic = (event: Event) => {
+    const now = performance.now()
+    if (event.type === 'timeupdate') {
+      if (now - this.lastSample < 15000 || this.audio.paused) return
+      this.lastSample = now
+    }
+    if (event.type === 'volumechange') {
+      if (now - this.lastVolumeSample < 1000) return
+      this.lastVolumeSample = now
+    }
+    this.diagnostic(`media:${event.type}`)
   }
   get track() {
     return this.selection?.track ?? null
@@ -152,6 +299,7 @@ export class LocalPlayback {
       clearTimeout(timeout)
       listeners.abort()
       if (this.pendingSeek === task) this.pendingSeek = null
+      this.diagnostic('seek-settled', { success, seconds })
       settle(success)
       this.notify()
     }
@@ -238,6 +386,7 @@ export class LocalPlayback {
   // Create/resume during the original button gesture, before reading IndexedDB.
   // Web Audio also supplies volume/fade on iOS, where audio.volume is ignored.
   prepareOutput() {
+    this.diagnostic('output-prepare')
     // Web Audio defaults to ambient audio. Declare music playback where the
     // platform supports it, including when continuing with the screen locked.
     try {
@@ -246,6 +395,7 @@ export class LocalPlayback {
       ).audioSession
       if (session && session.type !== 'playback') session.type = 'playback'
     } catch {
+      this.diagnostic('audio-session-unavailable')
       // This optional API must not prevent playback on other browsers.
     }
     if (!this.output && typeof AudioContext !== 'undefined') {
@@ -254,16 +404,29 @@ export class LocalPlayback {
       this.output.createMediaElementSource(this.audio).connect(this.gain)
       this.gain.connect(this.output.destination)
       this.output.addEventListener('statechange', () => {
+        this.diagnostic('output-state')
         if (this.output?.state === 'running') this.audible()
         else this.buffering()
       })
       this.applyVolume()
+      this.diagnostic('output-created')
     }
-    return this.output &&
+    const resume =
+      this.output &&
       this.output.state !== 'running' &&
       this.output.state !== 'closed'
-      ? this.output.resume()
-      : Promise.resolve()
+        ? this.output.resume()
+        : Promise.resolve()
+    // Observe the original promise without inserting extra waits or recovery.
+    if (this.diagnosticSink)
+      void resume.then(
+        () => this.diagnostic('output-prepared'),
+        (error: unknown) =>
+          this.diagnostic('output-prepare-failed', {
+            name: error instanceof Error ? error.name : 'unknown',
+          }),
+      )
+    return resume
   }
   private applyVolume() {
     const value = Math.max(0, Math.min(1, this.volume * this.fade.gain))
@@ -302,6 +465,7 @@ export class LocalPlayback {
     entryId: string | null = null,
     autoplay = false,
   ) {
+    this.diagnostic('select-request', { hash: track.hash, autoplay })
     this.reservation = null
     await this.load(
       { track, context, entryId },
@@ -313,19 +477,40 @@ export class LocalPlayback {
     // Stop invalidates pending blob reads, countdowns and old play promises.
     this.stop(false)
     const revision = this.revision
+    this.diagnostic('load-request', {
+      hash: selection.track.hash,
+      autoplay,
+      delay,
+      revision,
+    })
     this.error = null
     const [blob] = await Promise.all([
       this.readMedia(selection.track.hash),
       autoplay ? this.prepareOutput() : Promise.resolve(),
-    ])
-    if (revision !== this.revision) return
+    ]).catch((error: unknown) => {
+      this.diagnostic('load-failed', {
+        revision,
+        name: error instanceof Error ? error.name : 'unknown',
+      })
+      throw error
+    })
+    if (revision !== this.revision) {
+      this.diagnostic('load-stale', { revision })
+      return
+    }
     if (this.url) URL.revokeObjectURL(this.url)
     this.url = URL.createObjectURL(blob)
     this.selection = selection
     this.audio.src = this.url
+    ++this.sourceRevision
     this.audio.playbackRate = this.audio.defaultPlaybackRate
     this.audio.preservesPitch = true
     this.audio.load()
+    this.diagnostic('load-ready', {
+      revision,
+      blobBytes: blob.size,
+      blobType: blob.type,
+    })
     this.notify()
     if ('mediaSession' in navigator)
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -357,9 +542,19 @@ export class LocalPlayback {
         if (seek && !(await seek.done)) return
         if (revision !== this.revision) return
         this.completion.arm()
+        this.diagnostic('play-request', { revision })
         await this.audio.play()
+        this.diagnostic('play-resolved', {
+          revision,
+          stale: revision !== this.revision,
+        })
         if (revision === this.revision) this.restart = false
       } catch (error) {
+        this.diagnostic('play-rejected', {
+          revision,
+          stale: revision !== this.revision,
+          name: error instanceof Error ? error.name : 'unknown',
+        })
         if (revision !== this.revision) return
         this.stop()
         this.error =
@@ -381,6 +576,7 @@ export class LocalPlayback {
     this.finishPlayback()
   }
   private finishPlayback() {
+    this.diagnostic('completion-request')
     if (!this.completion.finish()) return
     const current = this.selection
     if (!current) return
@@ -413,6 +609,7 @@ export class LocalPlayback {
       })
   }
   stop(resetSource = true) {
+    this.diagnostic('stop-request', { resetSource })
     const duration = this.duration
     this.completion.cancel()
     ++this.revision
@@ -470,6 +667,7 @@ export class LocalPlayback {
     this.notify()
   }
   async command(command: RemoteCommand) {
+    this.diagnostic('command', { type: command.type })
     if (command.type === 'settings' || command.type === 'mode') {
       this.settings = remoteSettingsSchema.parse(
         command.type === 'settings'
@@ -566,6 +764,7 @@ export class LocalPlayback {
     this.notify()
   }
   dispose() {
+    this.diagnostic('dispose')
     this.clear()
     for (const event of [
       'timeupdate',
@@ -582,6 +781,8 @@ export class LocalPlayback {
     this.audio.removeEventListener('pause', this.paused)
     this.audio.removeEventListener('ended', this.ended)
     this.audio.removeEventListener('error', this.failed)
+    for (const event of this.diagnosticEvents)
+      this.audio.removeEventListener(event, this.mediaDiagnostic)
     void this.output?.close().catch(() => {})
     this.listeners.clear()
   }
