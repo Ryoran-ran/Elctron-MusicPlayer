@@ -44,6 +44,9 @@ import { AppIcon } from '../../src/components/AppIcon'
 import { PortableDrawer } from './PortableDrawer'
 import { PortableQRScanner } from './PortableQRScanner'
 import { PortableQRPhoto } from './PortableQRPhoto'
+import { PortableDiagnostics } from './PortableDiagnostics'
+import { DiagnosticJournal } from './diagnostics/journal'
+import { diagnosticPersistence } from './storage/diagnostics'
 import {
   readConnectionPreferences,
   saveConnectionPreferences,
@@ -71,7 +74,12 @@ function App() {
     }
   })
   const [remote] = useState(() => new RemoteProvider())
-  const [playback] = useState(() => new LocalPlayback())
+  const [diagnostics] = useState(
+    () => new DiagnosticJournal(diagnosticPersistence(), version),
+  )
+  const [playback] = useState(
+    () => new LocalPlayback(undefined, diagnostics.record),
+  )
   const [local] = useState(() => new LocalClient(playback))
   const [client] = useState(() => new PortableClient(remote, local))
   useSyncExternalStore(client.subscribe, client.snapshot)
@@ -132,6 +140,28 @@ function App() {
     (text: string) => toasts.push('error', text),
     [toasts],
   )
+  useEffect(() => {
+    const record = (event: Event) => {
+      diagnostics.record(`page:${event.type}`, playback.diagnosticSnapshot())
+      if (event.type === 'pagehide' || document.visibilityState === 'hidden')
+        void diagnostics.flush()
+    }
+    diagnostics.record('session-start', playback.diagnosticSnapshot(), {
+      version,
+      userAgent: navigator.userAgent,
+      standalone: matchMedia('(display-mode: standalone)').matches,
+    })
+    document.addEventListener('visibilitychange', record)
+    for (const event of ['pageshow', 'pagehide', 'online', 'offline'])
+      window.addEventListener(event, record)
+    return () => {
+      document.removeEventListener('visibilitychange', record)
+      for (const event of ['pageshow', 'pagehide', 'online', 'offline'])
+        window.removeEventListener(event, record)
+      diagnostics.record('session-end', playback.diagnosticSnapshot())
+      diagnostics.dispose()
+    }
+  }, [diagnostics, playback])
   const notifyConnectionFailure = useCallback(
     (text: string) => {
       setConnectionFailed(true)
@@ -406,13 +436,13 @@ function App() {
     if (!('mediaSession' in navigator) || mode !== 'local') return
     const handlers = {
       play: () => {
-        if (playback.track && playback.audio.paused)
+        if (playback.track && !playback.playing)
           void local
             .command({ type: 'toggle' })
             .catch((error) => reportError(message(error)))
       },
       pause: () => {
-        if (!playback.audio.paused || playback.waiting !== null)
+        if (playback.playing || playback.waiting !== null)
           void local
             .command({ type: 'toggle' })
             .catch((error) => reportError(message(error)))
@@ -1235,6 +1265,11 @@ function App() {
                   <RotateCw size={18} />
                   ページを再読み込み
                 </button>
+                <PortableDiagnostics
+                  journal={diagnostics}
+                  playback={playback}
+                  notify={notify}
+                />
               </section>
               <footer className="portable-menu-footer">
                 <p role="status">
@@ -1250,7 +1285,7 @@ function App() {
                     disabled={busy}
                     onClick={() => {
                       if (
-                        !playback.audio.paused ||
+                        playback.playing ||
                         playback.waiting !== null ||
                         (mode === 'remote' &&
                           (state.player?.playing ||

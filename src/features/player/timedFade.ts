@@ -1,4 +1,7 @@
-import { FADE_OUT_SECONDS } from '../../../shared/playback'
+import {
+  FADE_OUT_SECONDS,
+  FADE_OUT_SETTLE_SECONDS,
+} from '../../../shared/playback'
 
 export interface TimedFadeState {
   phase: 'waiting' | 'fading'
@@ -6,7 +9,7 @@ export interface TimedFadeState {
 }
 interface FadeClock {
   now(): number
-  schedule(callback: () => void): () => void
+  schedule(callback: () => void, delayMs?: number): () => void
 }
 
 // Accumulate only time for which the media is actually playing. Pauses and
@@ -19,6 +22,7 @@ export class TimedFade {
     cancelTick?: () => void
     shown: string
     revision: number
+    settleUntil: number | null
   } | null = null
   gain = 1
   constructor(
@@ -27,12 +31,17 @@ export class TimedFade {
     private readonly complete: () => void,
     private readonly clock: FadeClock = {
       now: () => performance.now(),
-      schedule: (callback) => {
-        const timer = setTimeout(callback, 40)
+      schedule: (callback, delayMs = 40) => {
+        const timer = setTimeout(callback, delayMs)
         return () => clearTimeout(timer)
       },
     },
+    private readonly silence: () => void = () => {},
   ) {}
+
+  get settling(): boolean {
+    return this.run?.settleUntil != null
+  }
 
   cancel(): void {
     const run = this.run
@@ -51,22 +60,24 @@ export class TimedFade {
       since: null,
       shown: '',
       revision: 0,
+      settleUntil: null,
     }
     this.publish(this.run)
   }
 
   resume(): void {
     const run = this.run
-    if (!run || run.since !== null) return
+    if (!run || run.since !== null || this.settling) return
     run.since = this.clock.now()
     this.tick(run, ++run.revision)
   }
 
   // The return value preserves the terminal condition even if completion calls
-  // cancel synchronously. A natural ended event must not advance during a fade.
+  // cancel synchronously. Playback completion is handled by the player.
   pause(): boolean {
     const run = this.run
     if (!run) return false
+    if (this.settling) return true
     if (run.since !== null) {
       run.elapsed += Math.max(0, this.clock.now() - run.since)
       run.since = null
@@ -95,10 +106,12 @@ export class TimedFade {
     this.gain = Math.max(0, 1 - progress / (FADE_OUT_SECONDS * 1000))
     this.applyGain(this.gain)
     if (progress >= FADE_OUT_SECONDS * 1000) {
-      this.run = null
       run.cancelTick?.()
-      this.notify(null)
-      this.complete()
+      run.since = null
+      run.settleUntil = this.clock.now() + FADE_OUT_SETTLE_SECONDS * 1000
+      // Pause at zero gain and keep it there throughout the silent interval.
+      this.silence()
+      this.settle(run)
       return
     }
     const phase = run.elapsed >= run.after ? 'fading' : 'waiting'
@@ -112,5 +125,17 @@ export class TimedFade {
       run.shown = shown
       this.notify({ phase, remaining })
     }
+  }
+
+  private settle(run: NonNullable<TimedFade['run']>): void {
+    if (this.run !== run || run.settleUntil === null) return
+    const remaining = run.settleUntil - this.clock.now()
+    if (remaining > 0) {
+      run.cancelTick = this.clock.schedule(() => this.settle(run), remaining)
+      return
+    }
+    this.run = null
+    this.notify(null)
+    this.complete()
   }
 }

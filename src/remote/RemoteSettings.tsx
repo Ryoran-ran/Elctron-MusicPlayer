@@ -233,10 +233,10 @@ export function RemoteSettingsDialog({
                   disabled={disabled || busy}
                   onChange={(event) => setFadeAfter(event.target.value)}
                 />
-                <span>秒再生後、約3秒で停止</span>
+                <span>秒再生後、約3秒でフェードアウト</span>
               </label>
               <p>
-                一時停止・開始待ちは除外。変更は次の再生から、オフはすぐ解除します。
+                終了後は再生モードに従います。一時停止・開始待ちは除外。変更は次の再生から、オフはすぐ解除します。
               </p>
             </section>
           </div>

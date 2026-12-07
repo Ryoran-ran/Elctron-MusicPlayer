@@ -1365,7 +1365,142 @@ async function effectiveVolume(page: Page) {
     .evaluate((audio) => (audio as HTMLAudioElement).volume)
 }
 
-test('timed fade measures actual playback, pauses both the wait and fade, preserves user volume and stops without playing the reservation or next album track', async () => {
+for (const mode of ['single', 'continuous', 'repeat-track', 'repeat-album']) {
+  for (const delayed of [false, true]) {
+    test(`fade completion follows ${mode} with timers and select-only ${delayed ? 'on' : 'off'}`, async () => {
+      const { root, app, page } = await setup()
+      try {
+        await fadeSetting(page, true, 1)
+        await timing(page, delayed ? 2 : 0, delayed ? 1 : 0)
+        if (delayed) {
+          await page
+            .getByRole('button', { name: '再生設定を開く', exact: true })
+            .click()
+          const dialog = page.getByRole('dialog', {
+            name: '再生設定',
+            exact: true,
+          })
+          await dialog
+            .getByRole('switch', { name: '曲名のクリックは選択だけ' })
+            .check()
+          await dialog
+            .getByRole('button', { name: '保存する', exact: true })
+            .click()
+        }
+        await page
+          .getByRole('slider', { name: '音量', exact: true })
+          .fill('0.6')
+        await page.locator('audio').evaluate((element) => {
+          const audio = element as HTMLAudioElement
+          const trace: { at: number; volume: number; paused: boolean }[] = []
+          Reflect.set(window, 'fadeSilenceTrace', trace)
+          const record = () =>
+            trace.push({
+              at: performance.now(),
+              volume: audio.volume,
+              paused: audio.paused,
+            })
+          audio.addEventListener('volumechange', record)
+          // Observe resumed playback as well as asynchronous volume events.
+          audio.addEventListener('play', record)
+        })
+        await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+        await page
+          .getByRole('combobox', { name: '再生モード', exact: true })
+          .selectOption(mode)
+        const initial = mode === 'repeat-album' ? '02 Second' : '01 First'
+        if (delayed) {
+          await page
+            .getByRole('button', { name: `${initial}を選択`, exact: true })
+            .click()
+          expect(await paused(page)).toBe(true)
+          await expect(countdown(page)).toHaveCount(0)
+          await page.getByRole('button', { name: '再生', exact: true }).click()
+          await expect(countdown(page)).toBeVisible()
+          expect(await effectiveVolume(page)).toBe(0.6)
+        } else {
+          await page
+            .getByRole('button', { name: `${initial}を再生`, exact: true })
+            .click()
+        }
+        await expect.poll(() => paused(page)).toBe(false)
+        await expect.poll(() => effectiveVolume(page)).toBeLessThan(0.5)
+        if (mode === 'single') {
+          await expect(page.locator('.now-playing .eyebrow')).toHaveText(
+            'フェードアウト完了・停止中',
+            { timeout: 6000 },
+          )
+          expect(await paused(page)).toBe(true)
+        } else {
+          const next = mode === 'continuous' ? '02 Second' : '01 First'
+          if (delayed) {
+            await expect(countdown(page)).toBeVisible({ timeout: 6000 })
+            await expect(countdown(page).getByRole('timer')).toHaveText('1')
+            expect(await paused(page)).toBe(true)
+            expect(await effectiveVolume(page)).toBe(0.6)
+          }
+          await expect(page.locator('.now-playing strong')).toHaveText(next, {
+            timeout: 6000,
+          })
+          if (mode === 'repeat-track') {
+            // The title is unchanged; wait for the old fade to finish and rearm.
+            await expect.poll(() => effectiveVolume(page)).toBe(0.6)
+          }
+          await expect.poll(() => paused(page)).toBe(false)
+          expect(await effectiveVolume(page)).toBe(0.6)
+        }
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const trace = Reflect.get(window, 'fadeSilenceTrace') as {
+                at: number
+                volume: number
+              }[]
+              const zero = trace.find((entry) => entry.volume === 0)
+              return (
+                !!zero &&
+                trace.some(
+                  (entry) => entry.at > zero.at && entry.volume === 0.6,
+                )
+              )
+            }),
+          )
+          .toBe(true)
+        const trace = await page.evaluate(
+          () =>
+            Reflect.get(window, 'fadeSilenceTrace') as {
+              at: number
+              volume: number
+              paused: boolean
+            }[],
+        )
+        const zero = trace.find((entry) => entry.volume === 0)!
+        const restored = trace.find(
+          (entry) => entry.at > zero?.at && entry.volume === 0.6,
+        )!
+        expect(zero).toBeTruthy()
+        expect(zero.paused).toBe(true)
+        expect(restored).toBeTruthy()
+        expect(restored.at - zero.at).toBeGreaterThanOrEqual(450)
+        const source = await page.locator('audio').getAttribute('src')
+        await page.locator('audio').evaluate((audio) => {
+          audio.dispatchEvent(new Event('ended'))
+          audio.dispatchEvent(new Event('ended'))
+        })
+        await page.getByRole('button', { name: '停止', exact: true }).click()
+        await page.waitForTimeout(450)
+        expect(await paused(page)).toBe(true)
+        expect(await effectiveVolume(page)).toBe(0.6)
+        expect(await page.locator('audio').getAttribute('src')).toBe(source)
+      } finally {
+        await app.close()
+        await rm(root, { recursive: true, force: true })
+      }
+    })
+  }
+}
+
+test('timed fade measures actual playback, pauses both the wait and fade, restores user volume and advances to the reserved track', async () => {
   const { root, app, page } = await setup()
   try {
     await page.setViewportSize({ width: 920, height: 640 })
@@ -1418,26 +1553,28 @@ test('timed fade measures actual playback, pauses both the wait and fade, preser
     await page.getByRole('button', { name: '再生', exact: true }).focus()
     await page.keyboard.press('Space')
     await expect.poll(() => paused(page)).toBe(false)
-    await expect(page.locator('.now-playing .eyebrow')).toHaveText(
-      'フェードアウト完了・停止中',
-      { timeout: 6000 },
-    )
-    expect(await paused(page)).toBe(true)
-    expect(await page.locator('audio').getAttribute('src')).toBe(source)
+    await expect(page.locator('.now-playing strong')).toHaveText('02 Second', {
+      timeout: 6000,
+    })
+    await expect.poll(() => paused(page)).toBe(false)
+    expect(await page.locator('audio').getAttribute('src')).not.toBe(source)
     expect(
       await page
         .locator('audio')
         .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
-    ).toBe(0)
+    ).toBeLessThan(2)
     expect(await effectiveVolume(page)).toBe(0.6)
     await expect(
       page.getByRole('slider', { name: '音量', exact: true }),
     ).toHaveValue('0.6')
-    await expect(page.locator('.workspace > .reservation-status')).toHaveCount(
-      0,
-    )
+    await expect(
+      page.getByRole('button', { name: '予約を変更', exact: true }),
+    ).toHaveCount(0)
+    await expect(
+      page.locator('.workspace > .reservation-status'),
+    ).toContainText('予約した曲を再生中')
     await page.waitForTimeout(400)
-    expect(await paused(page)).toBe(true)
+    expect(await paused(page)).toBe(false)
     expect(
       (await page.evaluate(() => window.libraryApi.initialize())).preferences
         .volume,
@@ -1466,6 +1603,9 @@ test('timed fade excludes start waits, cancels on off, stop and track change, sc
     await timing(page, 2, 0)
     await page.getByRole('slider', { name: '音量', exact: true }).fill('0.6')
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await page
+      .getByRole('combobox', { name: '再生モード', exact: true })
+      .selectOption('continuous')
     await page
       .getByRole('button', { name: '01 Firstを再生', exact: true })
       .click()
@@ -1573,7 +1713,7 @@ test('timed fade excludes start waits, cancels on off, stop and track change, sc
   }
 })
 
-test('timed fade ignores seeks, allows early natural ends to advance, stops playlist queues and suppresses loops and reservations if audio ends during fade', async () => {
+test('timed fade and natural end during fade both advance playlist queues and honor reservations', async () => {
   const { root, app, page, library } = await setup()
   try {
     await page.evaluate(async () => {
@@ -1603,15 +1743,14 @@ test('timed fade ignores seeks, allows early natural ends to advance, stops play
     await page
       .getByRole('button', { name: '置き換えて再生', exact: true })
       .click()
-    await expect(page.locator('.now-playing .eyebrow')).toHaveText(
-      'フェードアウト完了・停止中',
-      { timeout: 6000 },
-    )
-    expect(await paused(page)).toBe(true)
     await expect(page.locator('audio')).toHaveAttribute(
       'src',
-      `dance-media://${library.token}/track/${library.albums[0].tracks[0].id}`,
+      `dance-media://${library.token}/track/${library.albums[1].tracks[0].id}`,
+      { timeout: 6000 },
     )
+    await expect.poll(() => paused(page)).toBe(false)
+    expect(await effectiveVolume(page)).toBe(0.6)
+    await page.getByRole('button', { name: '停止', exact: true }).click()
     const saved = (await page.evaluate(() => window.libraryApi.initialize()))
       .library!
     expect(saved.queue).toHaveLength(2)
@@ -1633,23 +1772,22 @@ test('timed fade ignores seeks, allows early natural ends to advance, stops play
       .getByRole('button', { name: '次に再生', exact: true })
       .click()
     await expect.poll(() => effectiveVolume(page)).toBeLessThan(0.55)
-    const source = await page.locator('audio').getAttribute('src')
     await finish(page)
-    await expect(page.locator('.now-playing .eyebrow')).toHaveText(
-      'フェードアウト完了・停止中',
-    )
+    await expect(page.locator('.now-playing strong')).toHaveText('02 Second')
     await page.waitForTimeout(400)
-    expect(await paused(page)).toBe(true)
-    expect(await page.locator('audio').getAttribute('src')).toBe(source)
+    expect(await paused(page)).toBe(false)
     expect(
       await page
         .locator('audio')
         .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
-    ).toBe(0)
+    ).toBeLessThan(2)
     expect(await effectiveVolume(page)).toBe(0.6)
-    await expect(page.locator('.workspace > .reservation-status')).toHaveCount(
-      0,
-    )
+    await expect(
+      page.getByRole('button', { name: '予約を変更', exact: true }),
+    ).toHaveCount(0)
+    await expect(
+      page.locator('.workspace > .reservation-status'),
+    ).toContainText('予約した曲を再生中')
   } finally {
     await app.close()
     await rm(root, { recursive: true, force: true })

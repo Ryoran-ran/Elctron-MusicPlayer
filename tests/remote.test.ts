@@ -1172,7 +1172,7 @@ test('smartphone launch links keep one-time invitations in a fragment and valida
   try {
     const { base, token } = await start(f.server)
     assert.deepEqual(f.server.status().portableConnections, [])
-    f.server.setPortableEnabled(true)
+    await f.server.setPortableEnabled(true)
     const status = f.server.status()
     assert.equal(
       readPortableLaunch(new URL(status.portableConnections![0].url).hash),
@@ -1189,7 +1189,7 @@ test('smartphone launch links keep one-time invitations in a fragment and valida
     )
     await pair(base, token)
     assert.deepEqual(f.server.status().portableConnections, [])
-    f.server.setPortableEnabled(false)
+    await f.server.setPortableEnabled(false)
     assert.deepEqual(f.server.status().portableAddresses, [])
   } finally {
     await f.cleanup()
@@ -1208,7 +1208,7 @@ test('the app preview accepts only its active exact origin and still requires op
         body: JSON.stringify({ token, name: 'Portableテスト画面' }),
       })
     assert.equal((await register()).status, 403)
-    f.server.setPortableEnabled(true)
+    await f.server.setPortableEnabled(true)
     const response = await register()
     assert.equal(response.status, 200)
     assert.equal(response.headers.get('access-control-allow-origin'), origin)
@@ -1246,7 +1246,7 @@ test('portable bridge is opt-in, uses origin-bound bearer registration, preserve
         body: JSON.stringify({ token, name: 'PWA検証端末' }),
       })
     assert.equal((await register()).status, 403)
-    f.server.setPortableEnabled(true)
+    await f.server.setPortableEnabled(true)
     const preflight = await fetch(`${base}/api/portable/connect`, {
       method: 'OPTIONS',
       headers: {
@@ -1327,10 +1327,120 @@ test('portable bridge is opt-in, uses origin-bound bearer registration, preserve
     assert.equal((await get('/api/portable/audio/999/metadata')).status, 404)
     f.snapshot.albums[0].tracks[0].deletedAt = '2026-12-06'
     assert.equal((await get('/api/portable/audio/1/metadata')).status, 404)
-    f.server.setPortableEnabled(false)
+    await f.server.setPortableEnabled(false)
     assert.equal(f.server.status().controlled, false)
     assert.equal((await get('/api/state')).status, 403)
   } finally {
+    await f.cleanup()
+  }
+})
+
+test('portable permission, bearer registration and port survive PC restart, while explicit off and stop remain off', async () => {
+  const f = await setup(undefined, false, true)
+  let restored: RemoteServer | undefined
+  try {
+    const { base, token } = await start(f.server)
+    await f.server.setPortableEnabled(true)
+    const origin = 'https://ryoran-ran.github.io'
+    const registered = await fetch(`${base}/api/portable/connect`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, name: '再起動テスト端末' }),
+    })
+    assert.equal(registered.status, 200)
+    const identity = await registered.json()
+    const headers = {
+      Origin: origin,
+      Authorization: `Bearer ${identity.deviceToken}`,
+    }
+    const claimed = await fetch(`${base}/api/claim`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(claimed.status, 200)
+    assert.equal(f.server.status().controlled, true)
+    const device = f.server.status().devices[0].id
+    await f.server.close()
+    restored = f.make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(restored.status().portableEnabled, true)
+    assert.equal(restored.status().addresses[0].url, `${base}/`)
+    assert.equal(restored.status().controlled, false)
+    assert.deepEqual(restored.status().connections, [])
+    const response = await fetch(`${base}/api/session`, { headers })
+    assert.equal(response.status, 200)
+    const session = await response.json()
+    assert.equal(session.device.id, device)
+    assert.equal(session.controlId, null)
+    const metadata = await (
+      await fetch(`${base}/api/portable/audio/1/metadata`, { headers })
+    ).json()
+    assert.equal(metadata.hostId, identity.hostId)
+    await restored.setPortableEnabled(false)
+    await restored.close()
+    restored = f.make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(restored.status().portableEnabled, false)
+    assert.equal((await fetch(`${base}/api/session`, { headers })).status, 403)
+    await restored.setPortableEnabled(true)
+    assert.equal((await fetch(`${base}/api/session`, { headers })).status, 200)
+    assert.deepEqual(
+      restored.status().devices.map((item) => item.id),
+      [device],
+    )
+    const stopping = restored.stop()
+    await restored.close()
+    await stopping
+    restored = f.make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(restored.status().enabled, false)
+    assert.equal(restored.status().portableEnabled, false)
+    await restored.start()
+    assert.equal(restored.status().portableEnabled, false)
+    assert.equal((await fetch(`${base}/api/session`, { headers })).status, 403)
+  } finally {
+    await restored?.close()
+    await f.cleanup()
+  }
+})
+
+test('missing or corrupt portable permission stays off and a failed permission save leaves the current choice intact', async (t) => {
+  const f = await setup(undefined, false, true)
+  let restored: RemoteServer | undefined
+  const file = path.join(f.root, 'remote-devices.json.portable.json')
+  try {
+    const { base, token } = await start(f.server)
+    const cookie = await pair(base, token)
+    await f.server.close()
+    restored = f.make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(restored.status().portableEnabled, false)
+    await mkdir(file)
+    await assert.rejects(restored.setPortableEnabled(true))
+    assert.equal(restored.status().portableEnabled, false)
+    await rm(file, { recursive: true })
+    await restored.setPortableEnabled(true)
+    await mkdir(`${file}.tmp`)
+    await assert.rejects(restored.setPortableEnabled(false))
+    assert.equal(restored.status().portableEnabled, true)
+    await rm(`${file}.tmp`, { recursive: true })
+    await restored.close()
+    await writeFile(file, '{corrupt')
+    const error = t.mock.method(console, 'error', () => {})
+    restored = f.make()
+    await restored.initialize()
+    restored.publish(player)
+    assert.equal(restored.status().portableEnabled, false)
+    assert.equal(error.mock.callCount(), 1)
+    assert.equal((await get(base, '/api/session', cookie)).status, 200)
+    assert.equal(restored.status().devices.length, 1)
+  } finally {
+    await restored?.close()
     await f.cleanup()
   }
 })
@@ -1368,7 +1478,7 @@ test('optional PC HTTPS uses a trusted certificate and the same portable registr
     f.server.configureTLS({ cert, key: await readFile(keyFile) })
     const { base, token } = await start(f.server)
     assert.ok(base.startsWith('https://'))
-    f.server.setPortableEnabled(true)
+    await f.server.setPortableEnabled(true)
     const origin = 'https://ryoran-ran.github.io'
     const result = await new Promise<{
       status: number
@@ -1407,10 +1517,31 @@ test('optional PC HTTPS uses a trusted certificate and the same portable registr
     await f.server.close()
     const next = f.make()
     try {
+      next.configureTLS({ cert, key: await readFile(keyFile) })
       await next.initialize()
       next.publish(player)
-      assert.equal(next.status().portableEnabled, false)
+      assert.equal(next.status().portableEnabled, true)
       assert.equal(next.status().devices.length, 1)
+      assert.equal(next.status().addresses[0].url, `${base}/`)
+      const resumed = await new Promise<number>((resolve, reject) => {
+        const req = httpsRequest(
+          `${base}/api/session`,
+          {
+            ca: cert,
+            headers: {
+              Origin: origin,
+              Authorization: `Bearer ${result.data.deviceToken}`,
+            },
+          },
+          (response) => {
+            response.resume()
+            response.on('end', () => resolve(response.statusCode!))
+          },
+        )
+        req.on('error', reject)
+        req.end()
+      })
+      assert.equal(resumed, 200)
       assert.equal(
         JSON.parse(
           await readFile(path.join(f.root, 'portable-host.json'), 'utf8'),
