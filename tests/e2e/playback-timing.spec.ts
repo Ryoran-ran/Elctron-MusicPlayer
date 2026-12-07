@@ -1390,6 +1390,20 @@ for (const mode of ['single', 'continuous', 'repeat-track', 'repeat-album']) {
         await page
           .getByRole('slider', { name: '音量', exact: true })
           .fill('0.6')
+        await page.locator('audio').evaluate((element) => {
+          const audio = element as HTMLAudioElement
+          const trace: { at: number; volume: number; paused: boolean }[] = []
+          Reflect.set(window, 'fadeSilenceTrace', trace)
+          const record = () =>
+            trace.push({
+              at: performance.now(),
+              volume: audio.volume,
+              paused: audio.paused,
+            })
+          audio.addEventListener('volumechange', record)
+          // Observe resumed playback as well as asynchronous volume events.
+          audio.addEventListener('play', record)
+        })
         await page.getByRole('button', { name: 'Waltz', exact: true }).click()
         await page
           .getByRole('combobox', { name: '再生モード', exact: true })
@@ -1435,6 +1449,39 @@ for (const mode of ['single', 'continuous', 'repeat-track', 'repeat-album']) {
           await expect.poll(() => paused(page)).toBe(false)
           expect(await effectiveVolume(page)).toBe(0.6)
         }
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const trace = Reflect.get(window, 'fadeSilenceTrace') as {
+                at: number
+                volume: number
+              }[]
+              const zero = trace.find((entry) => entry.volume === 0)
+              return (
+                !!zero &&
+                trace.some(
+                  (entry) => entry.at > zero.at && entry.volume === 0.6,
+                )
+              )
+            }),
+          )
+          .toBe(true)
+        const trace = await page.evaluate(
+          () =>
+            Reflect.get(window, 'fadeSilenceTrace') as {
+              at: number
+              volume: number
+              paused: boolean
+            }[],
+        )
+        const zero = trace.find((entry) => entry.volume === 0)!
+        const restored = trace.find(
+          (entry) => entry.at > zero?.at && entry.volume === 0.6,
+        )!
+        expect(zero).toBeTruthy()
+        expect(zero.paused).toBe(true)
+        expect(restored).toBeTruthy()
+        expect(restored.at - zero.at).toBeGreaterThanOrEqual(450)
         const source = await page.locator('audio').getAttribute('src')
         await page.locator('audio').evaluate((audio) => {
           audio.dispatchEvent(new Event('ended'))

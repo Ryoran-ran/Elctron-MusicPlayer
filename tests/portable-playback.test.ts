@@ -188,6 +188,14 @@ for (const mode of modes) {
           await advance(1500)
           assert.equal(audio.volume, 0.2)
           await advance(1500)
+          assert.equal(audio.volume, 0)
+          assert.equal(audio.paused, true)
+          assert.equal(player.track?.key, 'B')
+          audio.dispatchEvent(new Event('ended'))
+          await advance(499)
+          assert.equal(audio.volume, 0)
+          assert.equal(audio.plays, 1)
+          await advance(1)
           const continues = mode !== 'single'
           const expected = mode === 'repeat-track' || !continues ? 'B' : 'C'
           assert.equal(player.track?.key, expected)
@@ -230,6 +238,7 @@ for (const mode of modes) {
     }
     await player.select(tracks[2], context, null, true)
     await advance(4000)
+    await advance(500)
     assert.equal(player.track?.key, mode === 'repeat-album' ? 'A' : 'C')
     assert.equal(audio.paused, !mode.startsWith('repeat-'))
     assert.equal(audio.volume, 1)
@@ -273,10 +282,12 @@ for (const kind of ['next', 'final'] as const) {
     await player.select(tracks[0], context, null, true)
     player.reserve(tracks[2], kind)
     await advance(4000)
+    await advance(500)
     assert.equal(player.track?.key, 'C')
     assert.equal(audio.paused, false)
     assert.equal(audio.volume, 0.6)
     await advance(4000)
+    await advance(500)
     assert.equal(player.track?.key, kind === 'next' ? 'B' : 'C')
     assert.equal(audio.paused, kind === 'final')
     assert.equal(audio.volume, 0.6)
@@ -323,15 +334,89 @@ test('local pause and ended arriving at the fade deadline advance only once', as
   }
   await player.select(tracks[0], context, null, true)
   // pause() publishes the final gain synchronously before ended is dispatched.
-  t.mock.method(performance, 'now', () => 4000)
+  let now = 4000
+  t.mock.method(performance, 'now', () => now)
   audio.pause()
   audio.dispatchEvent(new Event('ended'))
   await flush()
+  assert.equal(player.track?.key, 'A')
+  assert.equal(audio.volume, 0)
+  now += 500
+  await advance(500)
   assert.equal(player.track?.key, 'B')
   assert.equal(audio.plays, 2)
   assert.equal(audio.volume, 1)
   await advance(1)
   assert.equal(player.track?.key, 'B')
+})
+
+for (const operation of [
+  'stop',
+  'select',
+  'toggle',
+  'step',
+  'disable',
+] as const) {
+  test(`local ${operation} during the 500 ms silent interval cancels the old automatic transition`, async (t) => {
+    const advance = playbackClock(t)
+    const { player, audio } = setup(t)
+    player.settings = {
+      ...player.settings,
+      mode: 'continuous',
+      fadeOutEnabled: true,
+      fadeOutAfter: 1,
+    }
+    await player.select(tracks[0], context, null, true)
+    await advance(4000)
+    assert.equal(audio.paused, true)
+    assert.equal(audio.volume, 0)
+    if (operation === 'stop') player.stop()
+    else if (operation === 'select')
+      await player.select(tracks[2], context, null, true)
+    else if (operation === 'disable')
+      await player.command({
+        type: 'settings',
+        value: { ...player.settings, fadeOutEnabled: false },
+      })
+    else if (operation === 'step')
+      await player.command({ type: 'step', direction: 1 })
+    else await player.command({ type: 'toggle' })
+    await advance(1000)
+    assert.equal(
+      player.track?.key,
+      operation === 'select' ? 'C' : operation === 'step' ? 'B' : 'A',
+    )
+    assert.equal(
+      audio.plays,
+      operation === 'stop' || operation === 'disable' ? 1 : 2,
+    )
+    assert.equal(audio.volume, 1)
+  })
+}
+
+test('manual replay during the silent interval restarts the selected track with its configured start timer', async (t) => {
+  const advance = playbackClock(t)
+  const { player, audio } = setup(t)
+  player.settings = {
+    ...player.settings,
+    mode: 'continuous',
+    fadeOutEnabled: true,
+    fadeOutAfter: 1,
+    startDelayEnabled: true,
+    startDelay: 2,
+  }
+  await player.select(tracks[0], context, null, true)
+  await advance(2000)
+  await advance(4000)
+  await player.command({ type: 'toggle' })
+  assert.equal(player.track?.key, 'A')
+  assert.equal(player.waiting, 2)
+  await advance(500)
+  assert.equal(audio.plays, 1)
+  await advance(1500)
+  assert.equal(audio.plays, 2)
+  assert.equal(player.track?.key, 'A')
+  assert.equal(audio.volume, 1)
 })
 
 test('local fade uses the latest mode; stopping the gap cancels automatic playback', async (t) => {
@@ -349,12 +434,14 @@ test('local fade uses the latest mode; stopping the gap cancels automatic playba
   await advance(2500)
   await player.command({ type: 'mode', value: 'single' })
   await advance(1500)
+  await advance(500)
   assert.equal(player.track?.key, 'A')
   assert.equal(audio.paused, true)
   await player.command({ type: 'toggle' })
   await advance(2500)
   await player.command({ type: 'mode', value: 'continuous' })
   await advance(1500)
+  await advance(500)
   assert.equal(player.track?.key, 'B')
   assert.equal(player.waiting, 2)
   player.stop()
@@ -705,6 +792,8 @@ test('local volume uses an audio gain stage even when the media element ignores 
   await advance(2500)
   assert.equal(gain.gain.value, 0.2)
   await advance(1500)
+  assert.equal(gain.gain.value, 0)
+  await advance(500)
   assert.equal(player.track?.key, 'B')
   assert.equal(audio.paused, false)
   assert.equal(gain.gain.value, 0.4)

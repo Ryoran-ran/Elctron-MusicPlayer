@@ -135,6 +135,8 @@ export function usePlayer(
         setFadeState,
         () =>
           withHistoryActor(AUTOMATIC_ACTOR, () => onEndedRef.current('fade')),
+        undefined,
+        () => audioRef.current?.pause(),
       ),
   )
   const [waiting, setWaiting] = useState<CountdownState | null>(null)
@@ -276,6 +278,13 @@ export function usePlayer(
       countdown.cancel()
       const audio = audioRef.current
       if (!audio || !selectionRef.current) return
+      if (fade.settling) {
+        fade.cancel()
+        restartDelay.current = true
+        audibleHistory.current = { played: false, logged: false }
+        audio.currentTime = 0
+        setPosition(0)
+      }
       playbackActor.current = historyActor()
       const version = ++playbackVersion.current
       countdown.start(delay, () => {
@@ -486,7 +495,11 @@ export function usePlayer(
       return
     }
     if (audio.paused) {
-      beginPlayback(restartDelay.current && startDelayEnabled ? startDelay : 0)
+      beginPlayback(
+        (restartDelay.current || fade.settling) && startDelayEnabled
+          ? startDelay
+          : 0,
+      )
     } else {
       const version = ++playbackVersion.current
       log('pause')
@@ -575,6 +588,7 @@ export function usePlayer(
 
   useEffect(() => {
     onEndedRef.current = (reason) => {
+      if (fade.settling) return
       if (!completion.finish()) return
       log(
         'ended',
@@ -644,6 +658,7 @@ export function usePlayer(
     trackGapEnabled,
     completion,
     log,
+    fade,
   ])
 
   useEffect(() => {
@@ -716,7 +731,9 @@ export function usePlayer(
     const current = selectionRef.current
     if (!current) return
     const autoplay =
-      Boolean(audioRef.current && !audioRef.current.paused) || countdown.pending
+      Boolean(audioRef.current && !audioRef.current.paused) ||
+      countdown.pending ||
+      fade.settling
     log('operation', direction === 1 ? '次の曲へ移動' : '前の曲へ移動')
     if (direction === 1 && reservationRef.current) {
       stop()

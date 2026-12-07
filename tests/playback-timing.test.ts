@@ -287,8 +287,13 @@ test('timed fade counts only active playback, freezes the wait and gain on pause
   time.advance(1499)
   assert.equal(finished, 0)
   time.advance(1)
-  assert.equal(finished, 1)
+  assert.equal(finished, 0)
   assert.equal(fade.gain, 0)
+  assert.equal(fade.settling, true)
+  time.advance(499)
+  assert.equal(finished, 0)
+  time.advance(1)
+  assert.equal(finished, 1)
   assert.equal(states.at(-1), null)
   time.advance(5000)
   assert.equal(finished, 1)
@@ -331,9 +336,10 @@ test('timed fade cancels stale ticks across pause/resume, track changes and canc
   assert.equal(finished, 0)
 })
 
-test('ending during fade preserves the terminal condition even when completion synchronously resets the controller and restores gain', () => {
-  let now = 0
+test('fade pauses at zero gain, waits 500 ms and restores gain only after the handoff', () => {
+  const time = clock()
   let finished = 0
+  let silenced = 0
   const fade = new TimedFade(
     () => {},
     () => {},
@@ -341,19 +347,56 @@ test('ending during fade preserves the terminal condition even when completion s
       finished++
       fade.cancel()
     },
-    {
-      now: () => now,
-      schedule: () => () => {},
+    time,
+    () => {
+      silenced++
+      fade.pause()
+      fade.resume()
     },
   )
   fade.arm(1)
   fade.resume()
-  now = 4200
+  time.advance(4200)
   assert.equal(fade.pause(), true)
+  assert.equal(silenced, 1)
+  assert.equal(finished, 0)
+  assert.equal(fade.gain, 0)
+  time.advance(500)
   assert.equal(finished, 1)
   assert.equal(fade.gain, 1)
   fade.resume()
   assert.equal(finished, 1)
+})
+
+test('cancelling or replacing the silent handoff discards even an already queued completion', () => {
+  const time = clock()
+  let completed = 0
+  const fade = new TimedFade(
+    () => {},
+    () => {},
+    () => {
+      completed++
+    },
+    time,
+  )
+  fade.arm(1)
+  fade.resume()
+  time.advance(4000)
+  const stale = [...time.pending][0]
+  fade.cancel()
+  time.advance(500)
+  stale()
+  assert.equal(completed, 0)
+  fade.arm(1)
+  fade.resume()
+  time.advance(4000)
+  const replaced = [...time.pending][0]
+  fade.arm(10)
+  fade.resume()
+  time.advance(500)
+  replaced()
+  assert.equal(completed, 0)
+  assert.equal(fade.gain, 1)
 })
 
 test('fade settings validate, retain other old preferences, persist independently and keep the seconds when disabled', async () => {

@@ -79,6 +79,11 @@ export class LocalPlayback {
       this.notify()
     },
     () => this.finishPlayback(),
+    undefined,
+    () => {
+      this.diagnostic('fade-silenced')
+      this.audio.pause()
+    },
   )
   private sourceRevision = 0
   private lastSample = -Infinity
@@ -212,6 +217,7 @@ export class LocalPlayback {
       volume: this.volume,
       muted: this.muted,
       fadeGain: this.fade.gain,
+      fadeSettling: this.fade.settling,
       settings: { ...this.settings },
       waiting: this.waiting,
       restart: this.restart,
@@ -521,6 +527,7 @@ export class LocalPlayback {
   }
   private async begin(delay: number) {
     if (!this.track) return
+    if (this.fade.settling) this.stop()
     const revision = ++this.revision
     this.countdown.cancel()
     if (this.audio.ended) {
@@ -577,6 +584,7 @@ export class LocalPlayback {
   }
   private finishPlayback() {
     this.diagnostic('completion-request')
+    if (this.fade.settling) return
     if (!this.completion.finish()) return
     const current = this.selection
     if (!current) return
@@ -698,7 +706,8 @@ export class LocalPlayback {
           this.countdown.cancel()
         } else if (!this.playing) {
           await this.begin(
-            this.restart && this.settings.startDelayEnabled
+            (this.restart || this.fade.settling) &&
+              this.settings.startDelayEnabled
               ? this.settings.startDelay
               : 0,
           )
@@ -730,7 +739,8 @@ export class LocalPlayback {
           if (ready && resume && revision === this.revision) await this.begin(0)
         } else this.audio.currentTime = target
       } else if (command.type === 'step') {
-        const autoplay = this.playing || this.countdown.pending
+        const autoplay =
+          this.playing || this.countdown.pending || this.fade.settling
         const pending = command.direction === 1 ? this.reservation : null
         const next: Selection | null = pending
           ? {

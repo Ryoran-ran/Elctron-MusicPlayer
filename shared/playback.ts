@@ -4,6 +4,7 @@ export const MAX_PLAYBACK_DELAY = 120
 export const MAX_FADE_OUT_AFTER = 7200
 export const DEFAULT_FADE_OUT_AFTER = 120
 export const FADE_OUT_SECONDS = 3
+export const FADE_OUT_SETTLE_SECONDS = 0.5
 
 export interface PlaybackTimingSettings {
   startDelay: number
