@@ -669,6 +669,124 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
   }
 })
 
+test('Portable reconnects after a PC app restart without QR registration and respects a saved permission off choice', async () => {
+  test.setTimeout(90000)
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-pc-restart-'))
+  const host = await server()
+  const profile = path.join(root, 'profile')
+  let app = await launch(profile)
+  let clientApp: ElectronApplication | undefined
+  try {
+    let pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '音源を追加', exact: true }),
+    ).toBeEnabled()
+    const status = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      return window.libraryApi.setPortableRemoteEnabled(true)
+    })
+    const connection = new URL(status.connections[0].url)
+    connection.hostname = '127.0.0.1'
+    // Keep the Portable browser alive independently, like a real phone, while
+    // only the PC server app exits and restarts. No PC preload is exposed.
+    const browserMain = path.join(root, 'portable-browser.cjs')
+    await writeFile(
+      browserMain,
+      `const { app, BrowserWindow } = require('electron');
+let anchor;
+app.whenReady().then(() => {
+  anchor = new BrowserWindow({ show: false, webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true } });
+  anchor.loadURL('about:blank');
+});
+app.on('window-all-closed', () => app.quit());`,
+    )
+    clientApp = await electron.launch({
+      executablePath: require('electron'),
+      args: [
+        browserMain,
+        `--user-data-dir=${path.join(root, 'browser-profile')}`,
+      ],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+    })
+    const page = await portable(clientApp)
+    await menu(page)
+    await page.locator('summary', { hasText: '接続設定' }).click()
+    await page.getByLabel('初回登録用URL・接続用URL').fill(connection.href)
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await closeMenu(page)
+    await page.getByRole('button', { name: 'PCで再生', exact: true }).click()
+    await claim(page)
+    await expect
+      .poll(
+        async () =>
+          (await pc.evaluate(() => window.libraryApi.getRemoteStatus()))
+            .controlled,
+      )
+      .toBe(true)
+    const registered = (
+      await pc.evaluate(() => window.libraryApi.getRemoteStatus())
+    ).devices[0].id
+    await app.close()
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC未接続',
+    )
+    app = await launch(profile)
+    pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '音源を追加', exact: true }),
+    ).toBeEnabled()
+    const restarted = await pc.evaluate(() =>
+      window.libraryApi.getRemoteStatus(),
+    )
+    expect(restarted.portableEnabled).toBe(true)
+    expect(restarted.controlled).toBe(false)
+    expect(restarted.connections).toEqual([])
+    expect(restarted.devices.map((device) => device.id)).toEqual([registered])
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await pc.evaluate(() => window.libraryApi.setPortableRemoteEnabled(false))
+    await app.close()
+    app = await launch(profile)
+    pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '音源を追加', exact: true }),
+    ).toBeEnabled()
+    expect(
+      (await pc.evaluate(() => window.libraryApi.getRemoteStatus()))
+        .portableEnabled,
+    ).toBe(false)
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC未接続',
+    )
+    // Re-enabling the saved permission suffices; no new QR or device is needed.
+    await pc.evaluate(() => window.libraryApi.setPortableRemoteEnabled(true))
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    expect(
+      (
+        await pc.evaluate(() => window.libraryApi.getRemoteStatus())
+      ).devices.map((device) => device.id),
+    ).toEqual([registered])
+  } finally {
+    await clientApp?.close()
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('connection settings retain drafts and reconnect URLs, and disconnect notices appear only once per launch', async () => {
   test.setTimeout(90000)
   const root = await mkdtemp(path.join(tmpdir(), 'dance-connection-settings-'))

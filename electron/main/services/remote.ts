@@ -141,6 +141,10 @@ export class RemoteServer {
 
   async initialize() {
     await this.store.load()
+    this.portableEnabled =
+      this.store.values.enabled &&
+      this.store.portableEnabled &&
+      !!this.options.audioPath
     if (this.store.values.enabled) await this.open().catch(console.error)
   }
 
@@ -179,10 +183,11 @@ export class RemoteServer {
       throw new Error('接続を開始する前に証明書を設定してください。')
     this.options.tls = tls
   }
-  setPortableEnabled(enabled: boolean) {
+  async setPortableEnabled(enabled: boolean) {
     if (enabled && (!this.enabled || !this.options.audioPath))
       throw new Error('端末接続を開始してからPWAの検証を許可してください。')
-    this.portableEnabled = enabled
+    await this.store.setPortablePermission(enabled)
+    this.portableEnabled = enabled && this.enabled
     if (!enabled) {
       if (this.controller && this.portableDevices.has(this.controller.deviceId))
         this.disconnect()
@@ -456,9 +461,14 @@ export class RemoteServer {
     this.portableEnabled = false
     this.enabled = false
     this.disconnect()
-    await this.store.update((values) => {
-      values.enabled = false
-    })
+    // Queue the complete stop before awaiting, so close().flush also waits
+    // for both settings when the user quits immediately after switching off.
+    await Promise.all([
+      this.store.setPortablePermission(false),
+      this.store.update((values) => {
+        values.enabled = false
+      }),
+    ])
     return this.status()
   }
   async forget(deviceId: string) {
@@ -897,6 +907,7 @@ export class RemoteServer {
     response.end(bytes)
   }
   async close() {
+    this.portableEnabled = false
     this.enabled = false
     this.disconnect()
     await this.starting?.catch(() => {})
