@@ -1841,6 +1841,16 @@ input[type='range'] {
   background: transparent;
   color: #877398;
 }
+.remote-player-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.remote-player-detail-actions .remote-track-menu {
+  top: calc(100% + 5px);
+  bottom: auto;
+}
 .remote-player-details-body {
   flex: 1;
   min-height: 0;
@@ -1866,6 +1876,38 @@ input[type='range'] {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.remote-player-detail-art .remote-scrolling-title {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  -webkit-line-clamp: unset;
+}
+.remote-scrolling-title > span {
+  display: inline-block;
+}
+.remote-scrolling-title[data-overflow='true'] > span {
+  animation: remote-title-scroll var(--title-scroll-duration) linear infinite
+    alternate;
+}
+@keyframes remote-title-scroll {
+  0%,
+  15% {
+    transform: translateX(0);
+  }
+  85%,
+  100% {
+    transform: translateX(var(--title-scroll-distance));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .remote-player-detail-art .remote-scrolling-title {
+    overflow-x: auto;
+  }
+  .remote-scrolling-title[data-overflow='true'] > span {
+    animation: none;
+  }
 }
 .remote-player-detail-art > button {
   display: block;

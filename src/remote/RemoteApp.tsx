@@ -31,6 +31,7 @@ import {
   GripVertical,
   SkipForward,
   CheckCircle2,
+  MoreHorizontal,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { SeekIcon } from '../components/SeekIcon'
@@ -51,6 +52,8 @@ import {
 } from './RemoteCollections'
 import type { CollectionKind } from './collections'
 import { RemoteQueueConfirmation } from './RemoteQueueConfirmation'
+import { ScrollingTrackTitle } from './ScrollingTrackTitle'
+import { useRemoteActionMenu } from './useRemoteActionMenu'
 import { useTrackReorder } from '../components/useTrackReorder'
 import './remote.css'
 
@@ -790,7 +793,7 @@ export function RemoteApp({
           </button>
         ) : (
           <span className="remote-track-number" aria-hidden="true">
-            {active && player?.playing ? (
+            {!sharedLibrary && active && player?.playing ? (
               <AudioIndicator />
             ) : (
               String(index + 1).padStart(2, '0')
@@ -826,21 +829,30 @@ export function RemoteApp({
           </small>
         </button>
         {savedTrackIds?.has(item.track.id) && (
-          <small className="remote-saved-label">保存済み</small>
+          <span
+            className="remote-saved-label"
+            role="img"
+            aria-label="端末に保存済み"
+            title="端末に保存済み"
+          >
+            <CheckCircle2 size={18} aria-hidden="true" />
+          </span>
         )}
         <span className="remote-duration">{time(item.track.duration)}</span>
-        <button
-          className="remote-icon remote-row-play"
-          aria-label={`${item.track.title}を再生`}
-          disabled={
-            disabled ||
-            (fromPlaylist && deviceLists && !local) ||
-            (canPlayTrack ? !canPlayTrack(item.track.id) : item.track.missing)
-          }
-          onClick={() => void command(play)}
-        >
-          <Play size={20} fill="currentColor" />
-        </button>
+        {!sharedLibrary && (
+          <button
+            className="remote-icon remote-row-play"
+            aria-label={`${item.track.title}を再生`}
+            disabled={
+              disabled ||
+              (fromPlaylist && deviceLists && !local) ||
+              (canPlayTrack ? !canPlayTrack(item.track.id) : item.track.missing)
+            }
+            onClick={() => void command(play)}
+          >
+            <Play size={20} fill="currentColor" />
+          </button>
+        )}
         <RemoteTrackActions
           title={item.track.title}
           storage={
@@ -1986,6 +1998,14 @@ export function RemoteApp({
                     onSettings={openSettings}
                     settingsDisabled={disabled}
                     showSettings
+                    onOpenAlbum={
+                      sharedLibrary && current
+                        ? () => {
+                            setPlayerExpanded(false)
+                            openAlbum(current.album.id)
+                          }
+                        : undefined
+                    }
                   >
                     <section
                       className="remote-player-detail-art"
@@ -1993,7 +2013,15 @@ export function RemoteApp({
                     >
                       <RemoteCover album={current?.album} />
                       <span className="remote-play-status">{statusText}</span>
-                      <h3>{current?.track.title ?? '曲を選択してください'}</h3>
+                      {sharedLibrary ? (
+                        <ScrollingTrackTitle
+                          title={current?.track.title ?? '曲を選択してください'}
+                        />
+                      ) : (
+                        <h3>
+                          {current?.track.title ?? '曲を選択してください'}
+                        </h3>
+                      )}
                       <button
                         disabled={!current}
                         onClick={() => {
@@ -2120,14 +2148,17 @@ function PlayerDetails({
   onSettings,
   settingsDisabled,
   showSettings = true,
+  onOpenAlbum,
 }: {
   showSettings?: boolean
   children: ReactNode
   onClose: () => void
   onSettings: () => void
   settingsDisabled: boolean
+  onOpenAlbum?: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const actions = useRemoteActionMenu()
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
@@ -2158,15 +2189,46 @@ function PlayerDetails({
           <ChevronDown size={24} />
         </button>
         <h2 id="player-details-title">再生コントロール</h2>
-        <button
-          className="remote-icon"
-          aria-label="再生設定"
-          disabled={settingsDisabled}
-          hidden={!showSettings}
-          onClick={onSettings}
-        >
-          <SlidersHorizontal size={20} />
-        </button>
+        <div className="remote-player-detail-actions">
+          <button
+            className="remote-icon"
+            aria-label="再生設定"
+            disabled={settingsDisabled}
+            hidden={!showSettings}
+            onClick={onSettings}
+          >
+            <SlidersHorizontal size={20} />
+          </button>
+          {onOpenAlbum && (
+            <details
+              ref={actions}
+              className="remote-track-actions"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && actions.current?.open) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  actions.current.open = false
+                  actions.current.querySelector('summary')?.focus()
+                }
+              }}
+            >
+              <summary role="button" aria-label="再生中の曲のメニュー">
+                <MoreHorizontal size={21} />
+              </summary>
+              <div className="remote-track-menu">
+                <button
+                  onClick={() => {
+                    actions.current!.open = false
+                    onOpenAlbum()
+                  }}
+                >
+                  <Library size={18} />
+                  アルバムを開く
+                </button>
+              </div>
+            </details>
+          )}
+        </div>
       </header>
       <div className="remote-player-details-body">{children}</div>
     </dialog>

@@ -170,7 +170,8 @@
 }
 .remote-saved-label {
   color: var(--accent);
-  font-size: 11px;
+  display: inline-flex;
+  flex-shrink: 0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
