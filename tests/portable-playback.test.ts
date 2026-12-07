@@ -129,6 +129,154 @@ test('diagnostic snapshots observe output state without resuming, reloading, cha
   assert.ok(records.length <= snapshots + 1)
 })
 
+test('signal diagnostics retain pre-pause evidence, keep one output graph and observe interruption/visibility without starting or seeking audio', async (t) => {
+  const advance = playbackClock(t)
+  const savedGlobals = ['Audio', 'AudioContext', 'document', 'window'].map(
+    (name) =>
+      [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+  )
+  const sessionDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    'audioSession',
+  )
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const win = new EventTarget()
+  const session = Object.assign(new EventTarget(), {
+    type: 'auto',
+    state: 'active',
+  })
+  let creates = 0,
+    sources = 0,
+    resumes = 0,
+    reads = 0
+  class Output extends EventTarget {
+    state = 'running'
+    currentTime = 0
+    sampleRate = 48000
+    destination = {}
+    createGain() {
+      return { gain: { value: 1 }, connect() {}, disconnect() {} }
+    }
+    createMediaElementSource() {
+      sources++
+      return { connect() {}, disconnect() {} }
+    }
+    createAnalyser() {
+      creates++
+      return {
+        fftSize: 0,
+        smoothingTimeConstant: 1,
+        disconnect() {},
+        getFloatTimeDomainData(data: Float32Array) {
+          reads++
+          data.fill(0.25)
+        },
+      }
+    }
+    async resume() {
+      resumes++
+      this.state = 'running'
+    }
+    async close() {
+      this.state = 'closed'
+    }
+  }
+  for (const [name, value] of Object.entries({
+    Audio: TestAudio,
+    AudioContext: Output,
+    document: doc,
+    window: win,
+  }))
+    Object.defineProperty(globalThis, name, { configurable: true, value })
+  Object.defineProperty(navigator, 'audioSession', {
+    configurable: true,
+    value: session,
+  })
+  const records: {
+    event: string
+    state: ReturnType<LocalPlayback['diagnosticSnapshot']>
+  }[] = []
+  const player = new LocalPlayback(
+    async () => new Blob(['audio']),
+    (event, state) => {
+      records.push({
+        event,
+        state: state as ReturnType<LocalPlayback['diagnosticSnapshot']>,
+      })
+    },
+  )
+  t.after(() => {
+    player.dispose()
+    for (const [name, descriptor] of savedGlobals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    if (sessionDescriptor)
+      Object.defineProperty(navigator, 'audioSession', sessionDescriptor)
+    else Reflect.deleteProperty(navigator, 'audioSession')
+  })
+  const audio = player.audio as unknown as TestAudio
+  await player.select(tracks[0], context, null, true)
+  // Access the actual context indirectly through its construction for testing.
+  const output = Reflect.get(player, 'output') as Output
+  audio.currentTime = output.currentTime = 2
+  await advance(2000)
+  const state = player.diagnosticSnapshot()
+  assert.ok('signal' in state)
+  assert.equal(state.signal?.lastPlaying?.observation, 'signal-present')
+  assert.equal(state.signal?.lastPlaying?.input.rms, 0.25)
+  assert.ok(state.audioId && state.output?.id)
+  assert.equal(reads, 2)
+  player.diagnosticSnapshot()
+  assert.equal(reads, 2)
+  await player.command({ type: 'toggle' })
+  await advance(4000)
+  const report = player.incidentSnapshot()
+  assert.ok('signal' in report)
+  assert.equal(report.audio.paused, true)
+  assert.equal(report.signal?.lastPlaying?.mediaTime, 2)
+  assert.equal(report.signal?.ageMs, 4000)
+  assert.equal(reads, 2)
+  await player.command({ type: 'toggle' })
+  const plays = audio.plays
+  output.state = 'interrupted'
+  output.dispatchEvent(new Event('statechange'))
+  session.state = 'interrupted'
+  session.dispatchEvent(new Event('statechange'))
+  await advance(4000)
+  assert.equal(reads, 2)
+  assert.equal(resumes, 0)
+  assert.equal(audio.plays, plays)
+  output.state = 'running'
+  session.state = 'active'
+  session.dispatchEvent(new Event('statechange'))
+  output.dispatchEvent(new Event('statechange'))
+  doc.visibilityState = 'hidden'
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await advance(4000)
+  assert.equal(reads, 2)
+  assert.equal(audio.paused, false)
+  doc.visibilityState = 'visible'
+  doc.dispatchEvent(new Event('visibilitychange'))
+  audio.currentTime = output.currentTime = 16
+  await advance(2000)
+  assert.equal(reads, 4)
+  assert.equal(audio.plays, plays)
+  assert.equal(audio.currentTime, 16)
+  await player.select(tracks[1], context, null, true)
+  assert.equal(creates, 2)
+  assert.equal(sources, 1)
+  assert.ok(records.some((record) => record.event === 'audio-session-state'))
+  assert.equal(
+    records.filter((record) => record.event === 'output-graph-connected')
+      .length,
+    1,
+  )
+  player.dispose()
+  await advance(20000)
+  assert.equal(reads, 4)
+})
+
 const modes: PlaybackMode[] = [
   'single',
   'continuous',

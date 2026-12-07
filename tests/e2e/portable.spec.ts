@@ -4012,8 +4012,34 @@ test('local diagnostics mark incidents without interrupting playback and export 
     expect(marker.state).toMatchObject({
       audio: { paused: false, muted: false },
       output: { state: 'running', gain: 1 },
+      signal: {
+        available: true,
+        sameSource: true,
+        lastPlaying: {
+          observation: 'both-low',
+          input: { rms: 0, peak: 0 },
+          output: { rms: 0, peak: 0 },
+        },
+      },
       settings: { fadeOutEnabled: false },
     })
+    // The test file is deliberately silent; the observation is not an error
+    // and does not trigger a recovery or stop. Audibility labels are manual.
+    await page
+      .getByRole('button', { name: '正常に聞こえる状態を記録', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', {
+        name: '正常に聞こえる状態を記録',
+        exact: true,
+      }),
+    ).toBeEnabled()
+    expect(await paused(page)).toBe(false)
+    expect(
+      (await readRecords())
+        .filter((record) => record.event === 'user-report')
+        .map((record) => record.detail),
+    ).toEqual([{ symptom: 'no-sound' }, { symptom: 'sound-present' }])
     const exported = path.join(root, 'diagnostics.json')
     await app.evaluate(({ session }, target) => {
       session

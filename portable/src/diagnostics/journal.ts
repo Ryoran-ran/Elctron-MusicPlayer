@@ -1,3 +1,4 @@
+export const DIAGNOSTIC_REVISION = 2
 export const DIAGNOSTIC_LIMITS = {
   entries: 2000,
   bytes: 4 * 1024 * 1024,
@@ -170,8 +171,11 @@ export class DiagnosticJournal {
       }
     }
   }
-  async report(state: unknown) {
-    const id = this.record('user-report', state, { symptom: 'no-sound' })
+  async report(
+    state: unknown,
+    symptom: 'no-sound' | 'sound-present' = 'no-sound',
+  ) {
+    const id = this.record('user-report', state, { symptom })
     if (!id) throw new Error('異常発生を記録できませんでした。')
     await this.flush()
     if (this.status.error) throw new Error(this.status.error)
@@ -211,6 +215,7 @@ export class DiagnosticJournal {
     return {
       format: 'dance-portable-playback-diagnostics',
       schema: 1,
+      diagnosticsRevision: DIAGNOSTIC_REVISION,
       version: this.version,
       exportedAt: new Date().toISOString(),
       currentSession: this.session,

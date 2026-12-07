@@ -45,7 +45,7 @@ import { PortableDrawer } from './PortableDrawer'
 import { PortableQRScanner } from './PortableQRScanner'
 import { PortableQRPhoto } from './PortableQRPhoto'
 import { PortableDiagnostics } from './PortableDiagnostics'
-import { DiagnosticJournal } from './diagnostics/journal'
+import { DiagnosticJournal, DIAGNOSTIC_REVISION } from './diagnostics/journal'
 import { diagnosticPersistence } from './storage/diagnostics'
 import {
   readConnectionPreferences,
@@ -148,6 +148,7 @@ function App() {
     }
     diagnostics.record('session-start', playback.diagnosticSnapshot(), {
       version,
+      diagnosticsRevision: DIAGNOSTIC_REVISION,
       userAgent: navigator.userAgent,
       standalone: matchMedia('(display-mode: standalone)').matches,
     })

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Activity, Download, Flag } from 'lucide-react'
+import { Activity, Download, Flag, CheckCircle2 } from 'lucide-react'
 import type { DiagnosticJournal } from './diagnostics/journal'
 import type { LocalPlayback } from './providers/local'
 
@@ -27,13 +27,18 @@ export function PortableDiagnostics({
     },
     [],
   )
-  async function run(exporting: boolean) {
+  async function run(action: 'export' | 'no-sound' | 'sound-present') {
     if (busy) return
     setBusy(true)
     try {
-      if (!exporting) {
-        await journal.report(playback.diagnosticSnapshot())
-        notify('音が出ない状態を診断ログに記録しました。', 'success')
+      if (action !== 'export') {
+        await journal.report(playback.incidentSnapshot(), action)
+        notify(
+          action === 'no-sound'
+            ? '音が出ない状態を診断ログに記録しました。'
+            : '正常に聞こえる状態を診断ログに記録しました。',
+          'success',
+        )
         return
       }
       journal.record('export-request', playback.diagnosticSnapshot())
@@ -79,16 +84,23 @@ export function PortableDiagnostics({
       <p>
         音が出なくなったら、再起動する前に状態を記録してください。再生は止まりません。
       </p>
-      <button disabled={busy} onClick={() => void run(false)}>
+      <button disabled={busy} onClick={() => void run('no-sound')}>
         <Flag size={18} />
         音が出ない状態を記録
       </button>
-      <button disabled={busy} onClick={() => void run(true)}>
+      <button disabled={busy} onClick={() => void run('sound-present')}>
+        <CheckCircle2 size={18} />
+        正常に聞こえる状態を記録
+      </button>
+      <button disabled={busy} onClick={() => void run('export')}>
         <Download size={18} />
         診断ログを出力
       </button>
       <small>
         端末再生の状態を自動記録します。再起動後も保持し、最大2,000件・約4MiBで古い記録から削除します。音源・曲名・接続用URLは含みません。
+      </small>
+      <small>
+        表示中の再生では約2秒ごとに音声信号の大きさを記録します。曲の無音区間だけでは異常と判定しません。一時停止後も直前の測定結果を残します。
       </small>
       <small role="status">
         保存済み {status.entries}件

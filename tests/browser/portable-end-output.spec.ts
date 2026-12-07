@@ -1,4 +1,4 @@
-import { test, expect, webkit } from '@playwright/test'
+import { test, expect, webkit, type Page } from '@playwright/test'
 import { build } from 'esbuild'
 import type { LocalPlayback } from '../../portable/src/providers/local'
 
@@ -16,115 +16,119 @@ declare global {
   }
 }
 
+async function preparePage(page: Page, seconds = 1.2) {
+  const bundle = await build({
+    entryPoints: ['portable/src/providers/local.ts'],
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'EndOutputModule',
+    write: false,
+  })
+  await page.setContent('<button id="A">A</button><button id="B">B</button>')
+  await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  await page.evaluate((seconds) => {
+    // Measure the application's post-gain samples while routing the whole
+    // test graph through a silent sink, so generated tones are not audible.
+    const NativeOutput = AudioContext
+    class TestOutput extends NativeOutput {
+      private monitor: AnalyserNode
+      constructor() {
+        super()
+        const mute = super.createGain()
+        mute.gain.value = 0
+        mute.connect(this.destination)
+        Object.defineProperty(this, 'destination', { value: mute })
+        this.monitor = this.createAnalyser()
+        this.monitor.fftSize = 2048
+        this.monitor.smoothingTimeConstant = 0
+        this.monitor.connect(mute)
+        window.endOutput.analyser = this.monitor
+        window.endOutput.context = this
+      }
+      createGain() {
+        const gain = super.createGain()
+        gain.connect(this.monitor)
+        return gain
+      }
+    }
+    window.AudioContext = TestOutput
+    const blobs = new Map<string, Blob>()
+    for (const [name, frequency] of [
+      ['A', 330],
+      ['B', 990],
+    ] as const) {
+      const rate = 48000,
+        samples = rate * seconds
+      const bytes = new ArrayBuffer(44 + samples * 2)
+      const view = new DataView(bytes)
+      const text = (offset: number, value: string) =>
+        [...value].forEach((letter, i) =>
+          view.setUint8(offset + i, letter.charCodeAt(0)),
+        )
+      text(0, 'RIFF')
+      view.setUint32(4, bytes.byteLength - 8, true)
+      text(8, 'WAVEfmt ')
+      view.setUint32(16, 16, true)
+      view.setUint16(20, 1, true)
+      view.setUint16(22, 1, true)
+      view.setUint32(24, rate, true)
+      view.setUint32(28, rate * 2, true)
+      view.setUint16(32, 2, true)
+      view.setUint16(34, 16, true)
+      text(36, 'data')
+      view.setUint32(40, samples * 2, true)
+      for (let i = 0; i < samples; i++)
+        view.setInt16(
+          44 + i * 2,
+          Math.sin((2 * Math.PI * frequency * i) / rate) * 16000,
+          true,
+        )
+      blobs.set(name, new Blob([bytes], { type: 'audio/wav' }))
+    }
+    const player = new window.EndOutputModule.LocalPlayback(
+      async (hash) => blobs.get(hash)!,
+      (event) => {
+        window.endOutput.records.push(event)
+      },
+    )
+    window.endOutput = {
+      player,
+      ends: 0,
+      records: [],
+      error: null,
+    }
+    player.audio.addEventListener('ended', () => window.endOutput.ends++)
+    for (const name of ['A', 'B']) {
+      document.getElementById(name)!.onclick = () => {
+        void player
+          .select(
+            {
+              key: name,
+              hash: name,
+              title: name,
+              album: 'test',
+              bytes: blobs.get(name)!.size,
+              mime: 'audio/wav',
+              savedAt: '',
+            },
+            undefined,
+            null,
+            true,
+          )
+          .catch((error) => {
+            window.endOutput.error = String(error)
+          })
+      }
+    }
+  }, seconds)
+}
+
 test('WebKit outputs decoded audio after repeated natural ends and selection of a different Blob with fade disabled', async () => {
   const browser = await webkit.launch()
   try {
     const page = await browser.newPage()
-    const bundle = await build({
-      entryPoints: ['portable/src/providers/local.ts'],
-      bundle: true,
-      platform: 'browser',
-      format: 'iife',
-      globalName: 'EndOutputModule',
-      write: false,
-    })
-    await page.setContent('<button id="A">A</button><button id="B">B</button>')
-    await page.addScriptTag({ content: bundle.outputFiles[0].text })
-    await page.evaluate(() => {
-      // Measure the application's post-gain samples while routing the whole
-      // test graph through a silent sink, so generated tones are not audible.
-      const NativeOutput = AudioContext
-      class TestOutput extends NativeOutput {
-        private monitor: AnalyserNode
-        constructor() {
-          super()
-          const mute = super.createGain()
-          mute.gain.value = 0
-          mute.connect(this.destination)
-          Object.defineProperty(this, 'destination', { value: mute })
-          this.monitor = this.createAnalyser()
-          this.monitor.fftSize = 2048
-          this.monitor.smoothingTimeConstant = 0
-          this.monitor.connect(mute)
-          window.endOutput.analyser = this.monitor
-          window.endOutput.context = this
-        }
-        createGain() {
-          const gain = super.createGain()
-          gain.connect(this.monitor)
-          return gain
-        }
-      }
-      window.AudioContext = TestOutput
-      const blobs = new Map<string, Blob>()
-      for (const [name, frequency] of [
-        ['A', 330],
-        ['B', 990],
-      ] as const) {
-        const rate = 48000,
-          samples = rate * 1.2
-        const bytes = new ArrayBuffer(44 + samples * 2)
-        const view = new DataView(bytes)
-        const text = (offset: number, value: string) =>
-          [...value].forEach((letter, i) =>
-            view.setUint8(offset + i, letter.charCodeAt(0)),
-          )
-        text(0, 'RIFF')
-        view.setUint32(4, bytes.byteLength - 8, true)
-        text(8, 'WAVEfmt ')
-        view.setUint32(16, 16, true)
-        view.setUint16(20, 1, true)
-        view.setUint16(22, 1, true)
-        view.setUint32(24, rate, true)
-        view.setUint32(28, rate * 2, true)
-        view.setUint16(32, 2, true)
-        view.setUint16(34, 16, true)
-        text(36, 'data')
-        view.setUint32(40, samples * 2, true)
-        for (let i = 0; i < samples; i++)
-          view.setInt16(
-            44 + i * 2,
-            Math.sin((2 * Math.PI * frequency * i) / rate) * 16000,
-            true,
-          )
-        blobs.set(name, new Blob([bytes], { type: 'audio/wav' }))
-      }
-      const player = new window.EndOutputModule.LocalPlayback(
-        async (hash) => blobs.get(hash)!,
-        (event) => {
-          window.endOutput.records.push(event)
-        },
-      )
-      window.endOutput = {
-        player,
-        ends: 0,
-        records: [],
-        error: null,
-      }
-      player.audio.addEventListener('ended', () => window.endOutput.ends++)
-      for (const name of ['A', 'B']) {
-        document.getElementById(name)!.onclick = () => {
-          void player
-            .select(
-              {
-                key: name,
-                hash: name,
-                title: name,
-                album: 'test',
-                bytes: blobs.get(name)!.size,
-                mime: 'audio/wav',
-                savedAt: '',
-              },
-              undefined,
-              null,
-              true,
-            )
-            .catch((error) => {
-              window.endOutput.error = String(error)
-            })
-        }
-      }
-    })
+    await preparePage(page)
     for (let index = 0; index < 12; index++) {
       const name = index % 2 ? 'B' : 'A'
       await page.locator(`#${name}`).click()
@@ -154,6 +158,13 @@ test('WebKit outputs decoded audio after repeated natural ends and selection of 
         )
         .toBeLessThan(40)
       expect(await page.evaluate(() => window.endOutput.error)).toBeNull()
+      const measured = await page.evaluate(() => {
+        const snapshot = window.endOutput.player.incidentSnapshot()
+        return 'signal' in snapshot ? snapshot.signal?.lastPlaying : null
+      })
+      expect(measured?.observation).toBe('signal-present')
+      expect(measured!.input.rms).toBeGreaterThan(0.05)
+      expect(measured!.output.rms).toBeGreaterThan(0.05)
       expect(
         await page.evaluate(
           () => window.endOutput.player.settings.fadeOutEnabled,
@@ -176,3 +187,158 @@ test('WebKit outputs decoded audio after repeated natural ends and selection of 
     await browser.close()
   }
 })
+
+for (const mode of [
+  'single',
+  'continuous',
+  'repeat-track',
+  'repeat-album',
+] as const) {
+  test(`WebKit signal diagnostics preserve timed fade completion, gain restoration and delayed ${mode} playback`, async () => {
+    const browser = await webkit.launch()
+    try {
+      const page = await browser.newPage()
+      await preparePage(page, 12)
+      await page.evaluate(async (mode) => {
+        const player = window.endOutput.player
+        player.settings = {
+          ...player.settings,
+          mode,
+          selectOnly: true,
+          startDelayEnabled: true,
+          startDelay: 1,
+          trackGapEnabled: true,
+          trackGap: 1,
+          fadeOutEnabled: true,
+          fadeOutAfter: 1,
+        }
+        await player.command({ type: 'volume', value: 0.4 })
+        await player.command({ type: 'speed', value: 105 })
+      }, mode)
+      await page.locator(mode === 'repeat-album' ? '#B' : '#A').click()
+      await expect
+        .poll(() => page.evaluate(() => window.endOutput.player.waiting))
+        .toBe(1)
+      await expect
+        .poll(() => page.evaluate(() => window.endOutput.player.audio.paused))
+        .toBe(false)
+      await page.evaluate(() => {
+        const player = window.endOutput.player
+        player.updateContext({
+          id: 'single',
+          items: ['A', 'B'].map((key) => ({
+            entryId: null,
+            track: {
+              key,
+              hash: key,
+              title: key,
+              album: 'test',
+              bytes: 0,
+              mime: 'audio/wav',
+              savedAt: '',
+            },
+          })),
+        })
+      })
+      const identity = await page.evaluate(() => {
+        const state = window.endOutput.player.diagnosticSnapshot()
+        return 'output' in state ? [state.audioId, state.output?.id] : []
+      })
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const state = window.endOutput.player.diagnosticSnapshot()
+              return (
+                'fadeSettling' in state &&
+                state.fadeSettling &&
+                state.output?.gain === 0 &&
+                state.audio.paused
+              )
+            }),
+          { timeout: 7000, intervals: [20] },
+        )
+        .toBe(true)
+      if (mode === 'single') {
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const state = window.endOutput.player.diagnosticSnapshot()
+              return (
+                'fadeSettling' in state &&
+                !state.fadeSettling &&
+                Math.abs((state.output?.gain ?? 0) - 0.4) < 0.00001 &&
+                state.audio.paused
+              )
+            }),
+          )
+          .toBe(true)
+      } else {
+        await expect
+          .poll(() => page.evaluate(() => window.endOutput.player.waiting))
+          .toBe(1)
+        await expect
+          .poll(() => page.evaluate(() => window.endOutput.player.audio.paused))
+          .toBe(false)
+        expect(
+          await page.evaluate(() => window.endOutput.player.track?.key),
+        ).toBe(mode === 'continuous' ? 'B' : 'A')
+        // play() unpauses the element before its first decoded samples reach
+        // the analyser. Wait for a real signal, not just paused=false.
+        await expect
+          .poll(
+            async () =>
+              page.evaluate(() => {
+                const state = window.endOutput.player.incidentSnapshot()
+                return 'signal' in state
+                  ? state.signal?.lastPlaying?.observation
+                  : null
+              }),
+            { timeout: 900, intervals: [30] },
+          )
+          .toBe('signal-present')
+        const measured = await page.evaluate(() =>
+          window.endOutput.player.incidentSnapshot(),
+        )
+        expect(measured).toMatchObject({
+          output: { id: identity[1] },
+          audioId: identity[0],
+          audio: {
+            paused: false,
+            preservesPitch: true,
+            defaultPlaybackRate: 1.05,
+          },
+          signal: {
+            available: true,
+            sameSource: true,
+            lastPlaying: { observation: 'signal-present' },
+          },
+        })
+        if ('signal' in measured) {
+          expect(measured.output!.gain).toBeCloseTo(0.4, 5)
+          const reading = measured.signal!.lastPlaying!
+          expect(reading.output.rms / reading.input.rms).toBeCloseTo(0.4, 1)
+        }
+      }
+      expect(
+        await page.evaluate(() =>
+          window.endOutput.records.includes('output-signal'),
+        ),
+      ).toBe(true)
+      expect(
+        await page.evaluate(
+          () =>
+            window.endOutput.records.filter(
+              (event) => event === 'output-graph-connected',
+            ).length,
+        ),
+      ).toBe(1)
+      await page.evaluate(async () => {
+        await window.endOutput.player.command({ type: 'stop' })
+        window.endOutput.player.dispose()
+      })
+    } finally {
+      await browser.close()
+    }
+  })
+}
