@@ -655,13 +655,21 @@ export class LocalPlayback {
     this.notify()
   }
   reconcile(tracks: readonly SavedTrack[]) {
+    const previousTitle = this.track?.title
+    const previousAlbum = this.track?.album
     const available = new Map(tracks.map((track) => [track.key, track]))
     if (this.track && !available.has(this.track.key)) this.clear()
     if (this.reservation && !available.has(this.reservation.track.key)) {
       this.reservation = null
       this.error = '予約した曲が端末から削除されたため、予約を解除しました。'
     }
+    if (this.reservation)
+      this.reservation = {
+        ...this.reservation,
+        track: available.get(this.reservation.track.key)!,
+      }
     const refresh = (selection: Selection) => {
+      selection.track = available.get(selection.track.key) ?? selection.track
       selection.context = {
         ...selection.context,
         items: selection.context.items.flatMap((item) => {
@@ -672,6 +680,22 @@ export class LocalPlayback {
       if (selection.reserved) refresh(selection.reserved.resume)
     }
     if (this.selection) refresh(this.selection)
+    if (
+      this.track &&
+      (this.track.title !== previousTitle ||
+        this.track.album !== previousAlbum) &&
+      'mediaSession' in navigator &&
+      typeof MediaMetadata !== 'undefined'
+    ) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: this.track.title,
+          album: this.track.album,
+        })
+      } catch {
+        /* Optional lock-screen metadata must not affect playback. */
+      }
+    }
     this.notify()
   }
   async command(command: RemoteCommand) {

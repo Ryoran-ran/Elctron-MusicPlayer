@@ -1515,7 +1515,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
   }
 })
 
-test('saved album jackets follow later PC images and adjustments, survive offline restart and retain audio on failed image transfers', async () => {
+test('saved album metadata and jackets follow PC edits, survive offline restart and retain audio on failed image transfers', async () => {
   test.setTimeout(90000)
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-artwork-'))
   const host = await server()
@@ -1599,6 +1599,10 @@ test('saved album jackets follow later PC images and adjustments, survive offlin
               key: track.key,
               hash: track.hash,
               savedAt: track.savedAt,
+              title: track.title,
+              album: track.album,
+              metadata: track.metadata,
+              total: track.albumTrackCount,
               source: track.coverSource ?? null,
               cover: track.cover ? await hash(track.cover) : null,
               adjustment: track.metadata?.album.coverAdjustment,
@@ -1676,19 +1680,79 @@ test('saved album jackets follow later PC images and adjustments, survive offlin
     await expect
       .poll(async () => (await saved()).tracks.map((track) => track.cover))
       .toEqual(first.tracks.map((track) => track.cover))
+    // Text updates must succeed even when the new jacket cannot be fetched.
+    const updatedTrackId = await pc.evaluate(async () => {
+      const album = (await window.libraryApi.initialize()).library!.albums[0]
+      await window.libraryApi.updateAlbum(album.id, {
+        title: 'Renamed Jackets',
+        artist: 'Updated band',
+        memo: 'Updated album memo',
+        tags: ['lesson'],
+      })
+      for (const [index, track] of album.tracks.entries())
+        await window.libraryApi.updateTrack(track.id, {
+          title: `Renamed ${track.title}`,
+          artist: 'Updated singer',
+          memo: `Updated memo ${index}`,
+          tags: ['waltz'],
+          trackNumber: index === 0 ? 9 : 1,
+        })
+      return album.tracks[0].id
+    })
+    await expect
+      .poll(async () => (await saved()).tracks.map((track) => track.album))
+      .toEqual(['Renamed Jackets', 'Renamed Jackets'])
+    await expect
+      .poll(
+        async () =>
+          (await saved()).tracks.find(
+            (track) => track.metadata?.track.id === updatedTrackId,
+          )?.metadata?.track.trackNumber,
+      )
+      .toBe(9)
+    const renamed = await saved()
+    expect(
+      renamed.tracks.every((track) => track.title.startsWith('Renamed ')),
+    ).toBe(true)
+    expect(renamed.tracks[0].metadata?.album).toMatchObject({
+      title: 'Renamed Jackets',
+      artist: 'Updated band',
+      memo: 'Updated album memo',
+      tags: ['lesson'],
+    })
+    expect(renamed.tracks[0].metadata?.track).toMatchObject({
+      artist: 'Updated singer',
+      tags: ['waltz'],
+    })
+    expect(renamed.tracks.map((track) => track.total)).toEqual([2, 2])
+    expect(renamed.media).toEqual(initial.media)
+    expect(renamed.tracks.map((track) => track.cover)).toEqual(
+      first.tracks.map((track) => track.cover),
+    )
+    expect(await page.locator('audio').getAttribute('src')).toBe(audioSource)
+    expect(await paused(page)).toBe(false)
     await page.route('**/api/**', (route) => route.abort())
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await expect(page.locator('.remote-network')).toContainText('PC未接続')
     await page.reload()
-    await page.getByRole('button', { name: 'Jackets 2曲', exact: true }).click()
+    await page
+      .getByRole('button', { name: 'Renamed Jackets 2曲', exact: true })
+      .click()
     await expect(
       page
-        .getByRole('img', { name: 'Jackets のジャケット', exact: true })
+        .getByRole('img', { name: 'Renamed Jackets のジャケット', exact: true })
         .first(),
     ).toBeVisible()
     expect((await saved()).tracks.map((track) => track.cover)).toEqual(
       first.tracks.map((track) => track.cover),
     )
+    expect((await saved()).tracks.map((track) => track.title)).toEqual(
+      renamed.tracks.map((track) => track.title),
+    )
+    await expect(page.locator('.remote-track-title strong')).toHaveText([
+      'Renamed Two',
+      'Renamed One',
+    ])
     await page.unroute('**/api/**')
     await page.unroute('**/api/cover/**')
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
@@ -1714,7 +1778,9 @@ test('saved album jackets follow later PC images and adjustments, survive offlin
     await page.unroute('**/api/**')
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
     await expect(page.locator('.remote-network')).toContainText('PC接続中')
-    await page.getByRole('button', { name: 'Jackets 2曲', exact: true }).click()
+    await page
+      .getByRole('button', { name: 'Renamed Jackets 2曲', exact: true })
+      .click()
     const gate = new Promise<void>((resolve) => {
       releaseImages = resolve
     })
@@ -1728,10 +1794,10 @@ test('saved album jackets follow later PC images and adjustments, survive offlin
     await setImage('#337755')
     await expect.poll(() => pendingImages).toBeGreaterThan(0)
     await (
-      await albumMenu(page, 'Jackets')
+      await albumMenu(page, 'Renamed Jackets')
     )
       .getByRole('button', {
-        name: 'Jacketsの保存曲を端末内から一括削除',
+        name: 'Renamed Jacketsの保存曲を端末内から一括削除',
         exact: true,
       })
       .click()

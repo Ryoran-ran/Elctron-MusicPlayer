@@ -1,11 +1,15 @@
 import type { RemoteLibrary } from '../../../shared/remote'
-import { updateSavedAlbumArtwork, type SavedTrack } from '../storage/library'
+import {
+  updateSavedAlbumArtwork,
+  updateSavedMetadata,
+  type SavedTrack,
+} from '../storage/library'
 import type { LocalClient } from './local-client'
 import type { RemoteProvider } from './remote'
 
-// Follow library changes, never playback ticks. Only jackets of saved albums
-// from the connected PC are transferred; audio and saved lists stay untouched.
-export class SavedArtworkSync {
+// Follow library changes, never playback ticks. Text and image updates are
+// independent so a slow/failed cover cannot prevent metadata from being saved.
+export class SavedLibrarySync {
   private source: RemoteLibrary | null | undefined
   private saved: RemoteLibrary | null | undefined
   private host: string | undefined
@@ -43,6 +47,11 @@ export class SavedArtworkSync {
         return record?.metadata?.hostId === host ? [record] : []
       }),
     )
+    void updateSavedMetadata(host, library, controller.signal)
+      .then((changed) =>
+        changed && !this.disposed ? this.local.reconnect() : undefined,
+      )
+      .catch(() => {})
     void this.sync(library, records, host, controller.signal)
   }
   private async sync(

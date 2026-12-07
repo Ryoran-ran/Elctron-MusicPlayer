@@ -6,7 +6,7 @@ import type {
 } from '../../../src/remote/client'
 import { LocalClient } from './local-client'
 import { RemoteProvider } from './remote'
-import { SavedArtworkSync } from './saved-artwork'
+import { SavedLibrarySync } from './saved-library'
 import { getSetting, setSetting } from '../storage/library'
 import { moveQueueEntry, reorderQueueEntry } from '../../../shared/queue'
 import type { LocalPlaybackContext } from './local'
@@ -77,13 +77,13 @@ export class PortableClient implements MusicClient {
   private state: MusicSnapshot
   private listeners = new Set<() => void>()
   private unsubscribers: (() => void)[]
-  private artwork: SavedArtworkSync
+  private savedSync: SavedLibrarySync
   constructor(
     readonly remote: RemoteProvider,
     readonly local: LocalClient,
   ) {
     this.state = this.makeSnapshot()
-    this.artwork = new SavedArtworkSync(remote, local)
+    this.savedSync = new SavedLibrarySync(remote, local)
     this.unsubscribers = [
       remote.subscribe(this.publish),
       local.subscribe(this.publish),
@@ -308,7 +308,7 @@ export class PortableClient implements MusicClient {
     }
   }
   private publish = () => {
-    this.artwork.request()
+    this.savedSync.request()
     this.state = this.makeSnapshot()
     for (const listener of this.listeners) listener()
   }
@@ -574,7 +574,12 @@ export class PortableClient implements MusicClient {
       groups: this.deviceCollections.groups.map((group) => ({
         id: this.id(`device-group:${group.id}`),
         name: group.name,
-        albums: group.albums,
+        albums: group.albums.map((member) => ({
+          ...member,
+          title:
+            candidates.find((album) => album.key === member.key)?.album.title ??
+            member.title,
+        })),
       })),
     }
   }
@@ -739,7 +744,7 @@ export class PortableClient implements MusicClient {
       : this.local.reconnect()
   }
   dispose() {
-    this.artwork.dispose()
+    this.savedSync.dispose()
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.listeners.clear()
   }

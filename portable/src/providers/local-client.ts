@@ -151,6 +151,7 @@ export class LocalClient implements MusicClient {
           id: albums.size + 1,
           title: track.album,
           artist: track.metadata?.album.artist ?? '',
+          memo: track.metadata?.album.memo,
           tags: track.metadata?.album.tags ?? [],
           coverAdjustment:
             track.metadata?.album.coverAdjustment ?? DEFAULT_COVER_ADJUSTMENT,
@@ -163,6 +164,8 @@ export class LocalClient implements MusicClient {
         id,
         title: track.title,
         artist: track.metadata?.track.artist ?? '',
+        memo: track.metadata?.track.memo,
+        trackNumber: track.metadata?.track.trackNumber,
         duration: track.metadata?.track.duration ?? null,
         missing: false,
         tags: track.metadata?.track.tags ?? [],
@@ -185,6 +188,14 @@ export class LocalClient implements MusicClient {
       queue: [],
     }
     this.playback.reconcile(saved)
+    for (const album of this.library.albums)
+      this.playback.updateContext({
+        id: `album:${album.id}`,
+        items: album.tracks.flatMap((item) => {
+          const track = tracks.get(item.id)
+          return track ? [{ track, entryId: null }] : []
+        }),
+      })
     this.publish()
   }
   async select(

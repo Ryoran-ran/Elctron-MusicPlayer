@@ -3,6 +3,8 @@ import {
   type PortableAudio,
 } from '../../../shared/portable'
 import type { CoverAdjustment } from '../../../shared/cover'
+import type { RemoteLibrary } from '../../../shared/remote'
+import { savedMetadata } from './saved-metadata'
 
 export interface SavedTrack {
   key: string
@@ -68,6 +70,43 @@ export async function listTracks(): Promise<SavedTrack[]> {
   return request(
     (await openLibrary()).transaction('tracks').objectStore('tracks').getAll(),
   )
+}
+export async function updateSavedMetadata(
+  hostId: string,
+  library: RemoteLibrary,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  const db = await openLibrary()
+  signal.throwIfAborted()
+  const albums = new Map(library.albums.map((album) => [album.id, album]))
+  const tx = db.transaction('tracks', 'readwrite')
+  const done = complete(tx)
+  const abort = () => tx.abort()
+  signal.addEventListener('abort', abort, { once: true })
+  let changed = false
+  const store = tx.objectStore('tracks')
+  const all = store.getAll()
+  all.onsuccess = () => {
+    for (const track of all.result as SavedTrack[]) {
+      const album =
+        track.metadata?.hostId === hostId
+          ? albums.get(track.metadata.album.id)
+          : undefined
+      if (!album) continue
+      const next = savedMetadata(track, album)
+      if (next !== track) {
+        store.put(next)
+        changed = true
+      }
+    }
+  }
+  try {
+    await done
+    return changed
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
 }
 // Read and update only records that still exist inside one transaction. A late
 // image response must never recreate a deleted song or overwrite its audio.
