@@ -63,7 +63,7 @@ export class TimedFade {
   }
 
   // The return value preserves the terminal condition even if completion calls
-  // cancel synchronously. A natural ended event must not advance during a fade.
+  // cancel synchronously. Playback completion is handled by the player.
   pause(): boolean {
     const run = this.run
     if (!run) return false

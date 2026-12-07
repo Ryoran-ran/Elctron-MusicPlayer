@@ -3947,15 +3947,16 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await page.waitForTimeout(2200)
     expect(await player.locator('.remote-play-status').innerText()).toBe(frozen)
     await player.getByRole('button', { name: '再生', exact: true }).click()
-    await expect.poll(() => paused(page), { timeout: 7000 }).toBe(true)
     await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '01 First',
+      '02 Second',
+      { timeout: 7000 },
     )
+    await expect.poll(() => paused(page)).toBe(false)
     expect(
       await page
         .locator('audio')
         .evaluate((a) => (a as HTMLAudioElement).currentTime),
-    ).toBe(0)
+    ).toBeLessThan(2)
     // Fade cancellation restores the user's volume and clears the countdown.
     await page
       .getByRole('button', { name: '01 Firstを再生', exact: true })

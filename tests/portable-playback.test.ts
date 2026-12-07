@@ -5,6 +5,7 @@ import {
   type LocalPlaybackContext,
 } from '../portable/src/providers/local'
 import type { SavedTrack } from '../portable/src/storage/library'
+import type { PlaybackMode } from '../shared/playback'
 
 class TestAudio extends EventTarget {
   preload = ''
@@ -75,6 +76,253 @@ function setup(t: TestContext, read = async () => new Blob(['audio'])) {
   })
   return { player, audio: player.audio as unknown as TestAudio }
 }
+
+function playbackClock(t: TestContext) {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  return async (milliseconds: number) => {
+    now += milliseconds
+    t.mock.timers.tick(milliseconds)
+    await flush()
+  }
+}
+
+const modes: PlaybackMode[] = [
+  'single',
+  'continuous',
+  'repeat-track',
+  'repeat-album',
+]
+for (const mode of modes) {
+  for (const queue of [false, true]) {
+    for (const [startDelayed, gapDelayed] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ]) {
+      for (const selectOnly of [false, true]) {
+        test(`local fade completion: ${mode}, ${queue ? 'queue' : 'album'}, startDelay=${startDelayed}, gap=${gapDelayed}, selectOnly=${selectOnly}`, async (t) => {
+          const advance = playbackClock(t)
+          const { player, audio } = setup(t)
+          player.settings = {
+            ...player.settings,
+            mode,
+            selectOnly,
+            fadeOutEnabled: true,
+            fadeOutAfter: 2,
+            startDelayEnabled: startDelayed,
+            startDelay: 2,
+            trackGapEnabled: gapDelayed,
+            trackGap: 1,
+          }
+          const source = queue
+            ? {
+                id: 'queue',
+                items: tracks.map((track) => ({ track, entryId: track.key })),
+              }
+            : context
+          await player.command({ type: 'volume', value: 0.4 })
+          await player.command({ type: 'speed', value: 105 })
+          // Start at B so a duplicate completion would incorrectly skip to C.
+          await player.select(
+            tracks[1],
+            source,
+            queue ? 'B' : null,
+            !selectOnly,
+          )
+          if (selectOnly) {
+            await advance(10000)
+            assert.equal(audio.plays, 0)
+            await player.command({ type: 'toggle' })
+          }
+          if (startDelayed) {
+            assert.equal(audio.paused, true)
+            assert.equal(player.fadeState, null)
+            await advance(2000)
+          }
+          assert.equal(audio.plays, 1)
+          await advance(2000)
+          await advance(1500)
+          assert.equal(audio.volume, 0.2)
+          await advance(1500)
+          const continues = mode !== 'single'
+          const expected = mode === 'repeat-track' || !continues ? 'B' : 'C'
+          assert.equal(player.track?.key, expected)
+          assert.equal(audio.volume, 0.4)
+          assert.equal(player.volume, 0.4)
+          assert.equal(audio.playbackRate, 1.05)
+          assert.equal(audio.preservesPitch, true)
+          // Late native ended events after fade completion must not skip a track.
+          audio.dispatchEvent(new Event('ended'))
+          audio.dispatchEvent(new Event('ended'))
+          await flush()
+          assert.equal(player.track?.key, expected)
+          if (gapDelayed && continues) {
+            assert.equal(player.waiting, 1)
+            assert.equal(audio.plays, 1)
+            await advance(999)
+            assert.equal(audio.paused, true)
+            // Countdown callbacks sample the deadline at 100 ms intervals.
+            await advance(101)
+          }
+          assert.equal(audio.paused, !continues)
+          assert.equal(audio.plays, continues ? 2 : 1)
+          assert.equal(player.queueEntryId, queue ? expected : null)
+          assert.equal(
+            player.fadeState?.remaining ?? null,
+            continues ? 2 : null,
+          )
+        })
+      }
+    }
+  }
+  test(`local fade at the last track follows ${mode}`, async (t) => {
+    const advance = playbackClock(t)
+    const { player, audio } = setup(t)
+    player.settings = {
+      ...player.settings,
+      mode,
+      fadeOutEnabled: true,
+      fadeOutAfter: 1,
+    }
+    await player.select(tracks[2], context, null, true)
+    await advance(4000)
+    assert.equal(player.track?.key, mode === 'repeat-album' ? 'A' : 'C')
+    assert.equal(audio.paused, !mode.startsWith('repeat-'))
+    assert.equal(audio.volume, 1)
+  })
+  for (const duringFade of [false, true]) {
+    test(`local natural end ${duringFade ? 'during' : 'before'} fade follows ${mode} exactly once`, async (t) => {
+      const advance = playbackClock(t)
+      const { player, audio } = setup(t)
+      player.settings = {
+        ...player.settings,
+        mode,
+        fadeOutEnabled: true,
+        fadeOutAfter: 2,
+      }
+      await player.select(tracks[2], context, null, true)
+      if (duringFade) await advance(3000)
+      audio.finish()
+      // A real ended flag remains set until the next source is loaded.
+      audio.dispatchEvent(new Event('ended'))
+      await flush()
+      const expected = mode === 'repeat-album' ? 'A' : 'C'
+      assert.equal(player.track?.key, expected)
+      assert.equal(audio.plays, mode.startsWith('repeat-') ? 2 : 1)
+      assert.equal(audio.paused, !mode.startsWith('repeat-'))
+      assert.equal(audio.volume, 1)
+    })
+  }
+}
+
+for (const kind of ['next', 'final'] as const) {
+  test(`local fade respects ${kind} reservation and restores volume on each transition`, async (t) => {
+    const advance = playbackClock(t)
+    const { player, audio } = setup(t)
+    player.settings = {
+      ...player.settings,
+      mode: 'continuous',
+      fadeOutEnabled: true,
+      fadeOutAfter: 1,
+    }
+    await player.command({ type: 'volume', value: 0.6 })
+    await player.select(tracks[0], context, null, true)
+    player.reserve(tracks[2], kind)
+    await advance(4000)
+    assert.equal(player.track?.key, 'C')
+    assert.equal(audio.paused, false)
+    assert.equal(audio.volume, 0.6)
+    await advance(4000)
+    assert.equal(player.track?.key, kind === 'next' ? 'B' : 'C')
+    assert.equal(audio.paused, kind === 'final')
+    assert.equal(audio.volume, 0.6)
+  })
+}
+
+test('local fade pause excludes waiting time; manual stop at completion cannot advance, including synchronous pause completion', async (t) => {
+  const advance = playbackClock(t)
+  const { player, audio } = setup(t)
+  player.settings = {
+    ...player.settings,
+    mode: 'continuous',
+    fadeOutEnabled: true,
+    fadeOutAfter: 1,
+  }
+  await player.select(tracks[0], context, null, true)
+  await advance(2000)
+  await player.command({ type: 'toggle' })
+  const volume = audio.volume
+  await advance(10000)
+  assert.equal(audio.volume, volume)
+  assert.equal(player.track?.key, 'A')
+  await player.command({ type: 'toggle' })
+  await advance(1000)
+  // Move the real-time clock to the deadline without executing its timer.
+  t.mock.method(performance, 'now', () => 20000)
+  player.stop()
+  audio.finish()
+  await advance(10000)
+  assert.equal(player.track?.key, 'A')
+  assert.equal(audio.plays, 2)
+  assert.equal(audio.paused, true)
+  assert.equal(audio.volume, 1)
+})
+
+test('local pause and ended arriving at the fade deadline advance only once', async (t) => {
+  const advance = playbackClock(t)
+  const { player, audio } = setup(t)
+  player.settings = {
+    ...player.settings,
+    mode: 'continuous',
+    fadeOutEnabled: true,
+    fadeOutAfter: 1,
+  }
+  await player.select(tracks[0], context, null, true)
+  // pause() publishes the final gain synchronously before ended is dispatched.
+  t.mock.method(performance, 'now', () => 4000)
+  audio.pause()
+  audio.dispatchEvent(new Event('ended'))
+  await flush()
+  assert.equal(player.track?.key, 'B')
+  assert.equal(audio.plays, 2)
+  assert.equal(audio.volume, 1)
+  await advance(1)
+  assert.equal(player.track?.key, 'B')
+})
+
+test('local fade uses the latest mode; stopping the gap cancels automatic playback', async (t) => {
+  const advance = playbackClock(t)
+  const { player, audio } = setup(t)
+  player.settings = {
+    ...player.settings,
+    mode: 'continuous',
+    fadeOutEnabled: true,
+    fadeOutAfter: 1,
+    trackGapEnabled: true,
+    trackGap: 2,
+  }
+  await player.select(tracks[0], context, null, true)
+  await advance(2500)
+  await player.command({ type: 'mode', value: 'single' })
+  await advance(1500)
+  assert.equal(player.track?.key, 'A')
+  assert.equal(audio.paused, true)
+  await player.command({ type: 'toggle' })
+  await advance(2500)
+  await player.command({ type: 'mode', value: 'continuous' })
+  await advance(1500)
+  assert.equal(player.track?.key, 'B')
+  assert.equal(player.waiting, 2)
+  player.stop()
+  audio.finish()
+  await advance(5000)
+  assert.equal(player.track?.key, 'B')
+  assert.equal(audio.paused, true)
+  assert.equal(audio.plays, 2)
+})
 
 class DeferredSeekAudio extends TestAudio {
   seeking = false
@@ -367,6 +615,7 @@ test('an unavailable audio session type does not block music or restart paused p
 })
 
 test('local volume uses an audio gain stage even when the media element ignores volume changes', async (t) => {
+  const advance = playbackClock(t)
   const old = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext')
   const gain = { gain: { value: 1 }, connect() {} }
   let sources = 0
@@ -405,6 +654,19 @@ test('local volume uses an audio gain stage even when the media element ignores 
   assert.equal(gain.gain.value, 0.4)
   await player.select(tracks[1], context, null, true)
   assert.equal(sources, 1)
+  player.settings = {
+    ...player.settings,
+    mode: 'continuous',
+    fadeOutEnabled: true,
+    fadeOutAfter: 1,
+  }
+  await player.select(tracks[0], context, null, true)
+  await advance(2500)
+  assert.equal(gain.gain.value, 0.2)
+  await advance(1500)
+  assert.equal(player.track?.key, 'B')
+  assert.equal(audio.paused, false)
+  assert.equal(gain.gain.value, 0.4)
   await player.command({ type: 'muted', value: true })
   assert.equal(audio.muted, true)
   await player.command({ type: 'muted', value: false })

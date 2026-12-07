@@ -5,6 +5,7 @@ import {
   type RemoteSettings,
 } from '../../../shared/remote'
 import { PlaybackCountdown } from '../../../src/features/player/countdown'
+import { PlaybackCompletion } from '../../../src/features/player/completion'
 import {
   TimedFade,
   type TimedFadeState,
@@ -57,6 +58,7 @@ export class LocalPlayback {
   private url: string | null = null
   private revision = 0
   private restart = true
+  private readonly completion = new PlaybackCompletion()
   private listeners = new Set<() => void>()
   private output: AudioContext | null = null
   private gain: GainNode | null = null
@@ -76,11 +78,7 @@ export class LocalPlayback {
       this.fadeState = state
       this.notify()
     },
-    () => {
-      this.stop()
-      this.reservation = null
-      this.notify()
-    },
+    () => this.finishPlayback(),
   )
   constructor(private readonly readMedia = mediaBlob) {
     this.audio.preload = 'metadata'
@@ -358,6 +356,7 @@ export class LocalPlayback {
         if (revision !== this.revision) return
         if (seek && !(await seek.done)) return
         if (revision !== this.revision) return
+        this.completion.arm()
         await this.audio.play()
         if (revision === this.revision) this.restart = false
       } catch (error) {
@@ -379,12 +378,10 @@ export class LocalPlayback {
   }
   private ended = () => {
     if (!this.audio.ended) return
-    if (this.fade.pause()) {
-      this.stop()
-      this.reservation = null
-      this.notify()
-      return
-    }
+    this.finishPlayback()
+  }
+  private finishPlayback() {
+    if (!this.completion.finish()) return
     const current = this.selection
     if (!current) return
     const reserved = this.reservation
@@ -417,6 +414,7 @@ export class LocalPlayback {
   }
   stop(resetSource = true) {
     const duration = this.duration
+    this.completion.cancel()
     ++this.revision
     this.countdown.cancel()
     this.pendingSeek?.cancel()

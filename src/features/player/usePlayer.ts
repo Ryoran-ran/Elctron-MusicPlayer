@@ -16,6 +16,7 @@ import {
 } from '../../../shared/playback'
 import { PlaybackCountdown, type CountdownState } from './countdown'
 import { TimedFade, type TimedFadeState } from './timedFade'
+import { PlaybackCompletion } from './completion'
 import type { PlaybackMode, PlaybackSettings } from '../../../shared/playback'
 import {
   adjacentQueueEntry,
@@ -57,7 +58,8 @@ export function usePlayer(
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const selectionRef = useRef<PlayingSelection | null>(null)
   const playbackVersion = useRef(0)
-  const onEndedRef = useRef<() => void>(() => {})
+  const onEndedRef = useRef<(reason: 'natural' | 'fade') => void>(() => {})
+  const [completion] = useState(() => new PlaybackCompletion())
   const playbackActor = useRef<HistoryActor>(PC_ACTOR)
   const audibleHistory = useRef({ played: false, logged: false })
   const log = useCallback(
@@ -120,7 +122,6 @@ export function usePlayer(
   const [fadeCompleted, setFadeCompleted] = useState(false)
   const fadeSettings = useRef({ enabled: false, after: DEFAULT_FADE_OUT_AFTER })
   const volumeRef = useRef(0.8)
-  const finishFadeRef = useRef<() => void>(() => {})
   const [fade] = useState(
     () =>
       new TimedFade(
@@ -132,16 +133,18 @@ export function usePlayer(
             )
         },
         setFadeState,
-        () => withHistoryActor(AUTOMATIC_ACTOR, () => finishFadeRef.current()),
+        () =>
+          withHistoryActor(AUTOMATIC_ACTOR, () => onEndedRef.current('fade')),
       ),
   )
   const [waiting, setWaiting] = useState<CountdownState | null>(null)
   const [countdown] = useState(() => new PlaybackCountdown(setWaiting))
   const restartDelay = useRef(true)
   const invalidatePlayback = useCallback(() => {
+    completion.cancel()
     ++playbackVersion.current
     countdown.cancel()
-  }, [countdown])
+  }, [countdown, completion])
   const [reservation, setReservationState] =
     useState<PlaybackReservation | null>(null)
   const reservationRef = useRef<PlaybackReservation | null>(null)
@@ -195,11 +198,7 @@ export function usePlayer(
     }
     const ended = () => {
       if (!audio.ended) return
-      log('ended', '', AUTOMATIC_ACTOR)
-      withHistoryActor(AUTOMATIC_ACTOR, () => {
-        if (fade.pause()) finishFadeRef.current()
-        else onEndedRef.current()
-      })
+      withHistoryActor(AUTOMATIC_ACTOR, () => onEndedRef.current('natural'))
     }
     const error = () => {
       if (!selectionRef.current) return
@@ -262,13 +261,14 @@ export function usePlayer(
     (error: unknown, version: number) => {
       if (version !== playbackVersion.current) return
       if (error instanceof DOMException && error.name === 'AbortError') return
+      completion.cancel()
       audioRef.current?.pause()
       fade.cancel()
       withHistoryActor(playbackActor.current, () =>
         onError('再生を開始できませんでした。音源ファイルを確認してください。'),
       )
     },
-    [onError, fade],
+    [onError, fade, completion],
   )
 
   const beginPlayback = useCallback(
@@ -298,12 +298,13 @@ export function usePlayer(
           else fade.cancel()
         }
         restartDelay.current = false
+        completion.arm()
         void audio
           .play()
           .catch((error: unknown) => reportPlayError(error, version))
       })
     },
-    [countdown, onError, reportPlayError, fade],
+    [countdown, onError, reportPlayError, fade, completion],
   )
 
   const startNow = useCallback(() => {
@@ -335,6 +336,7 @@ export function usePlayer(
         log('stop', '別の曲を選択')
       countdown.cancel()
       ++playbackVersion.current
+      completion.cancel()
       const next = {
         album,
         track,
@@ -367,6 +369,7 @@ export function usePlayer(
       startDelayEnabled,
       countdown,
       fade,
+      completion,
       log,
     ],
   )
@@ -485,11 +488,12 @@ export function usePlayer(
     if (audio.paused) {
       beginPlayback(restartDelay.current && startDelayEnabled ? startDelay : 0)
     } else {
-      ++playbackVersion.current
+      const version = ++playbackVersion.current
       log('pause')
       audibleHistory.current.logged = false
       fade.pause()
-      audio.pause()
+      // pause() can finish a fade at the deadline and start a newer selection.
+      if (version === playbackVersion.current) audio.pause()
     }
   }, [beginPlayback, startDelay, startDelayEnabled, countdown, fade, log])
 
@@ -497,27 +501,20 @@ export function usePlayer(
     if (selectionRef.current && !audioRef.current?.ended)
       log('stop', countdown.pending ? '開始待ちを中止' : '')
     audibleHistory.current = { played: false, logged: false }
+    completion.cancel()
     ++playbackVersion.current
     countdown.cancel()
     restartDelay.current = true
     const audio = audioRef.current
+    audio?.pause()
+    fade.cancel()
     if (audio) {
-      audio.pause()
       audio.currentTime = 0
     }
-    fade.cancel()
     setFadeCompleted(false)
     setPosition(0)
     setPlaying(false)
-  }, [countdown, fade, log])
-
-  useEffect(() => {
-    finishFadeRef.current = () => {
-      stop()
-      setReservation(null)
-      setFadeCompleted(true)
-    }
-  }, [stop, setReservation])
+  }, [countdown, fade, log, completion])
 
   const clear = useCallback(() => {
     stop()
@@ -577,10 +574,17 @@ export function usePlayer(
   )
 
   useEffect(() => {
-    onEndedRef.current = () => {
+    onEndedRef.current = (reason) => {
+      if (!completion.finish()) return
+      log(
+        'ended',
+        reason === 'fade' ? 'フェードアウト完了' : '',
+        AUTOMATIC_ACTOR,
+      )
       const gap = trackGapEnabled ? trackGap : 0
       const current = selectionRef.current
       stop()
+      setFadeCompleted(reason === 'fade')
       if (!current) return
       if (playReserved(current, gap)) return
       if (current.reservationKind === 'final') return
@@ -638,6 +642,8 @@ export function usePlayer(
     library,
     trackGap,
     trackGapEnabled,
+    completion,
+    log,
   ])
 
   useEffect(() => {

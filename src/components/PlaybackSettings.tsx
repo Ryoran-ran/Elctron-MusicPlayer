@@ -184,10 +184,12 @@ export function PlaybackSettingsDialog({
                   value={fadeAfter}
                   onChange={(event) => setFadeAfter(event.target.value)}
                 />
-                <span>秒再生後、約{FADE_OUT_SECONDS}秒で停止</span>
+                <span>秒再生後、約{FADE_OUT_SECONDS}秒でフェードアウト</span>
               </label>
             </div>
-            <small>一時停止・開始待ちは除外し、次の曲へ進まず停止。</small>
+            <small>
+              一時停止・開始待ちは除外。終了後は再生モードに従います。
+            </small>
             <small>変更は次の再生から。オフは実行中も解除。</small>
           </section>
           <TimingField
