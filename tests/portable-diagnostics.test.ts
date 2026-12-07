@@ -49,6 +49,12 @@ test('diagnostics persist incident markers across sessions, distinguish versions
     state,
   )
   assert.equal(exported.version, '1.1')
+  assert.equal(exported.diagnosticsRevision, 2)
+  const audible = await next.report(state, 'sound-present')
+  assert.deepEqual(
+    storage.records.find((item) => item.id === audible)?.detail,
+    { symptom: 'sound-present' },
+  )
 })
 
 test('diagnostics batch writes without blocking playback events and bound pending memory during a slow write', async (t) => {
