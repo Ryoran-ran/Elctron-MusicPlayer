@@ -1289,6 +1289,14 @@ test('portable bridge is opt-in, uses origin-bound bearer registration, preserve
       403,
     )
     assert.equal((await get('/api/state')).status, 200)
+    const savedMetadata = await (await get('/api/library')).json()
+    assert.equal(savedMetadata.albums[0].memo, 'PRIVATE_MEMO')
+    assert.equal(savedMetadata.albums[0].tracks[0].trackNumber, 1)
+    assert.equal(typeof savedMetadata.albums[0].tracks[0].memo, 'string')
+    assert.doesNotMatch(
+      JSON.stringify(savedMetadata),
+      /PRIVATE_MEDIA_TOKEN|PRIVATE_AUDIO_PATH|PRIVATE_FOLDER|folderPath|filePath/,
+    )
     const claim = await fetch(`${base}/api/claim`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },

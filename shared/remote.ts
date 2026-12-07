@@ -217,12 +217,14 @@ export interface RemoteResult {
 export function remoteLibrary(
   snapshot: LibrarySnapshot,
   version: (value: string) => string,
+  includeSavedMetadata = false,
 ) {
   return {
     albums: snapshot.albums.map((album) => ({
       id: album.id,
       title: album.title,
       artist: album.artist,
+      ...(includeSavedMetadata ? { memo: album.memo } : {}),
       tags: album.tags,
       coverUrl: album.coverPath
         ? `/api/cover/${album.id}?v=${version(album.coverPath)}`
@@ -232,6 +234,9 @@ export function remoteLibrary(
         id: track.id,
         title: track.title,
         artist: track.artist,
+        ...(includeSavedMetadata
+          ? { memo: track.memo, trackNumber: track.trackNumber }
+          : {}),
         duration: track.duration,
         missing: track.missing,
         tags: track.tags,

@@ -135,6 +135,26 @@ const modes: PlaybackMode[] = [
   'repeat-track',
   'repeat-album',
 ]
+
+test('metadata refresh replaces current and reserved labels without changing audio, position or playback settings', async (t) => {
+  const { player, audio } = setup(t)
+  await player.select(tracks[0], context, null, true)
+  player.reserve(tracks[2], 'next')
+  audio.currentTime = 12
+  const source = audio.src
+  const updated = tracks.map((track) => ({
+    ...track,
+    title: `Updated ${track.title}`,
+    album: 'Updated album',
+  }))
+  player.reconcile(updated)
+  assert.equal(player.track?.title, 'Updated A')
+  assert.equal(player.reservation?.track.title, 'Updated C')
+  assert.equal(audio.src, source)
+  assert.equal(audio.currentTime, 12)
+  assert.equal(audio.plays, 1)
+  assert.equal(audio.paused, false)
+})
 for (const mode of modes) {
   for (const queue of [false, true]) {
     for (const [startDelayed, gapDelayed] of [

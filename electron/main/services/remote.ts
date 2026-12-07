@@ -776,8 +776,10 @@ export class RemoteServer {
         json(
           response,
           200,
-          remoteLibrary(this.options.library(), (value) =>
-            createHash('sha256').update(value).digest('hex'),
+          remoteLibrary(
+            this.options.library(),
+            (value) => createHash('sha256').update(value).digest('hex'),
+            portable,
           ),
         )
         return
