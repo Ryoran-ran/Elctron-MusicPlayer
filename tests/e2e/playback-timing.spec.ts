@@ -349,15 +349,20 @@ test('initial timer counts down before playing, supports immediate start, stop a
 test('gaps apply to album, loop and playlist queue transitions and final reservations still stop after one play', async () => {
   const { root, app, page, library } = await setup()
   try {
+    const next = page.locator('.now-playing .playback-next')
+    await expect(next).toHaveCount(0)
     await timing(page, 0, 1)
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
     const mode = page.getByRole('combobox', { name: '再生モード', exact: true })
-    await mode.selectOption('continuous')
     await page
       .getByRole('button', { name: '01 Firstを再生', exact: true })
       .click()
+    await expect(next).toHaveText('この曲で停止')
+    await mode.selectOption('continuous')
+    await expect(next).toHaveText('次に再生：02 Second')
     await finish(page)
     await expect(countdown(page)).toContainText('02 Second / Waltz')
+    await expect(next).toHaveText('この曲で停止')
     expect(await paused(page)).toBe(true)
     await expect(countdown(page)).toHaveCount(0)
     await expect.poll(() => paused(page)).toBe(false)
@@ -367,12 +372,14 @@ test('gaps apply to album, loop and playlist queue transitions and final reserva
         .evaluate((a) => (a as HTMLAudioElement).playbackRate),
     ).toBe(1.1)
     await mode.selectOption('repeat-track')
+    await expect(next).toHaveText('次に再生：02 Second')
     await finish(page)
     await expect(countdown(page)).toContainText('02 Second')
     await countdown(page)
       .getByRole('button', { name: '今すぐ再生', exact: true })
       .click()
     await mode.selectOption('repeat-album')
+    await expect(next).toHaveText('次に再生：01 First')
     await finish(page)
     await expect(countdown(page)).toContainText('01 First')
     await countdown(page)
@@ -383,8 +390,10 @@ test('gaps apply to album, loop and playlist queue transitions and final reserva
       .getByRole('dialog', { name: '再生予約', exact: true })
       .getByRole('button', { name: '最後の曲として予約', exact: true })
       .click()
+    await expect(next).toHaveText('最後に再生：02 Second')
     await finish(page)
     await expect(countdown(page)).toContainText('02 Second')
+    await expect(next).toHaveText('この曲で停止')
     await expect(
       page.locator('.workspace > .reservation-status'),
     ).toContainText('最後の曲・再生開始待ち')
@@ -413,6 +422,7 @@ test('gaps apply to album, loop and playlist queue transitions and final reserva
     await page
       .getByRole('button', { name: '置き換えて再生', exact: true })
       .click()
+    await expect(next).toHaveText('次に再生：01 First')
     await expect(countdown(page).getByRole('timer')).toHaveText('2')
     await countdown(page)
       .getByRole('button', { name: '今すぐ再生', exact: true })

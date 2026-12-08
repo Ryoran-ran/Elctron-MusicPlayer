@@ -521,6 +521,12 @@ export class LocalPlayback {
   get canNext() {
     return !!(this.reservation || this.adjacent(1))
   }
+  get nextPlayback() {
+    const next = this.nextSelection()
+    return next
+      ? { track: next.track, final: next.reserved?.kind === 'final' }
+      : null
+  }
   get canPrevious() {
     return !!this.adjacent(-1)
   }
@@ -951,15 +957,11 @@ export class LocalPlayback {
     if (!this.audio.ended) return
     this.finishPlayback()
   }
-  private finishPlayback() {
-    this.diagnostic('completion-request')
-    if (this.recovery || this.fade.settling) return
-    if (!this.completion.finish()) return
+  private nextSelection(): Selection | null {
     const current = this.selection
-    if (!current) return
+    if (!current) return null
     const reserved = this.reservation
-    this.reservation = null
-    const next: Selection | null = reserved
+    return reserved
       ? {
           track: reserved.track,
           entryId: null,
@@ -973,6 +975,14 @@ export class LocalPlayback {
           },
         }
       : this.adjacent(1, true)
+  }
+  private finishPlayback() {
+    this.diagnostic('completion-request')
+    if (this.recovery || this.fade.settling) return
+    if (!this.completion.finish()) return
+    if (!this.selection) return
+    const next = this.nextSelection()
+    this.reservation = null
     this.stop()
     if (next)
       void this.load(

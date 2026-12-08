@@ -106,6 +106,11 @@ export const remotePlaybackSchema = z
         kind: z.enum(['next', 'final']),
       })
       .nullable(),
+    // null means stop after the selected track; absent means a host did not report it.
+    nextPlayback: z
+      .object({ trackId: z.number().int().positive(), final: z.boolean() })
+      .nullable()
+      .optional(),
   })
   .strict()
 export type RemotePlayback = z.infer<typeof remotePlaybackSchema>

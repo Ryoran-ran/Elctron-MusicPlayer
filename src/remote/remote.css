@@ -1730,6 +1730,7 @@ input[type='range'] {
   gap: 10px;
   flex: 1;
   min-width: 0;
+  min-height: 53px;
   padding: 0;
   border: 0;
   text-align: left;
@@ -1761,6 +1762,10 @@ input[type='range'] {
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.remote-compact-track .playback-next {
+  margin-top: 2px;
+  font-size: 10px;
 }
 .remote-compact-buttons {
   display: flex;

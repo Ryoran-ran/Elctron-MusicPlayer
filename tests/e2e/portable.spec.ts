@@ -2200,11 +2200,12 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await page
       .getByRole('button', { name: '01 Demo Lesson', exact: true })
       .click()
-    await (
-      await openPlayer(page)
-    )
-      .getByRole('button', { name: '再生', exact: true })
-      .click()
+    await expect(
+      page.locator('.remote-compact-track .playback-next'),
+    ).toHaveText('この曲で停止')
+    const details = await openPlayer(page)
+    await expect(details.locator('.playback-next')).toHaveText('この曲で停止')
+    await details.getByRole('button', { name: '再生', exact: true }).click()
     await expect.poll(() => paused(pc)).toBe(false)
     await expect(pc.locator('.remote-lock-banner')).toContainText(
       '持ち出し端末が操作中',
@@ -4329,6 +4330,8 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     const page = await portable(app)
     await page.setViewportSize({ width: 1280, height: 1000 })
     const player = page.locator('.remote-player')
+    const next = player.locator('.remote-mini-track .playback-next')
+    await expect(next).toHaveCount(0)
     // Preferences work before selecting a track, and speed remains in 5% steps.
     await player.getByRole('button', { name: '速度を5%上げる' }).click()
     await expect(player).toContainText('105%')
@@ -4367,6 +4370,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .getByRole('button', { name: '保存する', exact: true })
       .click()
     await first.click()
+    await expect(next).toHaveText('この曲で停止')
     expect(await paused(page)).toBe(true)
     settings = await localSettings(page)
     await settings
@@ -4387,6 +4391,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
+    await expect(next).toHaveText('次に再生：02 Second')
     const desktopLayout = () =>
       player.evaluate((footer) =>
         [
@@ -4457,6 +4462,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await expect(page.locator('.remote-mini-track strong')).toHaveText(
       '02 Second',
     )
+    await expect(next).toHaveText('次に再生：03 Final')
     await expect(player.locator('.remote-countdown')).toBeVisible()
     await expect.poll(() => paused(page)).toBe(false)
     // Pausing/resuming doesn't re-run the start timer.
@@ -4479,6 +4485,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .getByRole('button', { name: '保存する', exact: true })
       .click()
     await selectAndStart(page, '01 First')
+    await expect(next).toHaveText('次に再生：01 First')
     await finishAudio(page)
     await expect
       .poll(() =>
@@ -4505,6 +4512,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await page
       .getByRole('button', { name: '最後の曲として予約', exact: true })
       .click()
+    await expect(next).toHaveText('最後に再生：03 Final')
     await expect(player.locator('.remote-reservation')).toContainText(
       '03 Final',
     )
@@ -4512,6 +4520,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await expect(page.locator('.remote-mini-track strong')).toHaveText(
       '03 Final',
     )
+    await expect(next).toHaveText('この曲で停止')
     await expect.poll(() => paused(page)).toBe(false)
     await finishAudio(page)
     await expect.poll(() => paused(page)).toBe(true)
@@ -4527,6 +4536,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .getByRole('button', { name: '保存する', exact: true })
       .click()
     await selectAndStart(page, '03 Final')
+    await expect(next).toHaveText('次に再生：01 First')
     await finishAudio(page)
     await expect(page.locator('.remote-mini-track strong')).toHaveText(
       '01 First',

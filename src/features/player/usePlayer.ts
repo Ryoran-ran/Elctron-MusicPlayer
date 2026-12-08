@@ -39,6 +39,7 @@ import { historyActor, recordHistory, withHistoryActor } from './history'
 import type {
   PlaybackAnchor,
   PlaybackReservation,
+  PlaybackTarget,
   ReservationKind,
 } from '../../../shared/reservations'
 
@@ -49,6 +50,33 @@ export interface PlayingSelection {
   queueEntryId: string | null
   reservationKind: ReservationKind | null
   resumeAfter: PlaybackAnchor | null
+}
+
+function nextUnreservedTrack(
+  current: PlayingSelection,
+  library: LibrarySnapshot | null,
+  queue: ResolvedQueueEntry[],
+  mode: PlaybackMode,
+):
+  | (PlaybackTarget & {
+      reserved?: { kind: 'next'; resumeAfter: PlaybackAnchor }
+    })
+  | null {
+  if (current.reservationKind === 'final') return null
+  if (current.reservationKind === 'next' && current.resumeAfter) {
+    return mode === 'repeat-track'
+      ? {
+          ...current,
+          reserved: { kind: 'next', resumeAfter: current.resumeAfter },
+        }
+      : nextAfterReservation(library, current.resumeAfter, mode)
+  }
+  if (current.queueEntryId) {
+    const next = nextQueueEntry(queue, current.queueEntryId, mode)
+    return next ? { ...next, queueEntryId: next.id } : null
+  }
+  const track = nextTrackAfterEnd(current.album.tracks, current.track.id, mode)
+  return track ? { ...current, track } : null
 }
 
 export function usePlayer(
@@ -155,6 +183,19 @@ export function usePlayer(
     setReservationState(value)
   }, [])
   const queue = useMemo(() => resolveQueue(library), [library])
+  const nextPlayback = useMemo(() => {
+    if (!selection) return null
+    if (reservation) {
+      const reserved = refreshReservation(reservation, library)
+      return reserved && !reserved.unavailable
+        ? { track: reserved.track, final: reserved.kind === 'final' }
+        : null
+    }
+    const next = nextUnreservedTrack(selection, library, queue, playbackMode)
+    return next && !next.track.missing
+      ? { track: next.track, final: false }
+      : null
+  }, [selection, reservation, library, queue, playbackMode])
   const queueRef = useRef<ResolvedQueueEntry[]>([])
   useEffect(() => {
     queueRef.current = queue
@@ -601,52 +642,21 @@ export function usePlayer(
       setFadeCompleted(reason === 'fade')
       if (!current) return
       if (playReserved(current, gap)) return
-      if (current.reservationKind === 'final') return
-      if (current.reservationKind === 'next' && current.resumeAfter) {
-        if (playbackMode === 'repeat-track') {
-          loadTrack(
-            current.album,
-            current.track,
-            current.token,
-            null,
-            { kind: 'next', resumeAfter: current.resumeAfter },
-            gap,
-          )
-          return
-        }
-        const next = nextAfterReservation(
-          library,
-          current.resumeAfter,
-          playbackMode,
-        )
-        if (next)
-          loadTrack(
-            next.album,
-            next.track,
-            next.token,
-            next.queueEntryId,
-            undefined,
-            gap,
-          )
-        return
-      }
-      if (current.queueEntryId) {
-        const next = nextQueueEntry(
-          queueRef.current,
-          current.queueEntryId,
-          playbackMode,
-        )
-        if (next)
-          loadTrack(next.album, next.track, next.token, next.id, undefined, gap)
-        return
-      }
-      const next = nextTrackAfterEnd(
-        current.album.tracks,
-        current.track.id,
+      const next = nextUnreservedTrack(
+        current,
+        library,
+        queueRef.current,
         playbackMode,
       )
       if (next)
-        loadTrack(current.album, next, current.token, null, undefined, gap)
+        loadTrack(
+          next.album,
+          next.track,
+          next.token,
+          next.queueEntryId,
+          next.reserved,
+          gap,
+        )
     }
   }, [
     playbackMode,
@@ -888,6 +898,7 @@ export function usePlayer(
     queue,
     playQueue,
     reservation,
+    nextPlayback,
     reserveTrack,
     cancelReservation,
     cancelFinishAfter,

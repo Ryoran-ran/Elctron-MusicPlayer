@@ -312,6 +312,9 @@ export function useRemoteHost(
       reservation: p.reservation
         ? { trackId: p.reservation.track.id, kind: p.reservation.kind }
         : null,
+      nextPlayback: p.nextPlayback
+        ? { trackId: p.nextPlayback.track.id, final: p.nextPlayback.final }
+        : null,
     }
   }
   useEffect(() => {

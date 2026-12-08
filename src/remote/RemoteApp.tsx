@@ -2,6 +2,7 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -34,6 +35,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
+import { PlaybackNext } from '../components/PlaybackNext'
 import { SeekIcon } from '../components/SeekIcon'
 import type {
   RemoteLibrary,
@@ -228,6 +230,7 @@ export function RemoteApp({
       ).matches,
   )
   const [playerExpanded, setPlayerExpanded] = useState(false)
+  const nextLabelId = useId()
   const compactPlayer = compactPlayerOverride ?? phone
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
@@ -547,6 +550,16 @@ export function RemoteApp({
       album.tracks.map((track) => ({ album, track })),
     ) ?? []
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
+  const nextTrack = allTracks.find(
+    ({ track }) => track.id === player?.nextPlayback?.trackId,
+  )
+  const nextPlayback =
+    player?.nextPlayback === null
+      ? null
+      : player?.nextPlayback && nextTrack
+        ? { title: nextTrack.track.title, final: player.nextPlayback.final }
+        : undefined
+  const showNextPlayback = !!current && nextPlayback !== undefined
   const progressPercent = Math.min(
     100,
     Math.max(0, ((player?.position ?? 0) / (player?.duration || 1)) * 100),
@@ -1930,6 +1943,7 @@ export function RemoteApp({
                       (local
                         ? '音楽はこの端末から再生します'
                         : '音楽はPCから再生します')}
+                    {showNextPlayback && <PlaybackNext next={nextPlayback} />}
                   </p>
                 </section>
                 <footer
@@ -1985,6 +1999,9 @@ export function RemoteApp({
                         <button
                           className="remote-compact-track"
                           aria-label="再生詳細を開く"
+                          aria-describedby={
+                            showNextPlayback ? nextLabelId : undefined
+                          }
                           aria-haspopup="dialog"
                           aria-expanded={playerExpanded}
                           onClick={() => setPlayerExpanded(true)}
@@ -2010,6 +2027,12 @@ export function RemoteApp({
                                     ? '音楽はこの端末から再生します'
                                     : '音楽はPCから再生します'))}
                             </small>
+                            {showNextPlayback && (
+                              <PlaybackNext
+                                next={nextPlayback}
+                                id={nextLabelId}
+                              />
+                            )}
                           </span>
                         </button>
                         <div
@@ -2083,6 +2106,9 @@ export function RemoteApp({
                         <button
                           disabled={!current}
                           aria-label="再生中のアルバムを開く"
+                          aria-describedby={
+                            showNextPlayback ? nextLabelId : undefined
+                          }
                           onClick={() => current && openAlbum(current.album.id)}
                         >
                           <RemoteCover album={current?.album} />
@@ -2096,6 +2122,12 @@ export function RemoteApp({
                                   ? '音楽はこの端末から再生します'
                                   : '音楽はPCから再生します')}
                             </small>
+                            {showNextPlayback && (
+                              <PlaybackNext
+                                next={nextPlayback}
+                                id={nextLabelId}
+                              />
+                            )}
                           </span>
                         </button>
                         <span className="remote-play-status">
@@ -2160,6 +2192,7 @@ export function RemoteApp({
                             ? '音楽はこの端末から再生します'
                             : '音楽はPCから再生します')}
                       </button>
+                      {showNextPlayback && <PlaybackNext next={nextPlayback} />}
                       {!session?.controlId && (
                         <p>
                           {session?.controller

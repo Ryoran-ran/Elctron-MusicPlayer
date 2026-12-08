@@ -279,6 +279,8 @@ export class PortableClient implements MusicClient {
     ).snapshot()
     const ids =
       this.target === 'remote' ? this.remoteViewIds : this.localViewIds
+    const nextPlayback = source.player?.nextPlayback
+    const nextId = nextPlayback && ids.get(nextPlayback.trackId)
     const player = source.player
       ? {
           ...source.player,
@@ -292,6 +294,12 @@ export class PortableClient implements MusicClient {
                 trackId: ids.get(source.player.reservation.trackId)!,
               }
             : null,
+          nextPlayback:
+            nextPlayback && nextId
+              ? { ...nextPlayback, trackId: nextId }
+              : nextPlayback === null
+                ? null
+                : undefined,
         }
       : null
     // Even without a PC connection, saved albums remain browsable in PC mode.
