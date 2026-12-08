@@ -1,0 +1,59 @@
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowLeft } from 'lucide-react'
+
+export function PortablePage({
+  title,
+  onClose,
+  returnFocusRef,
+  children,
+}: {
+  title: string
+  onClose: () => void
+  returnFocusRef: RefObject<HTMLElement | null>
+  children: ReactNode
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+
+  useEffect(() => {
+    const element = dialog.current!
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    element.showModal()
+    return () => {
+      element.close()
+      document.body.style.overflow = previousOverflow
+      returnFocusRef.current?.focus({ preventScroll: true })
+    }
+  }, [returnFocusRef])
+
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="portable-page"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+    >
+      <header className="portable-page-header">
+        <div>
+          <button
+            type="button"
+            className="remote-icon"
+            aria-label="ライブラリに戻る"
+            onClick={onClose}
+            autoFocus
+          >
+            <ArrowLeft size={21} />
+          </button>
+          <h1 id={titleId}>{title}</h1>
+        </div>
+      </header>
+      <div className="portable-page-content">{children}</div>
+    </dialog>,
+    document.body,
+  )
+}
