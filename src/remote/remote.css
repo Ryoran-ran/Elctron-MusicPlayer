@@ -1861,11 +1861,44 @@ input[type='range'] {
 .remote-player-detail-art {
   margin-bottom: 20px;
 }
-.remote-player-detail-art > .remote-cover {
+.remote-player-detail-jacket {
+  position: relative;
+  margin-bottom: 20px;
+}
+.remote-player-detail-jacket > .remote-cover {
   width: min(64vw, 30dvh, 280px);
-  margin: 0 auto 20px;
+  margin: 0 auto;
   border-radius: 14px;
   box-shadow: 0 8px 28px #40334d1c;
+}
+.remote-countdown.remote-countdown-overlay {
+  position: absolute;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+  box-sizing: border-box;
+  width: min(100%, 360px);
+  margin: 0 auto;
+  padding: 10px;
+  gap: 8px;
+  border: 1px solid #ffffff40;
+  border-radius: 12px;
+  background: #2a2142ed;
+  color: #fff;
+  box-shadow: 0 6px 18px #21193238;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.remote-countdown-overlay svg,
+.remote-countdown-overlay button {
+  flex-shrink: 0;
+}
+.remote-countdown-overlay button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 7px;
+  background: #f2ecff;
+  color: #483577;
 }
 .remote-player-detail-art h3 {
   font-size: 23px;

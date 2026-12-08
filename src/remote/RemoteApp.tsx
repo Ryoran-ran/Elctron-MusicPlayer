@@ -923,6 +923,21 @@ export function RemoteApp({
       </div>
     )
   }
+  const countdownOnArtwork = sharedLibrary && compactPlayer && playerExpanded
+  const countdown = player?.waiting != null && (
+    <div
+      className={`remote-countdown${countdownOnArtwork ? ' remote-countdown-overlay' : ''}`}
+    >
+      <Timer size={18} aria-hidden="true" />
+      <span>開始まであと {player.waiting} 秒</span>
+      <button
+        disabled={disabled}
+        onClick={() => void command({ type: 'startNow' })}
+      >
+        今すぐ再生
+      </button>
+    </div>
+  )
   const playbackControls = (
     <>
       <div className="remote-control-main">
@@ -1027,18 +1042,7 @@ export function RemoteApp({
             </button>
           </div>
         </div>
-        {player?.waiting != null && (
-          <div className="remote-countdown">
-            <Timer size={18} />
-            <span>開始まであと {player.waiting} 秒</span>
-            <button
-              disabled={disabled}
-              onClick={() => void command({ type: 'startNow' })}
-            >
-              今すぐ再生
-            </button>
-          </div>
-        )}
+        {!countdownOnArtwork && countdown}
         <div className="remote-seek">
           <span>{time(player?.position ?? 0)}</span>
           <CommitRange
@@ -2014,8 +2018,15 @@ export function RemoteApp({
                       className="remote-player-detail-art"
                       aria-label="再生中の曲"
                     >
-                      <RemoteCover album={current?.album} />
-                      <span className="remote-play-status">{statusText}</span>
+                      <div className="remote-player-detail-jacket">
+                        <RemoteCover album={current?.album} />
+                        {countdownOnArtwork && countdown}
+                      </div>
+                      <span
+                        className={`remote-play-status${countdownOnArtwork && countdown ? ' remote-obscured' : ''}`}
+                      >
+                        {statusText}
+                      </span>
                       {sharedLibrary ? (
                         <ScrollingTrackTitle
                           title={current?.track.title ?? '曲を選択してください'}

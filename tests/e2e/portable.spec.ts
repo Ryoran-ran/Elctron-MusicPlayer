@@ -4191,6 +4191,85 @@ test('local diagnostics mark incidents without interrupting playback and export 
   }
 })
 
+test('the Portable countdown extends past the cover within the phone and tablet player', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-countdown-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await storage(page)
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'Countdown.wav',
+        mimeType: 'audio/wav',
+        buffer: silence(),
+      })
+    await expect.poll(async () => (await counts(page)).tracks).toBe(1)
+    await closeMenu(page)
+    const settings = await localSettings(page)
+    await settings
+      .getByRole('switch', { name: '開始タイマー', exact: true })
+      .check()
+    await settings
+      .getByRole('spinbutton', { name: '再生開始までの待ち時間（秒）' })
+      .fill('20')
+    await settings
+      .getByRole('button', { name: '保存する', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
+      .click()
+    await trackTitle(page, 'Countdown').click()
+    const details = await openPlayer(page)
+    const band = details.locator('.remote-countdown-overlay')
+    const cover = details.locator(
+      '.remote-player-detail-jacket > .remote-cover',
+    )
+    const seek = details.getByRole('slider', { name: '再生位置', exact: true })
+    let seekY: number | null = null
+    for (const width of [320, 820]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect(band).toBeVisible()
+      await expect(details.locator('.remote-countdown')).toHaveCount(1)
+      const [timer, art, dialog] = await Promise.all([
+        band.boundingBox(),
+        cover.boundingBox(),
+        details.boundingBox(),
+      ])
+      expect(timer!.x).toBeLessThan(art!.x)
+      expect(timer!.x + timer!.width).toBeGreaterThan(art!.x + art!.width)
+      expect(timer!.y).toBeGreaterThan(art!.y)
+      expect(timer!.y + timer!.height).toBeLessThan(art!.y + art!.height)
+      expect(timer!.x).toBeGreaterThanOrEqual(dialog!.x)
+      expect(timer!.x + timer!.width).toBeLessThanOrEqual(
+        dialog!.x + dialog!.width,
+      )
+      seekY = (await seek.boundingBox())!.y
+      await page.screenshot({
+        path: `.test-data/portable-countdown-${width}.png`,
+      })
+    }
+    expect(await paused(page)).toBe(true)
+    await band.getByRole('button', { name: '今すぐ再生', exact: true }).click()
+    await expect(band).toHaveCount(0)
+    await expect.poll(() => paused(page)).toBe(false)
+    expect((await seek.boundingBox())!.y).toBeCloseTo(seekY!, 0)
+    await details.getByRole('button', { name: '停止', exact: true }).click()
+    await details.getByRole('button', { name: '再生', exact: true }).click()
+    await expect(band).toBeVisible()
+    await details
+      .getByRole('button', { name: '開始待ちを中止', exact: true })
+      .click()
+    await expect(band).toHaveCount(0)
+    expect(await paused(page)).toBe(true)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('local playback supports modes, timers, reservations, actual-play-time fades and persisted independent preferences', async () => {
   test.setTimeout(90000)
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-playback-'))
