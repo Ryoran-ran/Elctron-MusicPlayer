@@ -35,7 +35,6 @@ import {
   RefreshCw,
   PanelLeftClose,
   PanelLeftOpen,
-  ListMusic,
   Download,
   Settings2,
   ScanQrCode,
@@ -85,6 +84,10 @@ function App() {
   useSyncExternalStore(client.subscribe, client.snapshot)
   const state = useSyncExternalStore(remote.subscribe, remote.snapshot)
   const localState = useSyncExternalStore(local.subscribe, local.snapshot)
+  const outputRecovery = useSyncExternalStore(
+    playback.subscribe,
+    playback.recoveryStatus,
+  )
   const [mode, setMode] = useState<Target>('local')
   const [switchTo, setSwitchTo] = useState<Target | null>(null)
   const [tracks, setTracks] = useState<SavedTrack[]>([])
@@ -704,7 +707,7 @@ function App() {
     : state.connected
       ? 'PC接続中'
       : 'PC未接続'
-  const header = ({ title, openQueue }: RemoteHeaderContext) => (
+  const header = ({ title }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
         className="remote-icon"
@@ -755,11 +758,6 @@ function App() {
           <button ref={managementButton} onClick={() => setMenuOpen(true)}>
             <Settings2 size={17} />
             接続・管理
-          </button>
-          <button onClick={openQueue}>
-            <ListMusic size={18} />
-            再生キュー{' '}
-            <small>{client.snapshot().library?.queue.length ?? 0}</small>
           </button>
         </div>
       )}
@@ -834,6 +832,21 @@ function App() {
       <RemoteApp
         client={client}
         toolbar={toolbar}
+        playbackNotice={
+          mode === 'local' &&
+          outputRecovery && (
+            <div className="portable-output-recovery">
+              <span role="status">
+                {outputRecovery === 'repairing'
+                  ? '音声出力を復旧しています…'
+                  : '音声出力が止まりました。'}
+              </span>
+              {outputRecovery === 'manual' && (
+                <button onClick={playback.recoverOutput}>音声出力を復旧</button>
+              )}
+            </div>
+          )
+        }
         header={header}
         desktopLayout={desktop}
         compactPlayer={!desktop}

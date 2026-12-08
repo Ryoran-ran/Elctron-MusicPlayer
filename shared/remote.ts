@@ -6,6 +6,10 @@ import {
 } from './playback'
 import type { LibrarySnapshot } from './types'
 
+export const REMOTE_NEXT_PLAYBACK_QUERY = 'nextPlayback'
+export const REMOTE_STATE_PATH = `/api/state?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
+export const REMOTE_EVENTS_PATH = `/api/events?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
+
 export type RemoteCertificateInfo =
   | { available: false }
   | {
@@ -106,6 +110,11 @@ export const remotePlaybackSchema = z
         kind: z.enum(['next', 'final']),
       })
       .nullable(),
+    // null means stop after the selected track; absent means a host did not report it.
+    nextPlayback: z
+      .object({ trackId: z.number().int().positive(), final: z.boolean() })
+      .nullable()
+      .optional(),
   })
   .strict()
 export type RemotePlayback = z.infer<typeof remotePlaybackSchema>

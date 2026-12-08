@@ -98,6 +98,7 @@ const api: LibraryApi = {
   addTracks: (id) => ipcRenderer.invoke('album:add-tracks', id),
   updateTrack: (id, details) => ipcRenderer.invoke('track:update', id, details),
   deleteTrack: (id) => ipcRenderer.invoke('track:delete', id),
+  purgeTrack: (id, token) => ipcRenderer.invoke('track:purge', id, token),
   restoreTrack: (id) => ipcRenderer.invoke('track:restore', id),
   showTrackInFolder: (id) => ipcRenderer.invoke('track:show-in-folder', id),
   openAlbumFolder: (id) => ipcRenderer.invoke('album:open-folder', id),

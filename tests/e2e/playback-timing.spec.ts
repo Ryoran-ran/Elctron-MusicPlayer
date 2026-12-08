@@ -346,18 +346,23 @@ test('initial timer counts down before playing, supports immediate start, stop a
   }
 })
 
-test('gaps apply to album, loop and playlist queue transitions and final reservations still stop after one play', async () => {
+test('gaps apply to album, loop and playlist transitions and final reservations still stop after one play', async () => {
   const { root, app, page, library } = await setup()
   try {
+    const next = page.locator('.now-playing .playback-next')
+    await expect(next).toHaveCount(0)
     await timing(page, 0, 1)
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
     const mode = page.getByRole('combobox', { name: '再生モード', exact: true })
-    await mode.selectOption('continuous')
     await page
       .getByRole('button', { name: '01 Firstを再生', exact: true })
       .click()
+    await expect(next).toHaveText('この曲で停止')
+    await mode.selectOption('continuous')
+    await expect(next).toHaveText('次に再生：02 Second')
     await finish(page)
     await expect(countdown(page)).toContainText('02 Second / Waltz')
+    await expect(next).toHaveText('この曲で停止')
     expect(await paused(page)).toBe(true)
     await expect(countdown(page)).toHaveCount(0)
     await expect.poll(() => paused(page)).toBe(false)
@@ -367,12 +372,14 @@ test('gaps apply to album, loop and playlist queue transitions and final reserva
         .evaluate((a) => (a as HTMLAudioElement).playbackRate),
     ).toBe(1.1)
     await mode.selectOption('repeat-track')
+    await expect(next).toHaveText('次に再生：02 Second')
     await finish(page)
     await expect(countdown(page)).toContainText('02 Second')
     await countdown(page)
       .getByRole('button', { name: '今すぐ再生', exact: true })
       .click()
     await mode.selectOption('repeat-album')
+    await expect(next).toHaveText('次に再生：01 First')
     await finish(page)
     await expect(countdown(page)).toContainText('01 First')
     await countdown(page)
@@ -383,8 +390,10 @@ test('gaps apply to album, loop and playlist queue transitions and final reserva
       .getByRole('dialog', { name: '再生予約', exact: true })
       .getByRole('button', { name: '最後の曲として予約', exact: true })
       .click()
+    await expect(next).toHaveText('最後に再生：02 Second')
     await finish(page)
     await expect(countdown(page)).toContainText('02 Second')
+    await expect(next).toHaveText('この曲で停止')
     await expect(
       page.locator('.workspace > .reservation-status'),
     ).toContainText('最後の曲・再生開始待ち')
@@ -411,8 +420,9 @@ test('gaps apply to album, loop and playlist queue transitions and final reserva
     await page.getByRole('button', { name: /^プレイリスト/ }).click()
     await page.getByRole('button', { name: 'Demo set', exact: true }).click()
     await page
-      .getByRole('button', { name: '置き換えて再生', exact: true })
+      .getByRole('button', { name: 'プレイリストを再生', exact: true })
       .click()
+    await expect(next).toHaveText('次に再生：01 First')
     await expect(countdown(page).getByRole('timer')).toHaveText('2')
     await countdown(page)
       .getByRole('button', { name: '今すぐ再生', exact: true })
@@ -435,7 +445,7 @@ test('gaps apply to album, loop and playlist queue transitions and final reserva
   }
 })
 
-test('waiting survives harmless edits but cancels on deletion, missing audio, queue removal and reload, and changing tracks never starts the old target', async () => {
+test('waiting survives harmless edits but cancels on deletion, missing audio and reload, and changing tracks never starts the old target', async () => {
   const { root, app, page, library } = await setup()
   try {
     await timing(page, 3, 1)
@@ -485,30 +495,7 @@ test('waiting survives harmless edits but cancels on deletion, missing audio, qu
     await expect(
       page.getByRole('button', { name: '再生', exact: true }),
     ).toBeDisabled()
-    await page.evaluate(async () => {
-      const saved = (await window.libraryApi.initialize()).library!
-      const other = saved.albums.find((a) => a.title === 'Rumba')!
-      await window.libraryApi.saveQueue(
-        other.tracks.map((t) => ({ id: crypto.randomUUID(), trackId: t.id })),
-      )
-    })
     await page.getByRole('button', { name: 'CD棚に戻る', exact: true }).click()
-    await page.getByRole('button', { name: '再読み込み', exact: true }).click()
-    await page
-      .getByRole('button', { name: '再生キューを開く（2曲）', exact: true })
-      .click()
-    const queue = page.getByRole('dialog', { name: '再生キュー', exact: false })
-    await queue
-      .getByRole('button', { name: 'キューを連続再生', exact: true })
-      .click()
-    await expect(page.locator('.playback-countdown')).toContainText('Rumba')
-    await queue
-      .getByRole('button', { name: 'キューを空にする', exact: true })
-      .click()
-    await expect(countdown(page)).toHaveCount(0)
-    await queue
-      .getByRole('button', { name: '再生キューを閉じる', exact: true })
-      .click()
     await page.getByRole('button', { name: 'Rumba', exact: true }).click()
     await timing(page, 2, 0)
     await page
@@ -889,7 +876,7 @@ test('select-only album titles stop the current track, cancel old timers and res
   }
 })
 
-test('select-only is shared by tag results, duplicate queue entries and playlist titles while play buttons and automatic transitions still start audio', async () => {
+test('select-only is shared by tag results and duplicate playlist entries while play buttons and automatic transitions still start audio', async () => {
   const { root, app, page, library } = await setup()
   try {
     const a = library.albums.find((album) => album.title === 'Waltz')!
@@ -937,66 +924,33 @@ test('select-only is shared by tag results, duplicate queue entries and playlist
     await page
       .getByRole('button', { name: '絞り込みをクリア', exact: true })
       .click()
+    await page.getByRole('button', { name: /^プレイリスト/ }).click()
+    await page.getByRole('button', { name: 'Select demo', exact: true }).click()
     await page
-      .getByRole('button', { name: '再生キューを開く（3曲）', exact: true })
-      .click()
-    let queue = page.getByRole('dialog', { name: '再生キュー', exact: false })
-    await queue
-      .getByRole('button', {
-        name: '01 Firstをキューの1番目から選択',
-        exact: true,
-      })
+      .getByRole('button', { name: '1番目の曲を選択', exact: true })
       .click()
     expect(await paused(page)).toBe(true)
-    await expect(
-      queue.getByRole('button', {
-        name: '01 Firstをキューの1番目から選択',
-        exact: true,
-      }),
-    ).toContainText('選択中')
-    await queue
-      .getByRole('button', { name: '再生キューを閉じる', exact: true })
-      .click()
+    await expect(page.locator('.now-playing .playback-next')).toHaveText(
+      '次に再生：01 First',
+    )
     await page.getByRole('button', { name: '再生', exact: true }).click()
     await finish(page)
     await expect(page.locator('audio')).toHaveAttribute(
       'src',
       `dance-media://${library.token}/track/${b.tracks[0].id}`,
     )
-    await expect.poll(() => paused(page)).toBe(false)
     await page
-      .getByRole('button', { name: '再生キューを開く（3曲）', exact: true })
-      .click()
-    queue = page.getByRole('dialog', { name: '再生キュー', exact: false })
-    await queue
-      .getByRole('button', {
-        name: '01 Firstをキューの3番目から選択',
-        exact: true,
-      })
+      .getByRole('button', { name: '3番目の曲を選択', exact: true })
       .click()
     expect(await paused(page)).toBe(true)
-    await expect(
-      queue.getByRole('button', {
-        name: '01 Firstをキューの3番目から選択',
-        exact: true,
-      }),
-    ).toContainText('選択中')
-    await expect(
-      queue.getByRole('button', {
-        name: '01 Firstをキューの1番目から選択',
-        exact: true,
-      }),
-    ).not.toContainText('選択中')
-    await queue
-      .getByRole('button', { name: 'キューの3番目の曲を再生', exact: true })
-      .click()
-    await queue
-      .getByRole('button', { name: '再生キューを閉じる', exact: true })
+    await expect(page.locator('.now-playing .playback-next')).toHaveText(
+      'この曲で停止',
+    )
+    await page
+      .getByRole('button', { name: '3番目の曲を再生', exact: true })
       .click()
     await finish(page)
     expect(await paused(page)).toBe(true)
-    await page.getByRole('button', { name: /^プレイリスト/ }).click()
-    await page.getByRole('button', { name: 'Select demo', exact: true }).click()
     await page
       .getByRole('button', { name: '2番目の曲を選択', exact: true })
       .click()
@@ -1021,7 +975,7 @@ test('select-only is shared by tag results, duplicate queue entries and playlist
     await expect.poll(() => paused(page)).toBe(false)
     await page.getByRole('button', { name: '停止', exact: true }).click()
     await page
-      .getByRole('button', { name: '置き換えて再生', exact: true })
+      .getByRole('button', { name: 'プレイリストを再生', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
   } finally {
@@ -1713,7 +1667,7 @@ test('timed fade excludes start waits, cancels on off, stop and track change, sc
   }
 })
 
-test('timed fade and natural end during fade both advance playlist queues and honor reservations', async () => {
+test('timed fade and natural end during fade both advance playlists and honor reservations', async () => {
   const { root, app, page, library } = await setup()
   try {
     await page.evaluate(async () => {
@@ -1730,7 +1684,7 @@ test('timed fade and natural end during fade both advance playlist queues and ho
     await page.getByRole('button', { name: /^プレイリスト/ }).click()
     await page.getByRole('button', { name: 'Fade demo', exact: true }).click()
     await page
-      .getByRole('button', { name: '置き換えて再生', exact: true })
+      .getByRole('button', { name: 'プレイリストを再生', exact: true })
       .click()
     await finish(page)
     await expect.poll(() => paused(page)).toBe(false)
@@ -1741,7 +1695,7 @@ test('timed fade and natural end during fade both advance playlist queues and ho
     expect(await effectiveVolume(page)).toBe(0.6)
     await fadeSetting(page, true, 1)
     await page
-      .getByRole('button', { name: '置き換えて再生', exact: true })
+      .getByRole('button', { name: 'プレイリストを再生', exact: true })
       .click()
     await expect(page.locator('audio')).toHaveAttribute(
       'src',
@@ -1753,7 +1707,7 @@ test('timed fade and natural end during fade both advance playlist queues and ho
     await page.getByRole('button', { name: '停止', exact: true }).click()
     const saved = (await page.evaluate(() => window.libraryApi.initialize()))
       .library!
-    expect(saved.queue).toHaveLength(2)
+    expect(saved.queue).toHaveLength(0)
     expect(
       saved.playlists.find((playlist) => playlist.name === 'Fade demo')!
         .entries,

@@ -19,6 +19,7 @@ import path from 'node:path'
 import QRCode from 'qrcode'
 import { z } from 'zod'
 import {
+  REMOTE_NEXT_PLAYBACK_QUERY,
   remoteCommandSchema,
   remoteLibrary,
   remoteDeviceNameSchema,
@@ -101,6 +102,7 @@ export class RemoteServer {
   private portableConnections: RemoteStatus['connections'] = []
   private addresses: RemoteStatus['addresses'] = []
   private streams = new Map<ServerResponse, string>()
+  private nextPlaybackStreams = new WeakSet<ServerResponse>()
   private hosts = new Set<string>()
   private player: RemotePlayback | null = null
   private listeners = new Set<(status: RemoteStatus) => void>()
@@ -237,7 +239,23 @@ export class RemoteServer {
   }
   publish(player: RemotePlayback) {
     this.player = player
-    this.event('state', player)
+    if (!this.streams.size) return
+    const compatible = this.playbackSnapshot(false)
+    for (const stream of this.streams.keys()) {
+      this.send(
+        stream,
+        'state',
+        this.nextPlaybackStreams.has(stream) ? player : compatible,
+      )
+    }
+  }
+  private playbackSnapshot(includeNextPlayback: boolean) {
+    if (includeNextPlayback || this.player?.nextPlayback === undefined)
+      return this.player
+    // Already deployed Portable clients reject fields outside their schema.
+    const compatible = { ...this.player }
+    delete compatible.nextPlayback
+    return compatible
   }
   libraryChanged() {
     if (this.streams.size) this.event('library', {})
@@ -769,7 +787,9 @@ export class RemoteServer {
         return
       }
       if (url.pathname === '/api/state' && request.method === 'GET') {
-        json(response, 200, this.player)
+        const includeNextPlayback =
+          url.searchParams.get(REMOTE_NEXT_PLAYBACK_QUERY) === '1'
+        json(response, 200, this.playbackSnapshot(includeNextPlayback))
         return
       }
       if (url.pathname === '/api/library' && request.method === 'GET') {
@@ -852,15 +872,19 @@ export class RemoteServer {
         return
       }
       if (url.pathname === '/api/events' && request.method === 'GET') {
+        const includeNextPlayback =
+          url.searchParams.get(REMOTE_NEXT_PLAYBACK_QUERY) === '1'
         response.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-store',
           Connection: 'keep-alive',
         })
+        const initialState = this.playbackSnapshot(includeNextPlayback)
         response.write(
-          `retry: 1000\nevent: state\ndata: ${JSON.stringify(this.player)}\n\n`,
+          `retry: 1000\nevent: state\ndata: ${JSON.stringify(initialState)}\n\n`,
         )
         this.streams.set(response, device.id)
+        if (includeNextPlayback) this.nextPlaybackStreams.add(response)
         this.send(response, 'session', this.session(device.id))
         this.notify()
         response.on('close', () => {

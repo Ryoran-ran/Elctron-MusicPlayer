@@ -49,11 +49,9 @@ export class LocalClient implements MusicClient {
     }
   }
   private makeSnapshot(): MusicSnapshot {
-    const { audio, track } = this.playback
-    const id = track
-      ? ([...this.tracks].find(([, saved]) => saved.key === track.key)?.[0] ??
-        null)
-      : null
+    const { audio, track, nextPlayback, reservation } = this.playback
+    const id = this.trackId(track)
+    const nextId = this.trackId(nextPlayback?.track)
     const player: RemotePlayback = {
       ready: this.initialized,
       trackId: id,
@@ -72,15 +70,16 @@ export class LocalClient implements MusicClient {
       waiting: this.playback.waiting,
       fading: this.playback.fadeState?.phase === 'fading',
       fadeRemaining: this.playback.fadeState?.remaining ?? null,
-      reservation: this.playback.reservation
+      reservation: reservation
         ? {
-            trackId:
-              [...this.tracks].find(
-                ([, track]) =>
-                  track.key === this.playback.reservation!.track.key,
-              )?.[0] ?? 0,
-            kind: this.playback.reservation.kind,
+            trackId: this.trackId(reservation.track) ?? 0,
+            kind: reservation.kind,
           }
+        : null,
+      nextPlayback: nextPlayback
+        ? nextId === null
+          ? undefined
+          : { trackId: nextId, final: nextPlayback.final }
         : null,
     }
     return {
@@ -95,6 +94,10 @@ export class LocalClient implements MusicClient {
           ? '音源を再生できません。保存し直すか、別の音源を選択してください。'
           : null),
     }
+  }
+  private trackId(track: SavedTrack | null | undefined): number | null {
+    const id = track && this.ids.get(track.key)
+    return id && this.tracks.has(id) ? id : null
   }
   private publish() {
     this.state = this.makeSnapshot()

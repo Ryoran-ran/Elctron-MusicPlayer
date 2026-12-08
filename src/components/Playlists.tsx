@@ -13,7 +13,6 @@ import {
   Grid2X2,
   ArrowDown,
   ArrowUp,
-  ListPlus,
   Pencil,
   Play,
   Plus,
@@ -22,11 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import type { LibrarySnapshot, Track } from '../../shared/types'
-import type {
-  Playlist,
-  PlaylistDetails,
-  PlaylistQueueMode,
-} from '../../shared/playlists'
+import type { Playlist, PlaylistDetails } from '../../shared/playlists'
 import { resolvePlaylist } from '../../shared/playlists'
 import { moveQueueEntry, MAX_QUEUE_LENGTH } from '../../shared/queue'
 import { playlistDetailsSchema } from '../../shared/validation'
@@ -133,7 +128,7 @@ export function PlaylistView({
   onAdd,
   onDelete,
   onSave,
-  onQueue,
+  onPlay,
   selectOnly,
   onBack,
   trackMenuItems,
@@ -147,18 +142,12 @@ export function PlaylistView({
   onAdd: (id: number) => void
   onDelete: (playlist: Playlist) => void
   onSave: (id: number | null, details: PlaylistDetails) => Promise<void>
-  onQueue: (
-    id: number,
-    mode: PlaylistQueueMode,
-    entryId?: string,
-    autoplay?: boolean,
-  ) => Promise<void>
+  onPlay: (playlist: Playlist, entryId?: string, autoplay?: boolean) => void
   selectOnly: boolean
   onBack: () => void
   trackMenuItems: (track: Track) => TrackMenuItem[]
 }) {
   const [error, setError] = useState<string | null>(null)
-  const [message, setMessage] = useState<string | null>(null)
   const selected = library.playlists.find((item) => item.id === selectedId)
   const resolved = selected ? resolvePlaylist(library, selected) : []
   const reorder = useTrackReorder({
@@ -171,13 +160,11 @@ export function PlaylistView({
   const playable = resolved.some(
     (entry) => !entry.track.missing && !entry.track.deletedAt,
   )
-  async function run(action: () => Promise<void>, success?: string) {
+  async function run(action: () => void | Promise<void>) {
     if (busy) return
     setError(null)
-    setMessage(null)
     try {
       await action()
-      if (success) setMessage(success)
     } catch (failure) {
       setError(errorMessage(failure))
     }
@@ -196,11 +183,6 @@ export function PlaylistView({
         <div className="notice" role="alert">
           {error}
         </div>
-      )}
-      {message && (
-        <p className="import-summary" role="status">
-          {message}
-        </p>
       )}
       {!selected ? (
         <>
@@ -260,7 +242,7 @@ export function PlaylistView({
               <p>
                 プレイリストはまだありません。
                 <br />
-                「新しく作る」や、キュー画面の「プレイリストに保存」から作成できます。
+                「新しく作る」からプレイリストを作成できます。
               </p>
             </div>
           )}
@@ -307,26 +289,10 @@ export function PlaylistView({
                 <button
                   className="button primary"
                   disabled={busy || !playable}
-                  title="現在のキューを置き換えて、先頭から連続再生します"
-                  onClick={() =>
-                    void run(() => onQueue(selected.id, 'replace'))
-                  }
+                  onClick={() => void run(() => onPlay(selected))}
                 >
                   <Play size={15} />
-                  置き換えて再生
-                </button>
-                <button
-                  className="button secondary"
-                  disabled={busy || !playable}
-                  onClick={() =>
-                    void run(
-                      () => onQueue(selected.id, 'append'),
-                      'キューに追加しました。',
-                    )
-                  }
-                >
-                  <ListPlus size={15} />
-                  キューに追加
+                  プレイリストを再生
                 </button>
               </div>
             </div>
@@ -399,12 +365,7 @@ export function PlaylistView({
                         disabled={busy || unavailable}
                         onClick={() =>
                           void run(() =>
-                            onQueue(
-                              selected.id,
-                              'replace',
-                              entry.id,
-                              !selectOnly,
-                            ),
+                            onPlay(selected, entry.id, !selectOnly),
                           )
                         }
                       >
@@ -429,12 +390,10 @@ export function PlaylistView({
                           data-playback-shortcut
                           aria-keyshortcuts="Space"
                           aria-label={`${index + 1}番目の曲を再生`}
-                          title="キューを置き換えて、この曲から再生"
+                          title="この曲からプレイリストを再生"
                           disabled={busy || unavailable}
                           onClick={() =>
-                            void run(() =>
-                              onQueue(selected.id, 'replace', entry.id),
-                            )
+                            void run(() => onPlay(selected, entry.id))
                           }
                         >
                           <Play size={17} fill="currentColor" />
@@ -508,10 +467,10 @@ export function PlaylistView({
             </p>
           )}
           <p className="queue-help">
-            左端の持ち手をドラッグして並べ替えます。画面の端では自動スクロールします。順番は自動保存し、プレイリストを編集しても音源と現在のキューは残ります。
+            左端の持ち手をドラッグすると、次回の再生順に反映されます。
             {selectOnly
-              ? '曲名を押すとキューを置き換えてその曲を選択し、▶で連続再生を開始します。'
-              : '曲名や再生ボタンではキューを置き換え、その曲から連続再生します。'}
+              ? '曲名を押して選択し、▶でその曲から連続再生します。'
+              : '曲名を押すと、その曲から連続再生します。'}
           </p>
         </>
       )}
@@ -561,7 +520,7 @@ export function PlaylistNameDialog({
     >
       <p className="editor-description">
         {draft.details.entries.length}
-        曲の順番を保存します。音源や現在のキューは変更しません。
+        プレイリスト名と曲順を保存します。
       </p>
       {error && (
         <div className="notice" role="alert">
@@ -952,7 +911,7 @@ export function PlaylistDeleteDialog({
     <Modal title="プレイリストを削除しますか？" busy={saving} onClose={onClose}>
       <p className="delete-track-title">{playlist.name}</p>
       <p className="editor-description">
-        このプレイリストを削除します。音源と現在のキューは残ります。
+        このプレイリストの登録を削除します。音源はライブラリに残ります。
       </p>
       {error && (
         <div className="notice" role="alert">

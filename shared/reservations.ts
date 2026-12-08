@@ -1,7 +1,7 @@
 import type { Album, LibrarySnapshot, Track } from './types'
 import type { PlaybackMode } from './playback'
 import { nextTrackAfterEnd } from './playback'
-import { nextQueueEntry, resolveQueue } from './queue'
+import { nextQueueEntry, resolveQueue, type ResolvedQueueEntry } from './queue'
 
 export type ReservationKind = 'next' | 'final'
 
@@ -38,10 +38,11 @@ export function refreshReservation(
 export function resolveAnchor(
   library: LibrarySnapshot | null,
   anchor: PlaybackAnchor,
+  entries?: readonly ResolvedQueueEntry[],
 ): PlaybackTarget | null {
   if (!library) return null
   if (anchor.queueEntryId) {
-    const entry = resolveQueue(library).find(
+    const entry = (entries ?? resolveQueue(library)).find(
       (item) => item.id === anchor.queueEntryId,
     )
     return entry && !entry.track.missing
@@ -59,11 +60,12 @@ export function nextAfterReservation(
   library: LibrarySnapshot | null,
   anchor: PlaybackAnchor,
   mode: PlaybackMode,
+  entries?: readonly ResolvedQueueEntry[],
 ): PlaybackTarget | null {
   if (!library || mode === 'single') return null
   if (anchor.queueEntryId) {
     const entry = nextQueueEntry(
-      resolveQueue(library),
+      entries ?? resolveQueue(library),
       anchor.queueEntryId,
       mode,
     )

@@ -39,12 +39,7 @@ import type {
 } from '../shared/types'
 import { Cover } from './components/Cover'
 import { HistoryPanel } from './components/HistoryPanel'
-import type { HistoryActor } from '../shared/history'
-import {
-  historyActor,
-  recordHistory,
-  withHistoryActor,
-} from './features/player/history'
+import { recordHistory } from './features/player/history'
 import { AppIcon } from './components/AppIcon'
 import { BackupPanel } from './components/BackupPanel'
 import { SettingsPanel } from './components/SettingsPanel'
@@ -67,22 +62,15 @@ import { useRemoteHost } from './features/player/useRemoteHost'
 import { RemoteConnection } from './components/RemoteConnection'
 import { AlbumEditor } from './components/AlbumEditor'
 import { CoverEditor } from './components/CoverEditor'
-import { QueuePanel } from './components/QueuePanel'
 import {
   PlaylistAddDialog,
   PlaylistDeleteDialog,
   PlaylistNameDialog,
   PlaylistView,
 } from './components/Playlists'
-import type {
-  Playlist,
-  PlaylistDetails,
-  PlaylistQueueMode,
-} from '../shared/playlists'
-import { resolvePlaylist } from '../shared/playlists'
+import type { Playlist, PlaylistDetails } from '../shared/playlists'
 import { TrackMenu, type TrackMenuItem } from './components/TrackMenu'
 import { ReservationDialog, ReservationStatus } from './components/Reservations'
-import { MAX_QUEUE_LENGTH, type QueueEntry } from '../shared/queue'
 import type { CoverAdjustment } from '../shared/cover'
 import {
   TrackEditor,
@@ -147,7 +135,6 @@ export default function App() {
   const [editingTrack, setEditingTrack] = useState<Track | null>(null)
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
-  const [showQueue, setShowQueue] = useState(false)
   const [showPlaylists, setShowPlaylists] = useState(false)
   const [showGroups, setShowGroups] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
@@ -169,37 +156,24 @@ export default function App() {
   )
   const [selectingTracks, setSelectingTracks] = useState(false)
   const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([])
-  const [pendingQueuePlay, setPendingQueuePlay] = useState<{
-    id: string
-    autoplay: boolean
-    actor: HistoryActor
-  } | null>(null)
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
   const reportError = useCallback((message: string) => setNotice(message), [])
   const player = usePlayer(reportError, library)
-  const remote = useRemoteHost(
-    player,
-    library,
-    ready,
-    busy,
-    (id, entryId, autoplay) => queuePlaylist(id, 'replace', entryId, autoplay),
-    (entries) => commitChange(() => window.libraryApi.saveQueue(entries)),
-  )
+  const remote = useRemoteHost(player, library, ready, busy)
   usePlaybackShortcuts(
     ready && player.selection !== null && !remote.status.controlled,
     player.toggle,
     player.stop,
   )
-  const { restore, clear, playQueue } = player
+  const { restore, clear } = player
   useEffect(() => {
     if (!remote.status.controlled) return
     setShowBackup(false)
     setShowSettings(false)
     setShowHistory(false)
-    setShowQueue(false)
     setEnlarged(false)
     setEditingAlbum(null)
     setAdjustingCover(null)
@@ -312,6 +286,7 @@ export default function App() {
       'addTracks',
       'updateTrack',
       'deleteTrack',
+      'purgeTrack',
       'restoreTrack',
       'showTrackInFolder',
       'openAlbumFolder',
@@ -319,12 +294,10 @@ export default function App() {
       'chooseCover',
       'importCover',
       'adjustCover',
-      'saveQueue',
       'savePlaylist',
       'deletePlaylist',
       'saveGroup',
       'deleteGroup',
-      'queuePlaylist',
       'savePreferences',
     ]
     if (
@@ -413,18 +386,6 @@ export default function App() {
     if (!selectedId && !showGroups && scrollRef.current)
       scrollRef.current.scrollTop = shelfScroll.current
   }, [selectedId, showPlaylists, showGroups])
-
-  useEffect(() => {
-    if (
-      !pendingQueuePlay ||
-      !library?.queue.some((entry) => entry.id === pendingQueuePlay.id)
-    )
-      return
-    withHistoryActor(pendingQueuePlay.actor, () =>
-      playQueue(pendingQueuePlay.id, pendingQueuePlay.autoplay),
-    )
-    setPendingQueuePlay(null)
-  }, [library, pendingQueuePlay, playQueue])
 
   function acceptImportSnapshot(snapshot: LibrarySnapshot | null) {
     if (snapshot) {
@@ -526,7 +487,6 @@ export default function App() {
     setTagFilters([])
     setSelectingTracks(false)
     setSelectedTrackIds([])
-    setPendingQueuePlay(null)
     setReservingTrackId(null)
     setNotice(null)
     setImportSummary(null)
@@ -630,13 +590,6 @@ export default function App() {
         onSelect: () => setEditingTrack(track),
       },
       {
-        label: 'キューに追加',
-        ariaLabel: `${track.title}をキューに追加`,
-        icon: <ListPlus size={16} />,
-        disabled: unavailable,
-        onSelect: () => void enqueue([track]),
-      },
-      {
         label: 'プレイリストに追加…',
         ariaLabel: `${track.title}をプレイリストに追加`,
         icon: <ListMusic size={16} />,
@@ -703,36 +656,6 @@ export default function App() {
     })
   }
 
-  async function queuePlaylist(
-    id: number,
-    mode: PlaylistQueueMode,
-    entryId?: string,
-    autoplay = true,
-  ): Promise<void> {
-    const playlist = library?.playlists.find((item) => item.id === id)
-    const actor = historyActor()
-    const playable =
-      library && playlist
-        ? resolvePlaylist(library, playlist).filter(
-            (entry) => !entry.track.missing && !entry.track.deletedAt,
-          )
-        : []
-    const start = entryId
-      ? Math.max(
-          0,
-          playable.findIndex((entry) => entry.id === entryId),
-        )
-      : 0
-    await commitChange(async () => {
-      const next = await window.libraryApi.queuePlaylist(id, mode)
-      if (mode === 'replace') {
-        const id = next.queue[start]?.id
-        setPendingQueuePlay(id ? { id, autoplay, actor } : null)
-      }
-      return next
-    })
-  }
-
   async function removePlaylist(): Promise<void> {
     if (!deletingPlaylist) return
     await commitChange(() =>
@@ -748,37 +671,6 @@ export default function App() {
     } catch (error) {
       setNotice(errorMessage(error))
     }
-  }
-
-  async function saveQueue(entries: QueueEntry[]): Promise<void> {
-    if (busy || !ready) return
-    try {
-      await commitChange(() => window.libraryApi.saveQueue(entries))
-    } catch (error) {
-      setNotice(errorMessage(error))
-    }
-  }
-
-  async function enqueue(tracks: Track[]): Promise<void> {
-    if (!library || busy || !ready) return
-    const playable = tracks.filter((track) => !track.missing)
-    if (!playable.length) {
-      setNotice('キューに追加できる曲がありません。')
-      return
-    }
-    if (library.queue.length + playable.length > MAX_QUEUE_LENGTH) {
-      setNotice(
-        `再生キューは${MAX_QUEUE_LENGTH}曲まで登録できます。曲を減らしてから追加してください。`,
-      )
-      return
-    }
-    await saveQueue([
-      ...library.queue,
-      ...playable.map((track) => ({
-        id: crypto.randomUUID(),
-        trackId: track.id,
-      })),
-    ])
   }
 
   async function saveAlbum(details: AlbumDetails): Promise<void> {
@@ -942,22 +834,13 @@ export default function App() {
           </div>
           <div className="topbar-actions">
             <button
-              className="queue-open"
+              className="device-connect"
               disabled={!ready || busy}
               onClick={() => setShowRemote('connect')}
               aria-label="端末接続"
             >
               <Tablet size={17} />
               端末接続
-            </button>
-            <button
-              className="queue-open"
-              disabled={!ready || !library}
-              onClick={() => setShowQueue(true)}
-              aria-label={`再生キューを開く（${player.queue.length}曲）`}
-            >
-              <ListMusic size={17} /> 再生キュー{' '}
-              <span>{player.queue.length}</span>
             </button>
             <span className="local-badge">
               <span className="status-dot" /> ローカル保存
@@ -1066,7 +949,7 @@ export default function App() {
               onAdd={(id) => setAddingToPlaylist({ playlistId: id })}
               onDelete={setDeletingPlaylist}
               onSave={savePlaylist}
-              onQueue={queuePlaylist}
+              onPlay={player.playPlaylist}
               selectOnly={player.selectOnly}
               trackMenuItems={trackMenuItems}
             />
@@ -1197,19 +1080,6 @@ export default function App() {
                       }}
                     >
                       {selectingTracks ? '選択を終了' : '曲を選択'}
-                    </button>
-                    <button
-                      className="button secondary"
-                      disabled={
-                        busy ||
-                        !ready ||
-                        !filteredTracks.some((track) => !track.missing)
-                      }
-                      title="表示中の再生できる曲を、表示順にキューの末尾へ追加"
-                      aria-label="表示中の曲をキューに追加"
-                      onClick={() => void enqueue(filteredTracks)}
-                    >
-                      <ListPlus size={15} /> キューに追加
                     </button>
                     <button
                       className="button secondary"
@@ -1657,26 +1527,6 @@ export default function App() {
       )}
       {showUpdates && <UpdatePanel onClose={() => setShowUpdates(false)} />}
       {showHistory && <HistoryPanel onClose={() => setShowHistory(false)} />}
-      {showQueue && (
-        <QueuePanel
-          player={player}
-          busy={busy}
-          error={notice}
-          onSave={(entries) => void saveQueue(entries)}
-          onReorder={(entries) =>
-            commitChange(() => window.libraryApi.saveQueue(entries))
-          }
-          onReserve={setReservingTrackId}
-          onSavePlaylist={() => {
-            setShowQueue(false)
-            setPlaylistDraft({
-              id: null,
-              details: { name: '', entries: [...(library?.queue ?? [])] },
-            })
-          }}
-          onClose={() => setShowQueue(false)}
-        />
-      )}
       {playlistDraft && (
         <PlaylistNameDialog
           key={playlistDraft.id ?? 'new'}
@@ -1744,11 +1594,14 @@ export default function App() {
           onClose={() => setDeletingTrack(null)}
         />
       )}
-      {showDeleted && selected && (
+      {showDeleted && selected && library && (
         <DeletedTracks
           album={selected}
           onRestore={(id) =>
             commitChange(() => window.libraryApi.restoreTrack(id))
+          }
+          onPurge={(id) =>
+            commitChange(() => window.libraryApi.purgeTrack(id, library.token))
           }
           onClose={() => setShowDeleted(false)}
         />

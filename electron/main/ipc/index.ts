@@ -48,6 +48,7 @@ const HISTORY_OPERATIONS: Record<string, string> = {
   'album:update': 'アルバム情報を編集',
   'track:update': '曲の情報を編集',
   'track:delete': '曲をライブラリから削除',
+  'track:purge': '曲を完全に削除',
   'track:restore': '曲を復元',
   'playlist:save': 'プレイリストを保存',
   'playlist:delete': 'プレイリストを削除',
@@ -458,6 +459,9 @@ export function registerIpc(
     return library.updateTrack(idSchema.parse(id), parsed.data)
   })
   handle('track:delete', (id) => library.deleteTrack(idSchema.parse(id)))
+  handle('track:purge', (id, token) =>
+    library.purgeTrack(idSchema.parse(id), z.uuid().parse(token)),
+  )
   handle('track:restore', (id) => library.restoreTrack(idSchema.parse(id)))
   handle('track:show-in-folder', async (input) => {
     const id = idSchema.parse(input)

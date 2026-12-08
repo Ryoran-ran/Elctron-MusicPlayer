@@ -183,12 +183,14 @@ export function TrackEditor({
 
 export function TrackDeletion({
   track,
-  playing,
+  playing = false,
+  permanent = false,
   onDelete,
   onClose,
 }: {
   track: Track
-  playing: boolean
+  playing?: boolean
+  permanent?: boolean
   onDelete: () => Promise<void>
   onClose: () => void
 }) {
@@ -209,10 +211,16 @@ export function TrackDeletion({
     }
   }
   return (
-    <TrackDialog title="曲を削除しますか？" busy={busy} onClose={onClose}>
+    <TrackDialog
+      title={permanent ? '曲を完全に削除しますか？' : '曲を削除しますか？'}
+      busy={busy}
+      onClose={onClose}
+    >
       <p className="delete-track-title">{track.title}</p>
       <p className="editor-description">
-        このアルバムの曲一覧から取り除きます。「削除した曲」から元に戻せます。取り込み元の音源は変更しません。
+        {permanent
+          ? 'アプリ内の音源と曲情報を消去し、登録先のプレイリストからも外します。「削除した曲」からの復元はできなくなります。取り込み元の音源は残ります。'
+          : 'このアルバムの曲一覧から取り除きます。「削除した曲」から元に戻せます。取り込み元の音源は変更しません。'}
       </p>
       {playing && (
         <p className="deletion-playing-note">
@@ -235,7 +243,7 @@ export function TrackDeletion({
             キャンセル
           </button>
           <button type="submit" className="button danger" disabled={busy}>
-            {busy ? '削除中…' : '削除する'}
+            {busy ? '削除中…' : permanent ? '完全に削除する' : '削除する'}
           </button>
         </div>
       </form>
@@ -246,13 +254,16 @@ export function TrackDeletion({
 export function DeletedTracks({
   album,
   onRestore,
+  onPurge,
   onClose,
 }: {
   album: Album
   onRestore: (id: number) => Promise<void>
+  onPurge: (id: number) => Promise<void>
   onClose: () => void
 }) {
   const [restoring, setRestoring] = useState<number | null>(null)
+  const [purging, setPurging] = useState<Track | null>(null)
   const [error, setError] = useState<string | null>(null)
   async function restore(id: number) {
     if (restoring !== null) return
@@ -266,56 +277,81 @@ export function DeletedTracks({
       setRestoring(null)
     }
   }
+  const busy = restoring !== null || purging !== null
   return (
-    <TrackDialog title="削除した曲" busy={restoring !== null} onClose={onClose}>
-      <p className="editor-description">
-        曲名・曲順・メモを保持しています。復元用に音源も保管するため、削除しても使用容量は減りません。
-      </p>
-      {error && (
-        <div className="notice" role="alert">
-          {error}
+    <>
+      <TrackDialog title="削除した曲" busy={busy} onClose={onClose}>
+        <p className="editor-description">
+          復元できるように音源と曲情報を保管しています。不要な音源の容量を空けるには「完全に削除」を使います。
+        </p>
+        {error && (
+          <div className="notice" role="alert">
+            {error}
+          </div>
+        )}
+        {album.deletedTracks.length ? (
+          <ul className="deleted-tracks">
+            {album.deletedTracks.map((track) => (
+              <li key={track.id}>
+                <div>
+                  <strong>{track.title}</strong>
+                  <span>
+                    トラック {track.trackNumber}
+                    {track.artist ? ` · ${track.artist}` : ''}
+                  </span>
+                </div>
+                <div className="deleted-track-actions">
+                  <button
+                    className="button secondary"
+                    aria-label={`${track.title}を復元`}
+                    disabled={busy}
+                    onClick={() => void restore(track.id)}
+                  >
+                    {restoring === track.id ? (
+                      <LoaderCircle size={15} className="spin" />
+                    ) : (
+                      <RotateCcw size={15} />
+                    )}{' '}
+                    復元
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    aria-label={`${track.title}を完全に削除`}
+                    disabled={busy}
+                    onClick={() => {
+                      setError(null)
+                      setPurging(track)
+                    }}
+                  >
+                    完全に削除…
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="empty-deleted-tracks">削除した曲はありません。</p>
+        )}
+        <div className="editor-actions">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy}
+            onClick={onClose}
+          >
+            閉じる
+          </button>
         </div>
+      </TrackDialog>
+      {purging && (
+        <TrackDeletion
+          track={purging}
+          permanent
+          onDelete={() => onPurge(purging.id)}
+          onClose={() => setPurging(null)}
+        />
       )}
-      {album.deletedTracks.length ? (
-        <ul className="deleted-tracks">
-          {album.deletedTracks.map((track) => (
-            <li key={track.id}>
-              <div>
-                <strong>{track.title}</strong>
-                <span>
-                  トラック {track.trackNumber}
-                  {track.artist ? ` · ${track.artist}` : ''}
-                </span>
-              </div>
-              <button
-                className="button secondary"
-                aria-label={`${track.title}を復元`}
-                disabled={restoring !== null}
-                onClick={() => void restore(track.id)}
-              >
-                {restoring === track.id ? (
-                  <LoaderCircle size={15} className="spin" />
-                ) : (
-                  <RotateCcw size={15} />
-                )}{' '}
-                復元
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="empty-deleted-tracks">削除した曲はありません。</p>
-      )}
-      <div className="editor-actions">
-        <button
-          type="button"
-          className="button secondary"
-          disabled={restoring !== null}
-          onClick={onClose}
-        >
-          閉じる
-        </button>
-      </div>
-    </TrackDialog>
+    </>
   )
 }

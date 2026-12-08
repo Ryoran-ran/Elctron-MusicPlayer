@@ -5,6 +5,8 @@ import {
   PORTABLE_MAX_BYTES,
 } from '../../../shared/portable'
 import {
+  REMOTE_EVENTS_PATH,
+  REMOTE_STATE_PATH,
   remotePlaybackSchema,
   type RemoteCommand,
   type RemoteLibrary,
@@ -209,7 +211,7 @@ export class RemoteProvider implements MusicClient {
     try {
       const [session, player, library] = await Promise.all([
         this.json<RemoteSession>('/api/session'),
-        this.json<RemotePlayback>('/api/state'),
+        this.json<RemotePlayback>(REMOTE_STATE_PATH),
         this.json<RemoteLibrary>('/api/library'),
       ])
       if (revision !== this.revision) return
@@ -267,7 +269,7 @@ export class RemoteProvider implements MusicClient {
   private async watch(controller: AbortController, revision: number) {
     try {
       const response = await fetch(
-        `${this.pair!.base}/api/events`,
+        `${this.pair!.base}${REMOTE_EVENTS_PATH}`,
         this.options({}, controller.signal),
       )
       if (!response.ok || !response.body) throw new Error('stream')

@@ -1,20 +1,10 @@
 import { useRemoteActionMenu } from './useRemoteActionMenu'
-import {
-  MoreHorizontal,
-  ListPlus,
-  Flag,
-  ArrowUp,
-  ArrowDown,
-  X,
-  Download,
-  Trash2,
-} from 'lucide-react'
+import { MoreHorizontal, ListPlus, Flag, Download, Trash2 } from 'lucide-react'
 export function RemoteTrackActions({
   title,
   disabled,
   reserveDisabled = false,
   onReserve,
-  queue,
   storage,
 }: {
   title: string
@@ -26,22 +16,17 @@ export function RemoteTrackActions({
     disabled: boolean
     onSelect: () => void
   }
-  queue?: {
-    canMoveUp: boolean
-    canMoveDown: boolean
-    onMove: (direction: -1 | 1) => void
-    onRemove: () => void
-  }
 }) {
   const details = useRemoteActionMenu()
+  const menuDisabled = (disabled || reserveDisabled) && !storage
   return (
     <details ref={details} className="remote-track-actions">
       <summary
         role="button"
         aria-label={`${title}の操作`}
-        aria-disabled={disabled && !storage}
+        aria-disabled={menuDisabled}
         onClick={(event) => {
-          if (disabled && !storage) event.preventDefault()
+          if (menuDisabled) event.preventDefault()
         }}
       >
         <MoreHorizontal size={21} />
@@ -84,43 +69,6 @@ export function RemoteTrackActions({
           <Flag size={18} />
           最後の曲として予約
         </button>
-        {queue && (
-          <>
-            <hr />
-            <button
-              disabled={disabled || !queue.canMoveUp}
-              onClick={() => {
-                details.current!.open = false
-                queue.onMove(-1)
-              }}
-            >
-              <ArrowUp size={18} />
-              上へ移動
-            </button>
-            <button
-              disabled={disabled || !queue.canMoveDown}
-              onClick={() => {
-                details.current!.open = false
-                queue.onMove(1)
-              }}
-            >
-              <ArrowDown size={18} />
-              下へ移動
-            </button>
-            <hr />
-            <button
-              className="remote-danger"
-              disabled={disabled}
-              onClick={() => {
-                details.current!.open = false
-                queue.onRemove()
-              }}
-            >
-              <X size={18} />
-              キューから外す
-            </button>
-          </>
-        )}
       </div>
     </details>
   )

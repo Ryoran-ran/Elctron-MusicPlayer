@@ -2,6 +2,7 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -21,25 +22,26 @@ import {
   Library,
   FolderOpen,
   ListMusic,
-  ListOrdered,
   Volume2,
   VolumeX,
   Timer,
   ChevronDown,
   RotateCw,
   RotateCcw,
-  GripVertical,
   SkipForward,
   CheckCircle2,
   MoreHorizontal,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
+import { PlaybackNext } from '../components/PlaybackNext'
 import { SeekIcon } from '../components/SeekIcon'
-import type {
-  RemoteLibrary,
-  RemotePlayback,
-  RemoteCommand,
-  RemoteSession,
+import {
+  REMOTE_EVENTS_PATH,
+  REMOTE_STATE_PATH,
+  type RemoteLibrary,
+  type RemotePlayback,
+  type RemoteCommand,
+  type RemoteSession,
 } from '../../shared/remote'
 import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
@@ -51,10 +53,8 @@ import {
   type CollectionDraft,
 } from './RemoteCollections'
 import type { CollectionKind } from './collections'
-import { RemoteQueueConfirmation } from './RemoteQueueConfirmation'
 import { ScrollingTrackTitle } from './ScrollingTrackTitle'
 import { useRemoteActionMenu } from './useRemoteActionMenu'
-import { useTrackReorder } from '../components/useTrackReorder'
 import './remote.css'
 
 import { ApiError, type ConnectionPhase, type MusicClient } from './client'
@@ -97,12 +97,12 @@ function time(seconds: number | null) {
 
 export interface RemoteHeaderContext {
   title: string
-  openQueue: () => void
 }
 
 export function RemoteApp({
   client,
   toolbar,
+  playbackNotice,
   header,
   renderSidebar,
   desktopLayout = false,
@@ -127,6 +127,7 @@ export function RemoteApp({
 }: {
   client?: MusicClient
   toolbar?: ReactNode
+  playbackNotice?: ReactNode
   header?: ReactNode | ((context: RemoteHeaderContext) => ReactNode)
   renderSidebar?: (navigation: ReactNode) => ReactNode
   desktopLayout?: boolean
@@ -182,7 +183,7 @@ export function RemoteApp({
         case '/api/library':
           value = snapshot.library
           break
-        case '/api/state':
+        case REMOTE_STATE_PATH:
           value = snapshot.player
           break
         case '/api/claim':
@@ -213,12 +214,6 @@ export function RemoteApp({
   const [takeover, setTakeover] = useState<RemoteSession['controller']>(null)
   const [deviceName, setDeviceName] = useState('')
   const [settingsFor, setSettingsFor] = useState<string | null>(null)
-  const [queueRemoval, setQueueRemoval] = useState<{
-    entryId: string | null
-    title: string
-    controlId: string
-    queue: RemoteLibrary['queue']
-  } | null>(null)
   const [phone, setPhone] = useState(
     () =>
       matchMedia(
@@ -226,14 +221,13 @@ export function RemoteApp({
       ).matches,
   )
   const [playerExpanded, setPlayerExpanded] = useState(false)
+  const nextLabelId = useId()
   const compactPlayer = compactPlayerOverride ?? phone
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
   const pendingRef = useRef(false)
   const [retry, setRetry] = useState(0)
-  const [tab, setTab] = useState<'albums' | 'groups' | 'playlists' | 'queue'>(
-    'albums',
-  )
+  const [tab, setTab] = useState<'albums' | 'groups' | 'playlists'>('albums')
   const [albumId, setAlbumId] = useState<number | null>(null)
   const [playlistId, setPlaylistId] = useState<number | null>(null)
   const [query, setQuery] = useState('')
@@ -315,7 +309,7 @@ export function RemoteApp({
         }
         const [data, state] = await Promise.all([
           api<RemoteLibrary>('/api/library'),
-          api<RemotePlayback>('/api/state'),
+          api<RemotePlayback>(REMOTE_STATE_PATH),
         ])
         if (!active) return
         setSession(identity)
@@ -323,7 +317,7 @@ export function RemoteApp({
         history.replaceState(null, '', location.pathname)
         setLibrary(data)
         setPlayer(state)
-        stream = new EventSource('/api/events')
+        stream = new EventSource(REMOTE_EVENTS_PATH)
         stream.addEventListener('session', (event) => {
           if (active) setSession(JSON.parse((event as MessageEvent).data))
         })
@@ -512,39 +506,28 @@ export function RemoteApp({
     !player?.ready ||
     !session?.enabled ||
     !session.controlId
-  useEffect(() => {
-    setQueueRemoval((current) =>
-      current &&
-      (disabled ||
-        current.queue !== library?.queue ||
-        current.controlId !== session?.controlId)
-        ? null
-        : current,
-    )
-  }, [disabled, library?.queue, session?.controlId])
-  const queueReorder = useTrackReorder({
-    entries: library?.queue ?? [],
-    disabled: disabled || pending || tab !== 'queue' || !!queueRemoval,
-    holdDelay: 400,
-    onSave: async (_entries, movement) => {
-      if (
-        !(await command({
-          type: 'reorderQueue',
-          entryId: movement.id,
-          targetId: movement.targetId,
-          edge: movement.edge,
-        }))
-      )
-        throw new Error(
-          '並べ替えを保存できませんでした。もう一度お試しください。',
-        )
-    },
-  })
   const allTracks =
     library?.albums.flatMap((album) =>
       album.tracks.map((track) => ({ album, track })),
     ) ?? []
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
+  const currentTitle = current?.track.title ?? '曲を選択してください'
+  const playerTrackTitle =
+    sharedLibrary && current ? (
+      <ScrollingTrackTitle as="strong" title={currentTitle} />
+    ) : (
+      <strong>{currentTitle}</strong>
+    )
+  const nextTrack = allTracks.find(
+    ({ track }) => track.id === player?.nextPlayback?.trackId,
+  )
+  const nextPlayback =
+    player?.nextPlayback === null
+      ? null
+      : player?.nextPlayback && nextTrack
+        ? { title: nextTrack.track.title, final: player.nextPlayback.final }
+        : undefined
+  const showNextPlayback = !!current && nextPlayback !== undefined
   const progressPercent = Math.min(
     100,
     Math.max(0, ((player?.position ?? 0) / (player?.duration || 1)) * 100),
@@ -757,50 +740,29 @@ export function RemoteApp({
     const play: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'playPlaylist', playlistId: playlist.id, entryId }
-        : entryId
-          ? { type: 'playQueue', entryId }
-          : { type: 'playTrack', trackId: item.track.id }
+        : { type: 'playTrack', trackId: item.track.id }
     const select: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'selectPlaylist', playlistId: playlist.id, entryId }
-        : entryId
-          ? { type: 'selectQueue', entryId }
-          : { type: 'selectTrack', trackId: item.track.id }
-    const active =
-      tab === 'queue'
-        ? player?.queueEntryId === entryId
-        : player?.trackId === item.track.id
-    const queueIndex =
-      library?.queue.findIndex((entry) => entry.id === entryId) ?? -1
+        : { type: 'selectTrack', trackId: item.track.id }
+    const active = entryId
+      ? player?.queueEntryId === entryId
+      : player?.trackId === item.track.id
     return (
       <div
         className={`remote-track ${active ? 'active' : ''}`}
         aria-disabled={pending || undefined}
         key={entryId ?? item.track.id}
-        data-queue-entry-id={tab === 'queue' ? entryId : undefined}
-        {...(tab === 'queue' && entryId ? queueReorder.rowProps(entryId) : {})}
         aria-current={active ? 'true' : undefined}
       >
-        {tab === 'queue' && entryId ? (
-          <button
-            className="remote-queue-grip"
-            aria-label={`キューの${index + 1}番目の曲を長押しして並べ替え`}
-            title="長押しして並べ替え（↑↓キーでも移動できます）"
-            {...queueReorder.handleProps(entryId)}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            <GripVertical size={18} />
-          </button>
-        ) : (
-          <span className="remote-track-number" aria-hidden="true">
-            {!sharedLibrary && active && player?.playing ? (
-              <AudioIndicator />
-            ) : (
-              String(index + 1).padStart(2, '0')
-            )}
-          </span>
-        )}
-        {(tab === 'queue' || tab === 'playlists') && (
+        <span className="remote-track-number" aria-hidden="true">
+          {!sharedLibrary && active && player?.playing ? (
+            <AudioIndicator />
+          ) : (
+            String(index + 1).padStart(2, '0')
+          )}
+        </span>
+        {fromPlaylist && (
           <RemoteCover album={item.album} className="remote-track-cover" />
         )}
         <button
@@ -876,14 +838,7 @@ export function RemoteApp({
                   }
                 : undefined
           }
-          disabled={
-            disabled ||
-            (tab !== 'queue' &&
-              (!player?.trackId ||
-                (canPlayTrack
-                  ? !canPlayTrack(item.track.id)
-                  : item.track.missing)))
-          }
+          disabled={disabled}
           reserveDisabled={
             !player?.trackId ||
             (canPlayTrack ? !canPlayTrack(item.track.id) : item.track.missing)
@@ -891,36 +846,36 @@ export function RemoteApp({
           onReserve={(kind) =>
             void command({ type: 'reserve', trackId: item.track.id, kind })
           }
-          queue={
-            tab === 'queue' && entryId && library
-              ? {
-                  canMoveUp: queueIndex > 0,
-                  canMoveDown:
-                    queueIndex >= 0 && queueIndex < library.queue.length - 1,
-                  onMove: (direction) =>
-                    void command({ type: 'moveQueue', entryId, direction }),
-                  onRemove: () => {
-                    if (player?.queueEntryId === entryId)
-                      setQueueRemoval({
-                        entryId,
-                        title: item.track.title,
-                        controlId: session!.controlId!,
-                        queue: library.queue,
-                      })
-                    else
-                      void command({
-                        type: 'removeQueue',
-                        entryId,
-                        stopCurrent: false,
-                      })
-                  },
-                }
-              : undefined
-          }
         />
       </div>
     )
   }
+  const countdownOnArtwork = sharedLibrary && compactPlayer && playerExpanded
+  const desktopCountdown =
+    sharedLibrary && desktopLayout && !compactPlayer ? player?.waiting : null
+  const compactCountdown = sharedLibrary ? player?.waiting : null
+  const countdown = player?.waiting != null && (
+    <div
+      className={`remote-countdown${countdownOnArtwork ? ' remote-countdown-overlay' : ''}`}
+    >
+      <Timer size={18} aria-hidden="true" />
+      <span>
+        開始まであと{' '}
+        {countdownOnArtwork ? (
+          <strong>{player.waiting}</strong>
+        ) : (
+          player.waiting
+        )}{' '}
+        秒
+      </span>
+      <button
+        disabled={disabled}
+        onClick={() => void command({ type: 'startNow' })}
+      >
+        今すぐ再生
+      </button>
+    </div>
+  )
   const playbackControls = (
     <>
       <div className="remote-control-main">
@@ -941,113 +896,144 @@ export function RemoteApp({
         <div className="remote-player-top">
           <span>{local ? '音楽はこの端末から再生' : '音楽はPCから再生'}</span>
         </div>
-        <div className="remote-transport">
-          <div className="remote-transport-main" data-playback-shortcut>
-            <button
-              className="remote-icon"
-              aria-label="5秒戻る"
-              title="5秒戻る"
-              disabled={
-                disabled ||
-                !player?.trackId ||
-                !player.duration ||
-                player.waiting !== null ||
-                player.position <= 0
-              }
-              onClick={() => void command({ type: 'seekBy', direction: -1 })}
-            >
-              <SeekIcon direction={-1} size={26} />
-            </button>
-            <button
-              className="remote-primary remote-play"
-              aria-label={
-                player?.waiting != null
-                  ? '開始待ちを中止'
-                  : player?.playing
-                    ? '一時停止'
-                    : '再生'
-              }
-              disabled={disabled || !player?.trackId}
-              onClick={() => void command({ type: 'toggle' })}
-            >
-              {player?.playing ? (
-                <Pause size={27} fill="currentColor" />
-              ) : (
-                <Play size={27} fill="currentColor" />
-              )}
-            </button>
-            <button
-              className="remote-icon"
-              aria-label="5秒進む"
-              title="5秒進む"
-              disabled={
-                disabled ||
-                !player?.trackId ||
-                !player.duration ||
-                player.waiting !== null ||
-                player.position >= player.duration
-              }
-              onClick={() => void command({ type: 'seekBy', direction: 1 })}
-            >
-              <SeekIcon direction={1} size={26} />
-            </button>
+        <div
+          className={`remote-transport-area${desktopCountdown != null ? ' portable-desktop-waiting' : ''}`}
+        >
+          <div className="remote-transport">
+            <div className="remote-transport-main" data-playback-shortcut>
+              <button
+                className="remote-icon"
+                aria-label="5秒戻る"
+                title="5秒戻る"
+                disabled={
+                  disabled ||
+                  !player?.trackId ||
+                  !player.duration ||
+                  player.waiting !== null ||
+                  player.position <= 0
+                }
+                onClick={() => void command({ type: 'seekBy', direction: -1 })}
+              >
+                <SeekIcon direction={-1} size={26} />
+              </button>
+              <button
+                className="remote-primary remote-play"
+                aria-label={
+                  player?.waiting != null
+                    ? '開始待ちを中止'
+                    : player?.playing
+                      ? '一時停止'
+                      : '再生'
+                }
+                disabled={disabled || !player?.trackId}
+                onClick={() => void command({ type: 'toggle' })}
+              >
+                {player?.playing ? (
+                  <Pause size={27} fill="currentColor" />
+                ) : (
+                  <Play size={27} fill="currentColor" />
+                )}
+              </button>
+              <button
+                className="remote-icon"
+                aria-label="5秒進む"
+                title="5秒進む"
+                disabled={
+                  disabled ||
+                  !player?.trackId ||
+                  !player.duration ||
+                  player.waiting !== null ||
+                  player.position >= player.duration
+                }
+                onClick={() => void command({ type: 'seekBy', direction: 1 })}
+              >
+                <SeekIcon direction={1} size={26} />
+              </button>
+            </div>
+            <div className="remote-transport-secondary">
+              <button
+                className="remote-icon"
+                aria-label="停止"
+                data-playback-shortcut
+                disabled={disabled || !player?.trackId}
+                onClick={() => void command({ type: 'stop' })}
+              >
+                <Square size={22} />
+              </button>
+              <button
+                className="remote-icon remote-next"
+                data-playback-shortcut
+                aria-label="次の曲"
+                title="次の曲"
+                disabled={disabled || !player?.canNext}
+                onClick={() => void command({ type: 'step', direction: 1 })}
+              >
+                <SkipForward size={21} />
+              </button>
+              <button
+                className="remote-icon remote-mode-chip remote-transport-options"
+                title={`再生設定（${MODE_LABELS[player?.mode ?? 'single']}）`}
+                disabled={disabled}
+                onClick={openSettings}
+              >
+                <SlidersHorizontal size={18} />
+                <span className="remote-sr-only">
+                  {MODE_LABELS[player?.mode ?? 'single']}
+                </span>
+              </button>
+            </div>
           </div>
-          <div className="remote-transport-secondary">
-            <button
-              className="remote-icon"
-              aria-label="停止"
-              data-playback-shortcut
-              disabled={disabled || !player?.trackId}
-              onClick={() => void command({ type: 'stop' })}
-            >
-              <Square size={22} />
-            </button>
-            <button
-              className="remote-icon remote-next"
-              data-playback-shortcut
-              aria-label="次の曲"
-              title="次の曲"
-              disabled={disabled || !player?.canNext}
-              onClick={() => void command({ type: 'step', direction: 1 })}
-            >
-              <SkipForward size={21} />
-            </button>
-            <button
-              className="remote-icon remote-mode-chip remote-transport-options"
-              title={`再生設定（${MODE_LABELS[player?.mode ?? 'single']}）`}
-              disabled={disabled}
-              onClick={openSettings}
-            >
-              <SlidersHorizontal size={18} />
-              <span className="remote-sr-only">
-                {MODE_LABELS[player?.mode ?? 'single']}
-              </span>
-            </button>
+          {!countdownOnArtwork && desktopCountdown == null && countdown}
+          <div className="remote-seek">
+            <span>{time(player?.position ?? 0)}</span>
+            <CommitRange
+              label="再生位置"
+              value={player?.position ?? 0}
+              max={player?.duration || 1}
+              step={0.1}
+              disabled={disabled || !player?.trackId || player.waiting !== null}
+              onCommit={(seconds) => command({ type: 'seek', seconds })}
+            />
+            <span>{time(player?.duration ?? 0)}</span>
           </div>
-        </div>
-        {player?.waiting != null && (
-          <div className="remote-countdown">
-            <Timer size={18} />
-            <span>開始まであと {player.waiting} 秒</span>
-            <button
-              disabled={disabled}
-              onClick={() => void command({ type: 'startNow' })}
+          {desktopCountdown != null && (
+            <section
+              className="remote-countdown portable-desktop-countdown"
+              aria-label="再生開始までのカウントダウン"
             >
-              今すぐ再生
-            </button>
-          </div>
-        )}
-        <div className="remote-seek">
-          <span>{time(player?.position ?? 0)}</span>
-          <CommitRange
-            label="再生位置"
-            value={player?.position ?? 0}
-            max={player?.duration || 1}
-            step={0.1}
-            disabled={disabled || !player?.trackId || player.waiting !== null}
-            onCommit={(seconds) => command({ type: 'seek', seconds })}
-          />
-          <span>{time(player?.duration ?? 0)}</span>
+              <div className="portable-desktop-countdown-label">
+                <Timer size={16} aria-hidden="true" />
+                <span>
+                  開始まであと <strong role="timer">{desktopCountdown}</strong>{' '}
+                  秒
+                </span>
+              </div>
+              <div className="portable-desktop-countdown-actions">
+                <button
+                  className="remote-primary"
+                  disabled={disabled}
+                  onClick={() => void command({ type: 'startNow' })}
+                >
+                  <Play size={15} aria-hidden="true" /> 今すぐ再生
+                </button>
+                <button
+                  disabled={disabled}
+                  onClick={() => void command({ type: 'stop' })}
+                >
+                  開始待ちを中止
+                </button>
+              </div>
+              <button
+                className="remote-icon portable-desktop-countdown-settings"
+                aria-label="再生設定を開く"
+                title="再生設定を開く"
+                disabled={disabled}
+                onClick={openSettings}
+              >
+                <SlidersHorizontal size={16} />
+              </button>
+            </section>
+          )}
         </div>
       </div>
       <div className="remote-adjustments">
@@ -1110,7 +1096,7 @@ export function RemoteApp({
     <nav className="remote-tabs" aria-label="音楽一覧">
       {(desktopLayout
         ? (['albums', 'playlists', 'groups'] as const)
-        : (['albums', 'groups', 'playlists', 'queue'] as const)
+        : (['albums', 'groups', 'playlists'] as const)
       )
         .filter((item) => sharedLibrary || !local || item === 'albums')
         .map((item) => (
@@ -1123,9 +1109,7 @@ export function RemoteApp({
                   : 'アルバム'
                 : item === 'groups'
                   ? 'グループ'
-                  : item === 'playlists'
-                    ? 'プレイリスト'
-                    : 'キュー'
+                  : 'プレイリスト'
             }
             aria-pressed={tab === item}
             onClick={() => {
@@ -1141,10 +1125,8 @@ export function RemoteApp({
               <Library size={18} />
             ) : item === 'groups' ? (
               <FolderOpen size={18} />
-            ) : item === 'playlists' ? (
-              <ListMusic size={18} />
             ) : (
-              <ListOrdered size={18} />
+              <ListMusic size={18} />
             )}
             {item === 'albums'
               ? desktopLayout
@@ -1152,17 +1134,13 @@ export function RemoteApp({
                 : 'アルバム'
               : item === 'groups'
                 ? 'グループ'
-                : item === 'playlists'
-                  ? 'プレイリスト'
-                  : 'キュー'}
+                : 'プレイリスト'}
             <small>
               {item === 'albums'
                 ? library?.albums.length
                 : item === 'groups'
                   ? library?.groups.length
-                  : item === 'playlists'
-                    ? library?.playlists.length
-                    : library?.queue.length}
+                  : library?.playlists.length}
             </small>
           </button>
         ))}
@@ -1176,9 +1154,7 @@ export function RemoteApp({
       ? 'CD棚'
       : tab === 'playlists'
         ? 'プレイリスト'
-        : tab === 'groups'
-          ? 'グループ'
-          : '再生キュー')
+        : 'グループ')
   const ownershipPanel = session && !local && (
     <section className="remote-ownership" aria-label="端末と操作権">
       <div>
@@ -1228,17 +1204,7 @@ export function RemoteApp({
       >
         {renderSidebar?.(navigation)}
         {(typeof header === 'function'
-          ? header({
-              title: pageTitle,
-              openQueue: () => {
-                setTab('queue')
-                setAlbumId(null)
-                setPlaylistId(null)
-                setSelectedGroupId(null)
-                setQuery('')
-                scrollToTop()
-              },
-            })
+          ? header({ title: pageTitle })
           : header) ?? (
           <header className="remote-header">
             <h1>
@@ -1802,57 +1768,6 @@ export function RemoteApp({
                       )}
                     </>
                   ))}
-                {tab === 'queue' && (
-                  <>
-                    <div className="remote-results-heading">
-                      <h2>再生キュー</h2>
-                      <span>{library?.queue.length}曲</span>
-                    </div>
-                    <div className="remote-queue-toolbar">
-                      <span>左の持ち手を長押しで移動・「…」から操作</span>
-                      <button
-                        disabled={disabled || !library?.queue.length}
-                        onClick={() => {
-                          if (library)
-                            setQueueRemoval({
-                              entryId: null,
-                              title: '',
-                              controlId: session!.controlId!,
-                              queue: library.queue,
-                            })
-                        }}
-                      >
-                        キューを空にする
-                      </button>
-                    </div>
-                    <p className="remote-sr-only" aria-live="polite">
-                      {queueReorder.message}
-                    </p>
-                    {queueReorder.error && (
-                      <p className="remote-error" role="alert">
-                        {queueReorder.error}
-                      </p>
-                    )}
-                    {!library?.queue.length && (
-                      <p className="remote-message">キューに曲がありません。</p>
-                    )}
-                    <div
-                      className="remote-queue-list"
-                      ref={queueReorder.containerRef}
-                    >
-                      {library?.queue.map((entry, index) => {
-                        const item = allTracks.find(
-                          ({ track }) => track.id === entry.trackId,
-                        )
-                        return item &&
-                          (matches(item.track.title) ||
-                            matches(item.album.title))
-                          ? trackRow(item, index, entry.id)
-                          : null
-                      })}
-                    </div>
-                  </>
-                )}
               </main>
               <aside className="remote-listening">
                 <section className="remote-now" aria-label="再生中の曲">
@@ -1865,12 +1780,13 @@ export function RemoteApp({
                     <RemoteCover album={current?.album} />
                   </button>
                   <span className="remote-play-status">{statusText}</span>
-                  <h2>{current?.track.title ?? '曲を選択してください'}</h2>
+                  <h2>{currentTitle}</h2>
                   <p>
                     {current?.album.title ??
                       (local
                         ? '音楽はこの端末から再生します'
                         : '音楽はPCから再生します')}
+                    {showNextPlayback && <PlaybackNext next={nextPlayback} />}
                   </p>
                 </section>
                 <footer
@@ -1880,42 +1796,70 @@ export function RemoteApp({
                   aria-label="再生操作"
                   aria-disabled={(!compactPlayer && pending) || undefined}
                 >
+                  {(!compactPlayer || !playerExpanded) && playbackNotice}
                   {compactPlayer ? (
                     <>
-                      <div className="remote-compact-timeline">
-                        <span aria-hidden="true">
-                          {time(player?.position ?? 0)}
-                        </span>
-                        <div
-                          className="remote-compact-progress"
-                          role="progressbar"
-                          aria-label="再生位置"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={Math.round(progressPercent)}
-                          aria-valuetext={`${time(player?.position ?? 0)} / ${time(player?.duration ?? 0)}`}
-                        >
-                          <span style={{ width: `${progressPercent}%` }} />
-                        </div>
-                        <span aria-hidden="true">
-                          {time(player?.duration ?? 0)}
-                        </span>
+                      <div
+                        className={`remote-compact-timeline${sharedLibrary ? ' portable-compact-timeline' : ''}`}
+                      >
+                        {compactCountdown != null ? (
+                          <div
+                            className="portable-compact-timer"
+                            role="timer"
+                            aria-label="再生開始までの待ち時間"
+                          >
+                            <span>
+                              <Timer size={15} aria-hidden="true" />
+                              再生開始まで
+                            </span>
+                            <span>
+                              <strong>{compactCountdown}</strong> 秒
+                            </span>
+                          </div>
+                        ) : (
+                          <>
+                            <span aria-hidden="true">
+                              {time(player?.position ?? 0)}
+                            </span>
+                            <div
+                              className="remote-compact-progress"
+                              role="progressbar"
+                              aria-label="再生位置"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={Math.round(progressPercent)}
+                              aria-valuetext={`${time(player?.position ?? 0)} / ${time(player?.duration ?? 0)}`}
+                            >
+                              <span style={{ width: `${progressPercent}%` }} />
+                            </div>
+                            <span aria-hidden="true">
+                              {time(player?.duration ?? 0)}
+                            </span>
+                          </>
+                        )}
                       </div>
                       <div className="remote-compact-bar">
                         <button
                           className="remote-compact-track"
                           aria-label="再生詳細を開く"
+                          aria-describedby={
+                            showNextPlayback ? nextLabelId : undefined
+                          }
                           aria-haspopup="dialog"
                           aria-expanded={playerExpanded}
                           onClick={() => setPlayerExpanded(true)}
                         >
                           <RemoteCover album={current?.album} />
                           <span>
-                            <strong>
-                              {current?.track.title ?? '曲を選択してください'}
-                            </strong>
-                            <small title={statusText}>
-                              {player?.waiting != null ||
+                            {playerTrackTitle}
+                            <small
+                              title={
+                                compactCountdown == null
+                                  ? statusText
+                                  : undefined
+                              }
+                            >
+                              {(!sharedLibrary && player?.waiting != null) ||
                               player?.fading ||
                               fadeText
                                 ? statusText
@@ -1924,6 +1868,12 @@ export function RemoteApp({
                                     ? '音楽はこの端末から再生します'
                                     : '音楽はPCから再生します'))}
                             </small>
+                            {showNextPlayback && (
+                              <PlaybackNext
+                                next={nextPlayback}
+                                id={nextLabelId}
+                              />
+                            )}
                           </span>
                         </button>
                         <div
@@ -1932,20 +1882,35 @@ export function RemoteApp({
                           aria-disabled={pending || undefined}
                         >
                           <button
-                            className="remote-icon"
+                            className={`remote-icon${compactCountdown != null ? ' portable-compact-start' : ''}`}
                             aria-label={
-                              player?.waiting != null
-                                ? '開始待ちを中止'
-                                : player?.playing
-                                  ? '一時停止'
-                                  : '再生'
+                              compactCountdown != null
+                                ? '今すぐ再生'
+                                : player?.waiting != null
+                                  ? '開始待ちを中止'
+                                  : player?.playing
+                                    ? '一時停止'
+                                    : '再生'
+                            }
+                            title={
+                              compactCountdown != null
+                                ? '今すぐ再生'
+                                : undefined
                             }
                             disabled={disabled || !player?.trackId}
-                            onClick={() => void command({ type: 'toggle' })}
+                            onClick={() =>
+                              void command({
+                                type:
+                                  compactCountdown != null
+                                    ? 'startNow'
+                                    : 'toggle',
+                              })
+                            }
                           >
-                            {player?.waiting != null ? (
+                            {compactCountdown == null &&
+                            player?.waiting != null ? (
                               <Square size={21} />
-                            ) : player?.playing ? (
+                            ) : compactCountdown == null && player?.playing ? (
                               <Pause size={23} fill="currentColor" />
                             ) : (
                               <Play size={23} fill="currentColor" />
@@ -1953,9 +1918,23 @@ export function RemoteApp({
                           </button>
                           <button
                             className="remote-icon"
-                            aria-label="停止"
+                            aria-label={
+                              compactCountdown != null
+                                ? '開始待ちを中止'
+                                : '停止'
+                            }
+                            title={
+                              compactCountdown != null
+                                ? '開始待ちを中止'
+                                : undefined
+                            }
                             disabled={disabled || !player?.trackId}
-                            onClick={() => void command({ type: 'stop' })}
+                            onClick={() =>
+                              void command({
+                                type:
+                                  compactCountdown != null ? 'toggle' : 'stop',
+                              })
+                            }
                           >
                             <Square size={20} />
                           </button>
@@ -1968,23 +1947,32 @@ export function RemoteApp({
                         <button
                           disabled={!current}
                           aria-label="再生中のアルバムを開く"
+                          aria-describedby={
+                            showNextPlayback ? nextLabelId : undefined
+                          }
                           onClick={() => current && openAlbum(current.album.id)}
                         >
                           <RemoteCover album={current?.album} />
                           <span>
-                            <strong>
-                              {current?.track.title ?? '曲を選択してください'}
-                            </strong>
+                            {playerTrackTitle}
                             <small>
                               {current?.album.title ??
                                 (local
                                   ? '音楽はこの端末から再生します'
                                   : '音楽はPCから再生します')}
                             </small>
+                            {showNextPlayback && (
+                              <PlaybackNext
+                                next={nextPlayback}
+                                id={nextLabelId}
+                              />
+                            )}
                           </span>
                         </button>
                         <span className="remote-play-status">
-                          {statusText}
+                          {desktopCountdown != null
+                            ? '再生開始待ち'
+                            : statusText}
                           <small>{MODE_LABELS[player?.mode ?? 'single']}</small>
                         </span>
                       </div>
@@ -2011,16 +1999,19 @@ export function RemoteApp({
                       className="remote-player-detail-art"
                       aria-label="再生中の曲"
                     >
-                      <RemoteCover album={current?.album} />
-                      <span className="remote-play-status">{statusText}</span>
+                      <div className="remote-player-detail-jacket">
+                        <RemoteCover album={current?.album} />
+                        {countdownOnArtwork && countdown}
+                      </div>
+                      <span
+                        className={`remote-play-status${countdownOnArtwork && countdown ? ' remote-obscured' : ''}`}
+                      >
+                        {statusText}
+                      </span>
                       {sharedLibrary ? (
-                        <ScrollingTrackTitle
-                          title={current?.track.title ?? '曲を選択してください'}
-                        />
+                        <ScrollingTrackTitle title={currentTitle} />
                       ) : (
-                        <h3>
-                          {current?.track.title ?? '曲を選択してください'}
-                        </h3>
+                        <h3>{currentTitle}</h3>
                       )}
                       <button
                         disabled={!current}
@@ -2036,6 +2027,7 @@ export function RemoteApp({
                             ? '音楽はこの端末から再生します'
                             : '音楽はPCから再生します')}
                       </button>
+                      {showNextPlayback && <PlaybackNext next={nextPlayback} />}
                       {!session?.controlId && (
                         <p>
                           {session?.controller
@@ -2050,6 +2042,7 @@ export function RemoteApp({
                       aria-label="再生操作"
                       aria-disabled={pending || undefined}
                     >
+                      {playbackNotice}
                       {playbackControls}
                     </div>
                   </PlayerDetails>
@@ -2079,38 +2072,6 @@ export function RemoteApp({
             onConfirm={() => void ownership('claim', takeover.id)}
           />
         )}
-        {queueRemoval &&
-          queueRemoval.controlId === session?.controlId &&
-          queueRemoval.queue === library?.queue &&
-          !disabled && (
-            <RemoteQueueConfirmation
-              title={
-                queueRemoval.entryId
-                  ? '選択中の曲をキューから外しますか？'
-                  : 'キューを空にしますか？'
-              }
-              description={
-                queueRemoval.entryId
-                  ? `「${queueRemoval.title}」を外し、再生・開始待ちを停止します。`
-                  : 'すべての曲をキューから外します。キューの曲を再生・選択中の場合は停止します。'
-              }
-              busy={pending}
-              onCancel={() => setQueueRemoval(null)}
-              onConfirm={() => {
-                void command(
-                  queueRemoval.entryId
-                    ? {
-                        type: 'removeQueue',
-                        entryId: queueRemoval.entryId,
-                        stopCurrent: true,
-                      }
-                    : { type: 'clearQueue' },
-                ).then((saved) => {
-                  if (saved) setQueueRemoval(null)
-                })
-              }}
-            />
-          )}
         {collectionEditor && collections && client?.collections && (
           <RemoteCollectionEditor
             key={`${collectionEditor.kind}:${collectionEditor.id}`}

@@ -17,8 +17,9 @@ import { Cover } from './Cover'
 import { SeekIcon } from './SeekIcon'
 import { SPEED_STEP } from '../../shared/playback'
 import type { PlaybackMode } from '../../shared/playback'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { PlaybackSettingsDialog } from './PlaybackSettings'
+import { PlaybackNext } from './PlaybackNext'
 
 export function formatTime(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds)) return '—'
@@ -37,6 +38,7 @@ export function Player({
 }) {
   const [speedDraft, setSpeedDraft] = useState<string | null>(null)
   const [showTiming, setShowTiming] = useState(false)
+  const nextLabelId = useId()
   useEffect(() => {
     if (locked) setShowTiming(false)
   }, [locked])
@@ -48,6 +50,7 @@ export function Player({
         type="button"
         className="now-playing"
         aria-label="再生中のアルバムを開く"
+        aria-describedby={selection ? nextLabelId : undefined}
         title={selection ? `${selection.album.title}を開く` : undefined}
         disabled={!selection}
         onClick={onOpenAlbum}
@@ -64,7 +67,8 @@ export function Player({
                     ? player.fadeState.phase === 'fading'
                       ? `フェードアウト中・あと${player.fadeState.remaining}秒`
                       : `再生中・${formatTime(player.fadeState.remaining)}後にフェード`
-                    : selection?.reservationKind === 'final'
+                    : selection?.reservationKind === 'final' &&
+                        !player.nextPlayback
                       ? '最後の曲・終了後に停止'
                       : '再生中'
                   : selection
@@ -79,6 +83,17 @@ export function Player({
           <span className="muted truncate">
             {selection?.album.title ?? 'ジャケットから、お気に入りの1曲へ。'}
           </span>
+          {selection && (
+            <PlaybackNext
+              id={nextLabelId}
+              next={
+                player.nextPlayback && {
+                  title: player.nextPlayback.track.title,
+                  final: player.nextPlayback.final,
+                }
+              }
+            />
+          )}
         </div>
       </button>
       <div className={`playback ${player.waiting ? 'is-waiting' : ''}`}>
@@ -218,7 +233,7 @@ export function Player({
                 title={
                   selection?.queueEntryId ||
                   selection?.resumeAfter?.queueEntryId
-                    ? 'キューの順番で再生します'
+                    ? 'プレイリストの順番で再生します'
                     : '再生中のアルバム内で再生します'
                 }
                 value={player.playbackMode}
@@ -232,7 +247,7 @@ export function Player({
                 <option value="repeat-album">
                   {selection?.queueEntryId ||
                   selection?.resumeAfter?.queueEntryId
-                    ? 'キューループ'
+                    ? 'プレイリストループ'
                     : 'アルバムループ'}
                 </option>
               </select>
