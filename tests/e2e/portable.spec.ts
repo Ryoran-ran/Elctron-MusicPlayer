@@ -2159,20 +2159,9 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .getByRole('button', { name: 'レッスン用 2曲', exact: true })
       .click()
     await expect(page.locator('.remote-track')).toHaveCount(2)
-    await page.getByRole('button', { name: 'キュー', exact: true }).click()
-    const firstEntry = await page
-      .locator('.remote-track')
-      .first()
-      .getAttribute('data-queue-entry-id')
-    await page
-      .getByRole('button', { name: '01 Demoの操作', exact: true })
-      .first()
-      .click()
-    await page.getByRole('button', { name: '下へ移動', exact: true }).click()
-    await expect(page.locator('.remote-track').first()).not.toHaveAttribute(
-      'data-queue-entry-id',
-      firstEntry!,
-    )
+    await expect(
+      page.getByRole('button', { name: '再生順', exact: true }),
+    ).toHaveCount(0)
     await menu(page)
     await page
       .getByRole('dialog', { name: 'メニュー', exact: true })
@@ -2284,32 +2273,24 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .click()
     await expect.poll(() => paused(pc)).toBe(true)
     await expect(pc.locator('.remote-lock-banner')).not.toBeVisible()
-    // Local queue edits and playback preferences must never change the PC.
+    // Device playback stays independent of the PC.
     const pcQueue = await pc.evaluate(
       async () => (await window.libraryApi.initialize()).library!.queue,
     )
-    await page.getByRole('button', { name: 'キュー', exact: true }).click()
-    const localFirst = await page
-      .locator('.remote-track')
-      .first()
-      .getAttribute('data-queue-entry-id')
     await page
-      .getByRole('button', { name: '01 Demoの操作', exact: true })
-      .first()
-      .click()
-    await page.getByRole('button', { name: '下へ移動', exact: true }).click()
-    await expect(page.locator('.remote-track').last()).toHaveAttribute(
-      'data-queue-entry-id',
-      localFirst!,
-    )
-    await page
-      .getByRole('button', { name: '01 Demoの操作', exact: true })
-      .first()
+      .getByRole('button', { name: 'プレイリスト', exact: true })
       .click()
     await page
-      .getByRole('button', { name: 'キューから外す', exact: true })
+      .getByRole('button', { name: 'レッスン用 2曲', exact: true })
       .click()
-    await expect(page.locator('.remote-track')).toHaveCount(1)
+    await page
+      .getByRole('button', { name: '01 Demo Lesson', exact: true })
+      .first()
+      .click()
+    await expect(
+      page.locator('.remote-compact-track .playback-next'),
+    ).toHaveText('次に再生：01 Demo')
+    expect(await paused(pc)).toBe(true)
     expect(
       await pc.evaluate(
         async () => (await window.libraryApi.initialize()).library!.queue,

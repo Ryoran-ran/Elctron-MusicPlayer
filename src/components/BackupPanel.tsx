@@ -157,7 +157,7 @@ export function BackupPanel({
         </button>
       </div>
       <p className="editor-description">
-        音源・画像・編集情報・タグ・キュー・プレイリストを、ひとつのバックアップフォルダに保存します。
+        音源・画像・編集情報・タグ・プレイリストを、ひとつのバックアップフォルダに保存します。
       </p>
       {error && (
         <div className="notice" role="alert">

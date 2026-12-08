@@ -233,7 +233,7 @@ export function Player({
                 title={
                   selection?.queueEntryId ||
                   selection?.resumeAfter?.queueEntryId
-                    ? 'キューの順番で再生します'
+                    ? 'プレイリストの順番で再生します'
                     : '再生中のアルバム内で再生します'
                 }
                 value={player.playbackMode}
@@ -247,7 +247,7 @@ export function Player({
                 <option value="repeat-album">
                   {selection?.queueEntryId ||
                   selection?.resumeAfter?.queueEntryId
-                    ? 'キューループ'
+                    ? 'プレイリストループ'
                     : 'アルバムループ'}
                 </option>
               </select>

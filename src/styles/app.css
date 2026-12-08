@@ -1774,11 +1774,6 @@ svg {
   padding: 6px;
   white-space: nowrap;
 }
-.queue-dialog > .reservation-status {
-  margin: 0 0 14px;
-  border: 1px solid #ded6ef;
-  border-radius: 7px;
-}
 .reservation-dialog > label {
   display: block;
 }
@@ -1808,7 +1803,7 @@ svg {
   gap: 20px;
   flex-shrink: 0;
 }
-.queue-open {
+.device-connect {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1819,14 +1814,6 @@ svg {
   background: #fff;
   white-space: nowrap;
   font-size: 11px;
-}
-.queue-open > span {
-  background: #eee8f9;
-  border-radius: 10px;
-  min-width: 22px;
-  padding: 2px 5px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 .backup-dialog {
   width: min(640px, calc(100vw - 48px));
@@ -1920,9 +1907,6 @@ svg {
   padding: 7px 10px;
   min-height: 32px;
   font-size: 11px;
-}
-.queue-dialog {
-  width: min(760px, calc(100vw - 48px));
 }
 .playlist-artwork {
   aspect-ratio: 1;
@@ -2251,50 +2235,6 @@ svg {
   font: inherit;
   width: 100%;
 }
-.queue-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
-.queue-dialog .editor-heading h2 {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.queue-dialog h2 > span {
-  font-size: 12px;
-  font-weight: 400;
-  color: #958aa8;
-}
-.queue-dialog .editor-description {
-  margin-bottom: 14px;
-}
-.queue-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.queue-controls .button {
-  font-size: 11px;
-  padding: 9px 11px;
-  min-height: 36px;
-}
-.queue-mode {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 11px;
-  margin-bottom: 12px !important;
-}
-.queue-mode select {
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 6px;
-  font: inherit;
-  color: #766197;
-  background: #fff;
-}
 .reorder-handle {
   display: inline-grid;
   place-items: center;
@@ -2334,92 +2274,13 @@ svg {
 [data-reorder-edge='after'] {
   box-shadow: inset 0 -3px var(--accent);
 }
-.queue-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-y: auto;
-  max-height: min(45vh, 420px);
-  min-height: 0;
-}
-.queue-list > li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid var(--border);
-  padding: 9px 5px;
-}
-.queue-list > li[aria-current] {
-  background: #eeebf8;
-}
-.queue-number {
-  flex: 0 0 23px;
-  font-size: 10px;
-  text-align: center;
-  color: #958aa8;
-}
-.queue-list .cover {
-  width: 40px;
-  flex: 0 0 40px;
-}
-.queue-list .cover-placeholder svg {
-  width: 26px;
-  height: 26px;
-}
-.queue-list .cover-placeholder span {
-  display: none;
-}
-.queue-track {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  text-align: left;
-  flex: 1;
-  min-width: 0;
-  padding: 5px 0;
-}
-.queue-track strong,
-.queue-track > span {
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.queue-track strong {
-  font-size: 12px;
-}
-.queue-track > span {
-  font-size: 10px;
-  color: #958aa8;
-}
-.queue-track .queue-current {
-  color: var(--accent);
-  font-weight: 600;
-}
-.queue-track .queue-missing {
-  color: #b45160;
-}
-.queue-duration {
-  font-size: 10px;
-  color: #958aa8;
-  font-variant-numeric: tabular-nums;
-}
-.queue-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.queue-help,
-.queue-empty {
+.queue-help {
   font-size: 11px;
   color: #8b849c;
   line-height: 1.8;
 }
 .queue-help {
   margin: 12px 0 0;
-}
-.queue-empty {
-  padding: 24px 0;
 }
 .track-tools {
   display: flex;

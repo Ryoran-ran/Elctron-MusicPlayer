@@ -8,7 +8,6 @@ import { LocalClient } from './local-client'
 import { RemoteProvider } from './remote'
 import { SavedLibrarySync } from './saved-library'
 import { getSetting, setSetting } from '../storage/library'
-import { moveQueueEntry, reorderQueueEntry } from '../../../shared/queue'
 import type { LocalPlaybackContext } from './local'
 import type {
   CollectionManager,
@@ -45,7 +44,6 @@ export class PortableClient implements MusicClient {
   private sourceConnected = false
   private sourceTarget: Target | null = null
   private targetRevision = 0
-  private localQueue: { id: string; key: string }[] | null = null
   private collectionSource: CollectionSource = 'pc'
   private deviceCollections = emptyDeviceCollections()
   private collectionError: string | null = null
@@ -253,23 +251,7 @@ export class PortableClient implements MusicClient {
                 }))
                 .filter((entry) => !!entry.trackId),
             })),
-      queue:
-        this.target === 'local' && this.localQueue !== null
-          ? this.localQueue.flatMap((entry) => {
-              const id = this.ids.get(entry.key)
-              const available =
-                id &&
-                [...albums.values()].some((album) =>
-                  album.tracks.some((track) => track.id === id),
-                )
-              return available ? [{ id: entry.id, trackId: id }] : []
-            })
-          : (source?.queue ?? [])
-              .map((entry) => ({
-                ...entry,
-                trackId: this.remoteViewIds.get(entry.trackId)!,
-              }))
-              .filter((entry) => !!entry.trackId),
+      queue: [],
     }
   }
   private makeSnapshot(): MusicSnapshot {
@@ -378,76 +360,26 @@ export class PortableClient implements MusicClient {
           : command
       return this.remote.command(mapped, expectedControlId)
     }
-    if (
-      command.type === 'moveQueue' ||
-      command.type === 'reorderQueue' ||
-      command.type === 'removeQueue' ||
-      command.type === 'clearQueue'
-    ) {
-      const queue = this.library.queue
-      let next = queue
-      if (command.type === 'moveQueue')
-        next = moveQueueEntry(queue, command.entryId, command.direction)
-      else if (command.type === 'reorderQueue')
-        next = reorderQueueEntry(
-          queue,
-          command.entryId,
-          command.targetId,
-          command.edge,
-        )
-      else if (command.type === 'removeQueue') {
-        if (this.local.playback.queueEntryId === command.entryId) {
-          if (!command.stopCurrent)
-            throw new Error('再生中の曲を外すには停止の確認が必要です。')
-          this.local.playback.stop()
-        }
-        next = queue.filter((entry) => entry.id !== command.entryId)
-      } else {
-        this.local.playback.stop()
-        next = []
-      }
-      const savedQueue = next.flatMap((entry) => {
-        const key = [...this.ids].find(([, id]) => id === entry.trackId)?.[0]
-        return key ? [{ id: entry.id, key }] : []
-      })
-      await setSetting('localQueue', savedQueue)
-      this.localQueue = savedQueue
-      this.sourceTarget = null
-      this.publish()
-      this.local.playback.updateContext(
-        this.context('queue', this.library.queue),
-      )
-      return
-    }
     let selected = command
-    if (
-      command.type === 'playPlaylist' ||
-      command.type === 'selectPlaylist' ||
-      command.type === 'playQueue' ||
-      command.type === 'selectQueue'
-    ) {
-      const playlist =
-        'playlistId' in command
-          ? this.library.playlists.find(
-              (playlist) => playlist.id === command.playlistId,
-            )
-          : null
+    if (command.type === 'playPlaylist' || command.type === 'selectPlaylist') {
+      const playlist = this.library.playlists.find(
+        (playlist) => playlist.id === command.playlistId,
+      )
+      if (!playlist) throw new Error('プレイリストが見つかりません。')
       const playlistSource = this.collectionSource
-      const entries = playlist ? playlist.entries : this.library.queue
+      const entries = playlist.entries
       const entry = entries.find((entry) => entry.id === command.entryId)
       const id = entry ? this.localIds.get(entry.trackId) : undefined
       if (!entry || !id)
         throw new Error('この曲を端末に保存してから再生してください。')
       const autoplay =
         command.type === 'playPlaylist' ||
-        command.type === 'playQueue' ||
         !this.local.playback.settings.selectOnly
       const revision = this.targetRevision
       const collectionRevision = this.collectionRevision
       const unchanged = () =>
         revision === this.targetRevision &&
-        (!playlist ||
-          playlistSource !== 'device' ||
+        (playlistSource !== 'device' ||
           collectionRevision === this.collectionRevision)
       // Unlock output before the settings write yields out of the tap gesture.
       if (autoplay) await this.local.playback.prepareSelectionOutput()
@@ -457,10 +389,7 @@ export class PortableClient implements MusicClient {
       if (!unchanged()) return
       return this.local.select(
         id,
-        this.context(
-          playlist ? `playlist:${playlistSource}:${playlist.id}` : 'queue',
-          entries,
-        ),
+        this.context(`playlist:${playlistSource}:${playlist.id}`, entries),
         entry.id,
         autoplay,
       )
@@ -520,18 +449,6 @@ export class PortableClient implements MusicClient {
     }
     const source = await getSetting<unknown>('collectionSource')
     if (source === 'pc' || source === 'device') this.collectionSource = source
-    const queue = await getSetting<unknown>('localQueue')
-    if (
-      Array.isArray(queue) &&
-      queue.length <= 1000 &&
-      queue.every(
-        (entry) =>
-          entry &&
-          typeof entry.id === 'string' &&
-          typeof entry.key === 'string',
-      )
-    )
-      this.localQueue = queue
     this.collectionsReady = true
     this.sourceTarget = null
     this.publish()

@@ -35,7 +35,6 @@ import {
   RefreshCw,
   PanelLeftClose,
   PanelLeftOpen,
-  ListMusic,
   Download,
   Settings2,
   ScanQrCode,
@@ -708,7 +707,7 @@ function App() {
     : state.connected
       ? 'PC接続中'
       : 'PC未接続'
-  const header = ({ title, openQueue }: RemoteHeaderContext) => (
+  const header = ({ title }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
         className="remote-icon"
@@ -759,11 +758,6 @@ function App() {
           <button ref={managementButton} onClick={() => setMenuOpen(true)}>
             <Settings2 size={17} />
             接続・管理
-          </button>
-          <button onClick={openQueue}>
-            <ListMusic size={18} />
-            再生キュー{' '}
-            <small>{client.snapshot().library?.queue.length ?? 0}</small>
           </button>
         </div>
       )}

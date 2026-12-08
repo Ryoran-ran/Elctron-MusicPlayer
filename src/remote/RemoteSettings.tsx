@@ -14,7 +14,7 @@ export const MODE_LABELS = {
   single: '1曲で停止',
   continuous: '連続再生',
   'repeat-track': '1曲ループ',
-  'repeat-album': 'アルバム・キューループ',
+  'repeat-album': 'アルバム・プレイリストループ',
 } as const
 export function RemoteSettingsDialog({
   local = false,

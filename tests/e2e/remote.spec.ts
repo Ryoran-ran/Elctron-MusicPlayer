@@ -518,8 +518,8 @@ test('a corrupt usage history shows an error without blocking library operations
   }
 })
 
-async function seedEditableQueue(pc: Page, count = 5) {
-  const entries = await pc.evaluate(async (count) => {
+async function seedPlaybackPlaylist(pc: Page) {
+  const entries = await pc.evaluate(async () => {
     const data = (await window.libraryApi.initialize()).library!
     const waltz = data.albums.find((album) => album.title === 'Waltz')!
     const rumba = data.albums.find((album) => album.title === 'Rumba')!
@@ -529,13 +529,16 @@ async function seedEditableQueue(pc: Page, count = 5) {
       waltz.tracks[0],
       ...rumba.tracks,
     ]
-    const entries = Array.from({ length: count }, (_, index) => ({
+    const entries = tracks.map((track) => ({
       id: crypto.randomUUID(),
-      trackId: tracks[index % tracks.length].id,
+      trackId: track.id,
     }))
-    await window.libraryApi.saveQueue(entries)
+    await window.libraryApi.savePlaylist(null, {
+      name: '再生順テスト',
+      entries,
+    })
     return entries
-  }, count)
+  })
   await pc.reload()
   await expect(pc.locator('.album-card')).toHaveCount(2)
   return entries
@@ -662,7 +665,7 @@ test('PC and phone five-second buttons seek within the current song and preserve
 test('five grouped controls preserve paused next-track navigation and prioritize reservations on PC and phones', async () => {
   const { root, app, pc } = await setup()
   try {
-    const entries = await seedEditableQueue(pc)
+    const entries = await seedPlaybackPlaylist(pc)
     const library = (await pc.evaluate(() => window.libraryApi.initialize()))
       .library!
     const waltz = library.albums.find((album) => album.title === 'Waltz')!
@@ -705,17 +708,12 @@ test('five grouped controls preserve paused next-track navigation and prioritize
     )
     await expect.poll(() => paused(pc)).toBe(false)
     await pc
-      .getByRole('button', { name: '再生キューを開く（5曲）', exact: true })
+      .locator('.sidebar')
+      .getByRole('button', { name: 'プレイリスト', exact: false })
       .click()
-    const queue = pc.getByRole('dialog', { name: '再生キュー', exact: false })
-    await queue
-      .getByRole('button', {
-        name: '01 Firstをキューの3番目から再生',
-        exact: true,
-      })
-      .click()
-    await queue
-      .getByRole('button', { name: '再生キューを閉じる', exact: true })
+    await pc.getByRole('button', { name: '再生順テスト', exact: true }).click()
+    await pc
+      .getByRole('button', { name: '3番目の曲を再生', exact: true })
       .click()
     await controls
       .getByRole('button', { name: '一時停止', exact: true })
@@ -832,382 +830,6 @@ test('five grouped controls preserve paused next-track navigation and prioritize
     await pc.screenshot({
       path: 'test-results/five-controls-desktop-narrow.png',
     })
-  } finally {
-    await app.close()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('remote queue menus edit occurrences, protect the active entry, preserve playback and persist saves', async () => {
-  const fixture = await setup()
-  const root = fixture.root
-  let app = fixture.app
-  let pc = fixture.pc
-  try {
-    const entries = await seedEditableQueue(pc)
-    const link = await showQR(pc)
-    const remote = await tablet(app, link, 'persist:queue-editor')
-    await remote.setViewportSize({ width: 390, height: 844 })
-    await remote.getByRole('button', { name: 'キュー', exact: true }).click()
-    const row = (id: string) => remote.locator(`[data-queue-entry-id="${id}"]`)
-    const ids = () =>
-      remote
-        .locator('[data-queue-entry-id]')
-        .evaluateAll((rows) =>
-          rows.map((row) => row.getAttribute('data-queue-entry-id')),
-        )
-    const act = async (id: string, label: string) => {
-      await row(id)
-        .getByRole('button', { name: /の操作$/ })
-        .click()
-      await row(id).getByRole('button', { name: label, exact: true }).click()
-    }
-    await row(entries[0].id)
-      .getByRole('button', { name: /の操作$/ })
-      .click()
-    await expect(
-      row(entries[0].id).getByRole('button', { name: '上へ移動', exact: true }),
-    ).toBeDisabled()
-    await expect(
-      row(entries[0].id).getByRole('button', { name: '次に再生', exact: true }),
-    ).toBeDisabled()
-    await row(entries[0].id)
-      .getByRole('button', { name: '下へ移動', exact: true })
-      .click()
-    await expect
-      .poll(ids)
-      .toEqual([
-        entries[1].id,
-        entries[0].id,
-        ...entries.slice(2).map((entry) => entry.id),
-      ])
-    expect(await paused(pc)).toBe(true)
-    await act(entries[0].id, '上へ移動')
-    await expect.poll(ids).toEqual(entries.map((entry) => entry.id))
-    await row(entries[2].id)
-      .getByRole('button', { name: '01 Firstを再生', exact: true })
-      .click()
-    await expect.poll(() => paused(pc)).toBe(false)
-    await expect(row(entries[2].id)).toHaveAttribute('aria-current', 'true')
-    await expect(
-      remote.locator('.remote-queue-list [aria-current="true"]'),
-    ).toHaveCount(1)
-    const src = await pc.locator('audio').getAttribute('src')
-    const at = await position(pc)
-    await act(entries[2].id, '上へ移動')
-    await expect
-      .poll(ids)
-      .toEqual([
-        entries[0].id,
-        entries[2].id,
-        entries[1].id,
-        entries[3].id,
-        entries[4].id,
-      ])
-    await act(entries[0].id, 'キューから外す')
-    await expect(row(entries[0].id)).toHaveCount(0)
-    await expect(row(entries[2].id)).toHaveAttribute('aria-current', 'true')
-    await expect(pc.locator('audio')).toHaveAttribute('src', src!)
-    expect(await position(pc)).toBeGreaterThanOrEqual(at)
-    expect(await paused(pc)).toBe(false)
-    await act(entries[2].id, 'キューから外す')
-    const confirmation = remote.getByRole('dialog', {
-      name: '選択中の曲をキューから外しますか？',
-      exact: true,
-    })
-    await expect(confirmation).toBeVisible()
-    await confirmation
-      .getByRole('button', { name: 'キャンセル', exact: true })
-      .click()
-    expect(await paused(pc)).toBe(false)
-    await remote
-      .getByRole('button', { name: 'キューを空にする', exact: true })
-      .click()
-    await remote
-      .getByRole('dialog', { name: 'キューを空にしますか？', exact: true })
-      .getByRole('button', { name: 'キャンセル', exact: true })
-      .click()
-    await expect(remote.locator('[data-queue-entry-id]')).toHaveCount(4)
-    const reject = (command: unknown) =>
-      remote.evaluate(async (command) => {
-        const session = await (await fetch('/api/session')).json()
-        const response = await fetch('/api/command', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Remote-Control': session.controlId,
-          },
-          body: JSON.stringify(command),
-        })
-        return response.status
-      }, command)
-    expect(
-      await reject({
-        type: 'removeQueue',
-        entryId: entries[2].id,
-        stopCurrent: false,
-      }),
-    ).toBe(409)
-    expect(
-      await reject({
-        type: 'moveQueue',
-        entryId: entries[2].id,
-        direction: -1,
-      }),
-    ).toBe(409)
-    expect(
-      await reject({
-        type: 'removeQueue',
-        entryId: entries[0].id,
-        stopCurrent: false,
-      }),
-    ).toBe(409)
-    await act(entries[2].id, 'キューから外す')
-    await confirmation
-      .getByRole('button', { name: '実行する', exact: true })
-      .click()
-    await expect(row(entries[2].id)).toHaveCount(0)
-    await expect.poll(() => paused(pc)).toBe(true)
-    await row(entries[1].id)
-      .getByRole('button', { name: '02 Secondを再生', exact: true })
-      .click()
-    await expect(row(entries[1].id)).toHaveAttribute('aria-current', 'true')
-    await act(entries[1].id, '下へ移動')
-    const savedOrder = [entries[3], entries[1], entries[4]]
-    await expect.poll(ids).toEqual(savedOrder.map((entry) => entry.id))
-    await row(entries[3].id)
-      .getByRole('button', { name: /の操作$/ })
-      .click()
-    const menu = (await row(entries[3].id)
-      .locator('.remote-track-menu')
-      .boundingBox())!
-    expect(menu.x).toBeGreaterThanOrEqual(0)
-    expect(menu.y).toBeGreaterThanOrEqual(0)
-    expect(menu.x + menu.width).toBeLessThanOrEqual(390)
-    expect(menu.y + menu.height).toBeLessThanOrEqual(844)
-    await remote.screenshot({
-      path: 'test-results/remote-queue-menu-phone.png',
-    })
-    await remote.keyboard.press('Escape')
-    const watcher = await tablet(app, await showQR(pc), 'queue-watcher', false)
-    await watcher.getByRole('button', { name: 'キュー', exact: true }).click()
-    await expect(
-      watcher.locator('.remote-track-actions summary').first(),
-    ).toHaveAttribute('aria-disabled', 'true')
-    await expect(
-      watcher.getByRole('button', { name: 'キューを空にする', exact: true }),
-    ).toBeDisabled()
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('queue:save')
-      ipcMain.handle('queue:save', () => {
-        throw new Error('キュー保存のテスト失敗')
-      })
-    })
-    await act(entries[3].id, '下へ移動')
-    await expect(remote.getByRole('alert')).toContainText(
-      'キュー保存のテスト失敗',
-    )
-    expect(await ids()).toEqual(savedOrder.map((entry) => entry.id))
-    expect(await paused(pc)).toBe(false)
-    await app.close()
-    app = await electron.launch({
-      executablePath: require('electron'),
-      args: ['.', `--user-data-dir=${path.join(root, 'profile')}`],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', DANCE_REMOTE_CA: '' },
-    })
-    pc = await app.firstWindow()
-    await expect(pc.locator('.album-card')).toHaveCount(2)
-    const restored = await tablet(
-      app,
-      link.split('#')[0],
-      'persist:queue-editor',
-    )
-    await restored.setViewportSize({ width: 390, height: 844 })
-    await restored.getByRole('button', { name: 'キュー', exact: true }).click()
-    expect(
-      (await pc.evaluate(() => window.libraryApi.initialize())).library!.queue,
-    ).toEqual(savedOrder)
-    await restored
-      .locator(`[data-queue-entry-id="${entries[4].id}"]`)
-      .getByRole('button', { name: '02 Secondを再生', exact: true })
-      .click()
-    await expect.poll(() => paused(pc)).toBe(false)
-    await restored
-      .getByRole('button', { name: 'キューを空にする', exact: true })
-      .click()
-    await restored
-      .getByRole('dialog', { name: 'キューを空にしますか？', exact: true })
-      .getByRole('button', { name: '実行する', exact: true })
-      .click()
-    await expect(restored.locator('[data-queue-entry-id]')).toHaveCount(0)
-    await expect.poll(() => paused(pc)).toBe(true)
-    const data = (await pc.evaluate(() => window.libraryApi.initialize()))
-      .library!
-    expect(data.albums.flatMap((album) => album.tracks)).toHaveLength(4)
-    expect(data.playlists[0].entries).toHaveLength(4)
-  } finally {
-    await app.close()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('phone queue touch holds drag occurrences, cancel short gestures and scroll without starting a song', async () => {
-  const { root, app, pc } = await setup()
-  try {
-    const entries = await seedEditableQueue(pc, 24)
-    const remote = await tablet(app, await showQR(pc), 'touch-queue')
-    await remote.setViewportSize({ width: 390, height: 844 })
-    await remote.getByRole('button', { name: 'キュー', exact: true }).click()
-    const row = (id: string) => remote.locator(`[data-queue-entry-id="${id}"]`)
-    const ids = () =>
-      remote
-        .locator('[data-queue-entry-id]')
-        .evaluateAll((rows) =>
-          rows.map((row) => row.getAttribute('data-queue-entry-id')),
-        )
-    const client = await remote.context().newCDPSession(remote)
-    await client.send('Emulation.setTouchEmulationEnabled', { enabled: true })
-    const touch = async (
-      type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
-      x = 0,
-      y = 0,
-    ) =>
-      client.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints:
-          type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }],
-      })
-    const grip = (id: string) => row(id).locator('.remote-queue-grip')
-    let box = (await grip(entries[0].id).boundingBox())!
-    await touch('touchStart', box.x + box.width / 2, box.y + box.height / 2)
-    await touch('touchMove', box.x + box.width / 2, box.y + box.height / 2 + 30)
-    await touch('touchEnd')
-    expect(await ids()).toEqual(entries.map((entry) => entry.id))
-    expect(await paused(pc)).toBe(true)
-    await touch('touchStart', box.x + box.width / 2, box.y + box.height / 2)
-    await expect(row(entries[0].id)).toHaveAttribute(
-      'data-reorder-dragging',
-      'true',
-    )
-    await touch('touchCancel')
-    await expect(remote.locator('[data-reorder-dragging]')).toHaveCount(0)
-    expect(await ids()).toEqual(entries.map((entry) => entry.id))
-    await row(entries[0].id)
-      .getByRole('button', { name: '01 Firstを再生', exact: true })
-      .click()
-    await expect(row(entries[0].id)).toHaveAttribute('aria-current', 'true')
-    const src = await pc.locator('audio').getAttribute('src')
-    box = (await grip(entries[0].id).boundingBox())!
-    await touch('touchStart', box.x + box.width / 2, box.y + box.height / 2)
-    await expect(row(entries[0].id)).toHaveAttribute(
-      'data-reorder-dragging',
-      'true',
-    )
-    const target = (await row(entries[3].id).boundingBox())!
-    await touch('touchMove', target.x + 50, target.y + target.height - 8)
-    await expect(row(entries[3].id)).toHaveAttribute(
-      'data-reorder-edge',
-      'after',
-    )
-    await remote.screenshot({
-      path: 'test-results/remote-queue-touch-drag.png',
-    })
-    await touch('touchEnd')
-    await expect
-      .poll(ids)
-      .toEqual(
-        [...entries.slice(1, 4), entries[0], ...entries.slice(4)].map(
-          (entry) => entry.id,
-        ),
-      )
-    await expect(row(entries[0].id)).toHaveAttribute('aria-current', 'true')
-    await expect(pc.locator('audio')).toHaveAttribute('src', src!)
-    expect(await paused(pc)).toBe(false)
-    const mini = remote.getByRole('contentinfo', { name: '再生操作' })
-    const fixedPlayer = (await mini.boundingBox())!
-    const scrollTitle = (await row(entries[1].id)
-      .locator('.remote-track-title')
-      .boundingBox())!
-    await touch(
-      'touchStart',
-      scrollTitle.x + 20,
-      scrollTitle.y + scrollTitle.height / 2,
-    )
-    await touch('touchMove', scrollTitle.x + 20, scrollTitle.y - 140)
-    // Pause the simulated finger before release, avoiding a kinetic fling into the next gesture.
-    await remote.waitForTimeout(150)
-    await touch('touchEnd')
-    await expect
-      .poll(() =>
-        remote
-          .locator('.remote-shell')
-          .evaluate((element) => element.scrollTop),
-      )
-      .toBeGreaterThan(0)
-    const scrolledPlayer = (await mini.boundingBox())!
-    expect(scrolledPlayer.y).toBeCloseTo(fixedPlayer.y, 0)
-    expect(scrolledPlayer.height).toBeCloseTo(fixedPlayer.height, 0)
-    expect(await remote.evaluate(() => scrollY)).toBe(0)
-    await expect(pc.locator('audio')).toHaveAttribute('src', src!)
-    await remote
-      .locator('.remote-shell')
-      .evaluate((element) => element.scrollTo(0, 0))
-    await expect
-      .poll(() =>
-        remote
-          .locator('.remote-shell')
-          .evaluate((element) => element.scrollTop),
-      )
-      .toBe(0)
-    await expect(grip(entries[1].id)).toBeEnabled()
-    box = (await grip(entries[1].id).boundingBox())!
-    await touch('touchStart', box.x + box.width / 2, box.y + box.height / 2)
-    await expect(row(entries[1].id)).toHaveAttribute(
-      'data-reorder-dragging',
-      'true',
-    )
-    await touch('touchMove', box.x + box.width / 2, 834)
-    await expect
-      .poll(() =>
-        remote
-          .locator('.remote-shell')
-          .evaluate((element) => element.scrollTop),
-      )
-      .toBeGreaterThan(160)
-    await touch('touchMove', box.x + box.width / 2, 710)
-    await expect(remote.locator('[data-reorder-edge]')).toHaveCount(1)
-    await touch('touchEnd')
-    await expect
-      .poll(async () => (await ids()).indexOf(entries[1].id))
-      .toBeGreaterThan(4)
-    await remote.setViewportSize({ width: 320, height: 640 })
-    expect(
-      await remote.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true)
-    await remote
-      .locator('.remote-shell')
-      .evaluate((element) => element.scrollTo(0, 0))
-    await expect
-      .poll(() =>
-        remote
-          .locator('.remote-shell')
-          .evaluate((element) => element.scrollTop),
-      )
-      .toBe(0)
-    const beforeRelease = await ids()
-    const firstId = beforeRelease[0]!
-    await expect(grip(firstId)).toBeEnabled()
-    box = (await grip(firstId).boundingBox())!
-    await touch('touchStart', box.x + box.width / 2, box.y + box.height / 2)
-    await expect(row(firstId)).toHaveAttribute('data-reorder-dragging', 'true')
-    await pc.evaluate(() => window.libraryApi.disconnectRemote())
-    await expect(remote.locator('[data-reorder-dragging]')).toHaveCount(0)
-    await touch('touchEnd')
-    expect(await ids()).toEqual(beforeRelease)
-    expect(await paused(pc)).toBe(false)
-    await client.detach()
   } finally {
     await app.close()
     await rm(root, { recursive: true, force: true })
@@ -1392,7 +1014,7 @@ test('QR remote operates PC audio, locks PC clicks and shortcuts, reserves track
   }
 })
 
-test('remote browser reconnects after losing its stream, keeps PC playback and can play playlists and queue entries', async () => {
+test('remote browser reconnects after losing its stream, keeps PC playback and the playlist context', async () => {
   const { root, app, pc } = await setup()
   try {
     const link = await showQR(pc)
@@ -1522,17 +1144,18 @@ test('remote browser reconnects after losing its stream, keeps PC playback and c
     ).toEqual({ width: 512, height: 512 })
     await remote.screenshot({ path: 'test-results/remote-refresh-phone.png' })
     await remote.setViewportSize({ width: 820, height: 1050 })
-    await remote.getByRole('button', { name: 'キュー', exact: true }).click()
     await expect(
-      remote.getByRole('button', { name: 'キュー', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'true')
-    await expect(remote.locator('.remote-track')).toHaveCount(4)
-    await remote
-      .getByRole('button', { name: '02 Secondを再生', exact: true })
-      .first()
-      .click()
+      remote.getByRole('button', { name: '再生順', exact: true }),
+    ).toHaveCount(0)
+    await expect(
+      remote
+        .getByRole('region', { name: '再生中の曲', exact: true })
+        .locator('.playback-next'),
+    ).toHaveText('次に再生：02 Second')
+    await expect(pc.locator('audio')).toHaveAttribute('src', src!)
+    expect(await paused(pc)).toBe(false)
+    await remote.getByRole('button', { name: '次の曲', exact: true }).click()
     await expect(pc.locator('.now-playing strong')).toHaveText('02 Second')
-    await remote.setViewportSize({ width: 820, height: 1050 })
     await remote.screenshot({ path: 'test-results/remote-tablet.png' })
     await expect(remote.locator('audio')).toHaveCount(0)
     await pc
@@ -2031,9 +1654,6 @@ test('remote artwork, mobile and tablet layouts and playback settings share the 
       .click()
     await expect.poll(() => paused(pc)).toBe(false)
     await closePlayer(remote)
-    await remote.getByRole('button', { name: 'キュー', exact: true }).click()
-    await remote.locator('.remote-track-title').first().click()
-    await expect.poll(() => paused(pc)).toBe(true)
     await remote
       .getByRole('button', { name: 'プレイリスト', exact: true })
       .click()

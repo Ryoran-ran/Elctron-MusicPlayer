@@ -22,14 +22,12 @@ import {
   Library,
   FolderOpen,
   ListMusic,
-  ListOrdered,
   Volume2,
   VolumeX,
   Timer,
   ChevronDown,
   RotateCw,
   RotateCcw,
-  GripVertical,
   SkipForward,
   CheckCircle2,
   MoreHorizontal,
@@ -53,10 +51,8 @@ import {
   type CollectionDraft,
 } from './RemoteCollections'
 import type { CollectionKind } from './collections'
-import { RemoteQueueConfirmation } from './RemoteQueueConfirmation'
 import { ScrollingTrackTitle } from './ScrollingTrackTitle'
 import { useRemoteActionMenu } from './useRemoteActionMenu'
-import { useTrackReorder } from '../components/useTrackReorder'
 import './remote.css'
 
 import { ApiError, type ConnectionPhase, type MusicClient } from './client'
@@ -99,7 +95,6 @@ function time(seconds: number | null) {
 
 export interface RemoteHeaderContext {
   title: string
-  openQueue: () => void
 }
 
 export function RemoteApp({
@@ -217,12 +212,6 @@ export function RemoteApp({
   const [takeover, setTakeover] = useState<RemoteSession['controller']>(null)
   const [deviceName, setDeviceName] = useState('')
   const [settingsFor, setSettingsFor] = useState<string | null>(null)
-  const [queueRemoval, setQueueRemoval] = useState<{
-    entryId: string | null
-    title: string
-    controlId: string
-    queue: RemoteLibrary['queue']
-  } | null>(null)
   const [phone, setPhone] = useState(
     () =>
       matchMedia(
@@ -236,9 +225,7 @@ export function RemoteApp({
   const scrollPanel = useRef<HTMLDivElement>(null)
   const pendingRef = useRef(false)
   const [retry, setRetry] = useState(0)
-  const [tab, setTab] = useState<'albums' | 'groups' | 'playlists' | 'queue'>(
-    'albums',
-  )
+  const [tab, setTab] = useState<'albums' | 'groups' | 'playlists'>('albums')
   const [albumId, setAlbumId] = useState<number | null>(null)
   const [playlistId, setPlaylistId] = useState<number | null>(null)
   const [query, setQuery] = useState('')
@@ -517,34 +504,6 @@ export function RemoteApp({
     !player?.ready ||
     !session?.enabled ||
     !session.controlId
-  useEffect(() => {
-    setQueueRemoval((current) =>
-      current &&
-      (disabled ||
-        current.queue !== library?.queue ||
-        current.controlId !== session?.controlId)
-        ? null
-        : current,
-    )
-  }, [disabled, library?.queue, session?.controlId])
-  const queueReorder = useTrackReorder({
-    entries: library?.queue ?? [],
-    disabled: disabled || pending || tab !== 'queue' || !!queueRemoval,
-    holdDelay: 400,
-    onSave: async (_entries, movement) => {
-      if (
-        !(await command({
-          type: 'reorderQueue',
-          entryId: movement.id,
-          targetId: movement.targetId,
-          edge: movement.edge,
-        }))
-      )
-        throw new Error(
-          '並べ替えを保存できませんでした。もう一度お試しください。',
-        )
-    },
-  })
   const allTracks =
     library?.albums.flatMap((album) =>
       album.tracks.map((track) => ({ album, track })),
@@ -772,50 +731,29 @@ export function RemoteApp({
     const play: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'playPlaylist', playlistId: playlist.id, entryId }
-        : entryId
-          ? { type: 'playQueue', entryId }
-          : { type: 'playTrack', trackId: item.track.id }
+        : { type: 'playTrack', trackId: item.track.id }
     const select: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'selectPlaylist', playlistId: playlist.id, entryId }
-        : entryId
-          ? { type: 'selectQueue', entryId }
-          : { type: 'selectTrack', trackId: item.track.id }
-    const active =
-      tab === 'queue'
-        ? player?.queueEntryId === entryId
-        : player?.trackId === item.track.id
-    const queueIndex =
-      library?.queue.findIndex((entry) => entry.id === entryId) ?? -1
+        : { type: 'selectTrack', trackId: item.track.id }
+    const active = entryId
+      ? player?.queueEntryId === entryId
+      : player?.trackId === item.track.id
     return (
       <div
         className={`remote-track ${active ? 'active' : ''}`}
         aria-disabled={pending || undefined}
         key={entryId ?? item.track.id}
-        data-queue-entry-id={tab === 'queue' ? entryId : undefined}
-        {...(tab === 'queue' && entryId ? queueReorder.rowProps(entryId) : {})}
         aria-current={active ? 'true' : undefined}
       >
-        {tab === 'queue' && entryId ? (
-          <button
-            className="remote-queue-grip"
-            aria-label={`キューの${index + 1}番目の曲を長押しして並べ替え`}
-            title="長押しして並べ替え（↑↓キーでも移動できます）"
-            {...queueReorder.handleProps(entryId)}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            <GripVertical size={18} />
-          </button>
-        ) : (
-          <span className="remote-track-number" aria-hidden="true">
-            {!sharedLibrary && active && player?.playing ? (
-              <AudioIndicator />
-            ) : (
-              String(index + 1).padStart(2, '0')
-            )}
-          </span>
-        )}
-        {(tab === 'queue' || tab === 'playlists') && (
+        <span className="remote-track-number" aria-hidden="true">
+          {!sharedLibrary && active && player?.playing ? (
+            <AudioIndicator />
+          ) : (
+            String(index + 1).padStart(2, '0')
+          )}
+        </span>
+        {fromPlaylist && (
           <RemoteCover album={item.album} className="remote-track-cover" />
         )}
         <button
@@ -891,46 +829,13 @@ export function RemoteApp({
                   }
                 : undefined
           }
-          disabled={
-            disabled ||
-            (tab !== 'queue' &&
-              (!player?.trackId ||
-                (canPlayTrack
-                  ? !canPlayTrack(item.track.id)
-                  : item.track.missing)))
-          }
+          disabled={disabled}
           reserveDisabled={
             !player?.trackId ||
             (canPlayTrack ? !canPlayTrack(item.track.id) : item.track.missing)
           }
           onReserve={(kind) =>
             void command({ type: 'reserve', trackId: item.track.id, kind })
-          }
-          queue={
-            tab === 'queue' && entryId && library
-              ? {
-                  canMoveUp: queueIndex > 0,
-                  canMoveDown:
-                    queueIndex >= 0 && queueIndex < library.queue.length - 1,
-                  onMove: (direction) =>
-                    void command({ type: 'moveQueue', entryId, direction }),
-                  onRemove: () => {
-                    if (player?.queueEntryId === entryId)
-                      setQueueRemoval({
-                        entryId,
-                        title: item.track.title,
-                        controlId: session!.controlId!,
-                        queue: library.queue,
-                      })
-                    else
-                      void command({
-                        type: 'removeQueue',
-                        entryId,
-                        stopCurrent: false,
-                      })
-                  },
-                }
-              : undefined
           }
         />
       </div>
@@ -1182,7 +1087,7 @@ export function RemoteApp({
     <nav className="remote-tabs" aria-label="音楽一覧">
       {(desktopLayout
         ? (['albums', 'playlists', 'groups'] as const)
-        : (['albums', 'groups', 'playlists', 'queue'] as const)
+        : (['albums', 'groups', 'playlists'] as const)
       )
         .filter((item) => sharedLibrary || !local || item === 'albums')
         .map((item) => (
@@ -1195,9 +1100,7 @@ export function RemoteApp({
                   : 'アルバム'
                 : item === 'groups'
                   ? 'グループ'
-                  : item === 'playlists'
-                    ? 'プレイリスト'
-                    : 'キュー'
+                  : 'プレイリスト'
             }
             aria-pressed={tab === item}
             onClick={() => {
@@ -1213,10 +1116,8 @@ export function RemoteApp({
               <Library size={18} />
             ) : item === 'groups' ? (
               <FolderOpen size={18} />
-            ) : item === 'playlists' ? (
-              <ListMusic size={18} />
             ) : (
-              <ListOrdered size={18} />
+              <ListMusic size={18} />
             )}
             {item === 'albums'
               ? desktopLayout
@@ -1224,17 +1125,13 @@ export function RemoteApp({
                 : 'アルバム'
               : item === 'groups'
                 ? 'グループ'
-                : item === 'playlists'
-                  ? 'プレイリスト'
-                  : 'キュー'}
+                : 'プレイリスト'}
             <small>
               {item === 'albums'
                 ? library?.albums.length
                 : item === 'groups'
                   ? library?.groups.length
-                  : item === 'playlists'
-                    ? library?.playlists.length
-                    : library?.queue.length}
+                  : library?.playlists.length}
             </small>
           </button>
         ))}
@@ -1248,9 +1145,7 @@ export function RemoteApp({
       ? 'CD棚'
       : tab === 'playlists'
         ? 'プレイリスト'
-        : tab === 'groups'
-          ? 'グループ'
-          : '再生キュー')
+        : 'グループ')
   const ownershipPanel = session && !local && (
     <section className="remote-ownership" aria-label="端末と操作権">
       <div>
@@ -1300,17 +1195,7 @@ export function RemoteApp({
       >
         {renderSidebar?.(navigation)}
         {(typeof header === 'function'
-          ? header({
-              title: pageTitle,
-              openQueue: () => {
-                setTab('queue')
-                setAlbumId(null)
-                setPlaylistId(null)
-                setSelectedGroupId(null)
-                setQuery('')
-                scrollToTop()
-              },
-            })
+          ? header({ title: pageTitle })
           : header) ?? (
           <header className="remote-header">
             <h1>
@@ -1874,57 +1759,6 @@ export function RemoteApp({
                       )}
                     </>
                   ))}
-                {tab === 'queue' && (
-                  <>
-                    <div className="remote-results-heading">
-                      <h2>再生キュー</h2>
-                      <span>{library?.queue.length}曲</span>
-                    </div>
-                    <div className="remote-queue-toolbar">
-                      <span>左の持ち手を長押しで移動・「…」から操作</span>
-                      <button
-                        disabled={disabled || !library?.queue.length}
-                        onClick={() => {
-                          if (library)
-                            setQueueRemoval({
-                              entryId: null,
-                              title: '',
-                              controlId: session!.controlId!,
-                              queue: library.queue,
-                            })
-                        }}
-                      >
-                        キューを空にする
-                      </button>
-                    </div>
-                    <p className="remote-sr-only" aria-live="polite">
-                      {queueReorder.message}
-                    </p>
-                    {queueReorder.error && (
-                      <p className="remote-error" role="alert">
-                        {queueReorder.error}
-                      </p>
-                    )}
-                    {!library?.queue.length && (
-                      <p className="remote-message">キューに曲がありません。</p>
-                    )}
-                    <div
-                      className="remote-queue-list"
-                      ref={queueReorder.containerRef}
-                    >
-                      {library?.queue.map((entry, index) => {
-                        const item = allTracks.find(
-                          ({ track }) => track.id === entry.trackId,
-                        )
-                        return item &&
-                          (matches(item.track.title) ||
-                            matches(item.album.title))
-                          ? trackRow(item, index, entry.id)
-                          : null
-                      })}
-                    </div>
-                  </>
-                )}
               </main>
               <aside className="remote-listening">
                 <section className="remote-now" aria-label="再生中の曲">
@@ -2237,38 +2071,6 @@ export function RemoteApp({
             onConfirm={() => void ownership('claim', takeover.id)}
           />
         )}
-        {queueRemoval &&
-          queueRemoval.controlId === session?.controlId &&
-          queueRemoval.queue === library?.queue &&
-          !disabled && (
-            <RemoteQueueConfirmation
-              title={
-                queueRemoval.entryId
-                  ? '選択中の曲をキューから外しますか？'
-                  : 'キューを空にしますか？'
-              }
-              description={
-                queueRemoval.entryId
-                  ? `「${queueRemoval.title}」を外し、再生・開始待ちを停止します。`
-                  : 'すべての曲をキューから外します。キューの曲を再生・選択中の場合は停止します。'
-              }
-              busy={pending}
-              onCancel={() => setQueueRemoval(null)}
-              onConfirm={() => {
-                void command(
-                  queueRemoval.entryId
-                    ? {
-                        type: 'removeQueue',
-                        entryId: queueRemoval.entryId,
-                        stopCurrent: true,
-                      }
-                    : { type: 'clearQueue' },
-                ).then((saved) => {
-                  if (saved) setQueueRemoval(null)
-                })
-              }}
-            />
-          )}
         {collectionEditor && collections && client?.collections && (
           <RemoteCollectionEditor
             key={`${collectionEditor.kind}:${collectionEditor.id}`}
