@@ -4191,7 +4191,7 @@ test('local diagnostics mark incidents without interrupting playback and export 
   }
 })
 
-test('the Portable countdown extends past the cover within the phone and tablet player', async () => {
+test('the Portable countdown has distinct mini-player actions and extends past the cover in the detailed player', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-countdown-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -4220,6 +4220,56 @@ test('the Portable countdown extends past the cover within the phone and tablet 
     await page
       .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
       .click()
+    await page.setViewportSize({ width: 320, height: 900 })
+    await trackTitle(page, 'Countdown').click()
+    const mini = page.locator('.remote-compact-player')
+    const timer = mini.getByRole('timer', { name: '再生開始までの待ち時間' })
+    const start = mini.getByRole('button', { name: '今すぐ再生', exact: true })
+    const cancel = mini.getByRole('button', {
+      name: '開始待ちを中止',
+      exact: true,
+    })
+    await expect(timer).toBeVisible()
+    const firstSecond = Number(await timer.locator('strong').innerText())
+    await expect
+      .poll(async () => Number(await timer.locator('strong').innerText()))
+      .toBeLessThan(firstSecond)
+    const timerHeight = (await mini.boundingBox())!.height
+    for (const width of [320, 820]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect(start).toBeEnabled()
+      await expect(cancel).toBeEnabled()
+      await expect(
+        mini.getByRole('button', { name: '停止', exact: true }),
+      ).toHaveCount(0)
+      await expect(
+        mini.locator('.remote-compact-buttons .lucide-square'),
+      ).toHaveCount(1)
+      await expect(
+        mini.getByRole('progressbar', { name: '再生位置' }),
+      ).toHaveCount(0)
+      expect(
+        await mini.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth,
+        ),
+      ).toBe(true)
+      await page.screenshot({
+        path: `.test-data/portable-mini-countdown-${width}.png`,
+      })
+    }
+    await cancel.click()
+    await expect(timer).toHaveCount(0)
+    expect(await paused(page)).toBe(true)
+    await trackTitle(page, 'Countdown').click()
+    await start.click()
+    await expect(timer).toHaveCount(0)
+    await expect.poll(() => paused(page)).toBe(false)
+    await expect(
+      mini.getByRole('progressbar', { name: '再生位置' }),
+    ).toBeVisible()
+    await page.setViewportSize({ width: 320, height: 900 })
+    expect((await mini.boundingBox())!.height).toBeCloseTo(timerHeight, 0)
+    await mini.getByRole('button', { name: '停止', exact: true }).click()
     await trackTitle(page, 'Countdown').click()
     const details = await openPlayer(page)
     const band = details.locator('.remote-countdown-overlay')
@@ -4337,14 +4387,40 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
+    const desktopLayout = () =>
+      player.evaluate((footer) =>
+        [
+          footer,
+          ...footer.querySelectorAll(
+            '.remote-mini-track, .remote-transport-area, .remote-adjustments',
+          ),
+        ].map((element) => {
+          const { y, height } = element.getBoundingClientRect()
+          return { y, height }
+        }),
+      )
+    const beforeCountdown = await desktopLayout()
     await player.getByRole('button', { name: '再生', exact: true }).click()
-    await expect(player.locator('.remote-countdown')).toBeVisible()
+    const desktopCountdown = player.getByRole('region', {
+      name: '再生開始までのカウントダウン',
+    })
+    await expect(desktopCountdown).toBeVisible()
+    await expect(
+      desktopCountdown.getByRole('button', { name: '再生設定を開く' }),
+    ).toBeVisible()
+    await expect(
+      player.getByRole('slider', { name: '再生位置' }),
+    ).not.toBeVisible()
+    expect(await desktopLayout()).toEqual(beforeCountdown)
+    await page.screenshot({ path: '.test-data/portable-desktop-countdown.png' })
     expect(await paused(page)).toBe(true)
     // Cancelling must invalidate the scheduled start.
     await player
       .getByRole('button', { name: '開始待ちを中止', exact: true })
       .click()
     await expect(player.locator('.remote-countdown')).toHaveCount(0)
+    await expect(player.getByRole('slider', { name: '再生位置' })).toBeVisible()
+    expect(await desktopLayout()).toEqual(beforeCountdown)
     await page.waitForTimeout(2100)
     expect(await paused(page)).toBe(true)
     await player.getByRole('button', { name: '再生', exact: true }).click()
@@ -4352,6 +4428,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .getByRole('button', { name: '今すぐ再生', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
+    expect(await desktopLayout()).toEqual(beforeCountdown)
     // Volume uses a gain stage; audio.volume remains 1, including during fades.
     const volume = player.getByRole('slider', { name: '音量', exact: true })
     await volume.press('Home')

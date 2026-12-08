@@ -242,6 +242,37 @@
   padding: 5px 10px;
   font-size: 12px;
 }
+.portable-compact-timeline {
+  min-height: 26px;
+}
+.portable-compact-timer {
+  display: flex;
+  flex: 1;
+  min-height: 26px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.portable-compact-timer > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.portable-compact-timer > span:last-child {
+  white-space: nowrap;
+}
+.portable-compact-timer strong {
+  font-size: 19px;
+}
+.remote-compact-buttons .portable-compact-start {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
 .portable-output-recovery {
   grid-column: 1 / -1;
   display: flex;
@@ -797,6 +828,61 @@
 }
 .portable-desktop .remote-seek {
   margin: 6px 0 0;
+}
+.portable-desktop-waiting {
+  position: relative;
+}
+.portable-desktop-waiting > .remote-transport,
+.portable-desktop-waiting > .remote-seek {
+  visibility: hidden;
+}
+.remote-countdown.portable-desktop-countdown {
+  position: absolute;
+  inset: 0;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.portable-desktop-countdown-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.portable-desktop-countdown-label strong {
+  font-size: 20px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.portable-desktop-countdown-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(244px, 100%);
+  gap: 8px;
+}
+.portable-desktop-countdown-actions button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+.portable-desktop-countdown .portable-desktop-countdown-settings {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
 }
 .portable-desktop .remote-adjustments {
   display: flex;

@@ -1893,6 +1893,10 @@ input[type='range'] {
 .remote-countdown-overlay button {
   flex-shrink: 0;
 }
+.remote-countdown-overlay strong {
+  font-size: 18px;
+  line-height: 1;
+}
 .remote-countdown-overlay button {
   min-height: 44px;
   border: 0;
