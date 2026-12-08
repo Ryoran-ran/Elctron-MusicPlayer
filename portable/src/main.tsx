@@ -105,7 +105,6 @@ function App() {
     !!launch.connection || !!launch.error,
   )
   const connectionNoticeShown = useRef(false)
-  const [connectionFailed, setConnectionFailed] = useState(false)
   const [toasts] = useState(() => new ToastStore())
   const [menuOpen, setMenuOpen] = useState(
     !!launch.connection || !!launch.error,
@@ -168,13 +167,21 @@ function App() {
   }, [diagnostics, playback])
   const notifyConnectionFailure = useCallback(
     (text: string) => {
-      setConnectionFailed(true)
       if (connectionNoticeShown.current) return
       connectionNoticeShown.current = true
       toasts.push('warning', text)
     },
     [toasts],
   )
+  useEffect(() => {
+    const syncConnectionNotice = () => {
+      const { connected, error } = remote.snapshot()
+      if (connected) connectionNoticeShown.current = false
+      else if (mode === 'remote' && error) notifyConnectionFailure(error)
+    }
+    syncConnectionNotice()
+    return remote.subscribe(syncConnectionNotice)
+  }, [remote, mode, notifyConnectionFailure])
   const rememberConnection = useCallback(
     (url: string, deviceName: string) => {
       try {
@@ -195,9 +202,6 @@ function App() {
     },
     [rememberConnection],
   )
-  useEffect(() => {
-    if (!state.connected && state.error) setConnectionFailed(true)
-  }, [state.connected, state.error])
   useEffect(() => {
     if (launch.error) toasts.push('error', launch.error)
     else if (launch.connection)
@@ -268,10 +272,13 @@ function App() {
     setBusy(true)
     try {
       await fn()
-      if (connecting && !remote.snapshot().connected && remote.snapshot().error)
-        notifyConnectionFailure(remote.snapshot().error!)
+      if (connecting) {
+        const { connected, error } = remote.snapshot()
+        if (!connected && error) notifyConnectionFailure(error)
+      }
     } catch (error) {
-      if (connecting) notifyConnectionFailure(message(error))
+      if (connecting && !remote.snapshot().connected)
+        notifyConnectionFailure(message(error))
       else reportError(message(error))
     } finally {
       gate.current = false
@@ -701,7 +708,7 @@ function App() {
     await remote.release()
   }
   const closeMenu = () => setMenuOpen(false)
-  const connecting = state.phase === 'loading' && !connectionFailed
+  const connecting = state.phase === 'loading'
   const connectionStatus = connecting
     ? 'PC接続処理中'
     : state.connected
@@ -936,7 +943,6 @@ function App() {
           </section>
         }
         onNotice={toasts.push}
-        onConnectionError={notifyConnectionFailure}
         renderManagement={(controls) =>
           menuOpen && (
             <PortableDrawer

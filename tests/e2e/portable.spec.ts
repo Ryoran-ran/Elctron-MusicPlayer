@@ -799,7 +799,7 @@ app.on('window-all-closed', () => app.quit());`,
   }
 })
 
-test('connection settings retain drafts and reconnect URLs, and disconnect notices appear only once per launch', async () => {
+test('connection settings persist and the disconnect banner stays visible across retries with one toast per outage', async () => {
   test.setTimeout(90000)
   const root = await mkdtemp(path.join(tmpdir(), 'dance-connection-settings-'))
   const host = await server()
@@ -967,8 +967,14 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
     await expect(pcMode).toHaveAttribute('aria-pressed', 'true')
     await expect(pcMode).toBeEnabled()
     let retries = 0
+    let streamOnly = false
     const block = async () =>
       page.route('**/api/**', (route) => {
+        if (
+          streamOnly &&
+          new URL(route.request().url()).pathname !== '/api/events'
+        )
+          return route.continue()
         retries++
         return route.abort('internetdisconnected')
       })
@@ -980,9 +986,19 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
     await expect(notices).toHaveCount(1)
     await notices.getByRole('button').click()
     await expect(notices).toHaveCount(0)
+    const drawer = await menu(page)
+    const connectionRegion = drawer.getByRole('region', {
+      name: '接続と端末情報',
+    })
+    const banner = connectionRegion.locator('.remote-error')
+    await expect(banner).toBeVisible()
+    const originalBanner = await banner.elementHandle()
+    const originalMessage = await banner.textContent()
     await expect
       .poll(() => retries, { timeout: 12000 })
       .toBeGreaterThanOrEqual(6)
+    expect(await originalBanner.evaluate((node) => node.isConnected)).toBe(true)
+    await expect(banner).toHaveText(originalMessage!)
     await expect(notices).toHaveCount(0)
     await expect(page.locator('.remote-network')).toHaveAttribute(
       'aria-label',
@@ -992,29 +1008,75 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
       page.locator('.remote-network svg.lucide-wifi-off'),
     ).toBeVisible()
     await expect(page.locator('.remote-network .portable-spin')).toHaveCount(0)
+    // A successful HTTP snapshot with a broken event stream is still offline.
+    streamOnly = true
+    const beforeStreamRetry = retries
+    await expect.poll(() => retries).toBeGreaterThan(beforeStreamRetry)
+    await expect(connectionRegion.getByRole('status')).toHaveText('PC未接続')
+    expect(await originalBanner.evaluate((node) => node.isConnected)).toBe(true)
+    await expect(banner).toHaveText(originalMessage!)
+    await expect(notices).toHaveCount(0)
+    await closeMenu(page)
     await page.getByRole('button', { name: '端末で再生', exact: true }).click()
     await storage(page)
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'invalid.wav',
-        mimeType: 'audio/wav',
-        buffer: Buffer.from('invalid'),
-      })
+    const file = page.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+    await file.setInputFiles({
+      name: 'Offline Lesson.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    await file.setInputFiles({
+      name: 'invalid.wav',
+      mimeType: 'audio/wav',
+      buffer: Buffer.from('invalid'),
+    })
     await expect(
       page.getByRole('alert').filter({ hasText: 'MP3・M4A・WAV' }),
     ).toBeVisible()
     await closeMenu(page)
+    await page
+      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
+      .click()
+    await trackTitle(page, 'Offline Lesson').click()
+    await expect.poll(() => paused(page)).toBe(false)
     await page.unroute('**/api/**')
-    await page.evaluate(() => window.dispatchEvent(new Event('online')))
     await expect(page.locator('.remote-network')).toHaveAttribute(
       'aria-label',
       'PC接続中',
     )
+    expect(await paused(page)).toBe(false)
+    const recoveredMenu = await menu(page)
+    await expect(
+      recoveredMenu.getByRole('region', { name: '接続と端末情報' }),
+    ).not.toContainText(originalMessage!)
+    await closeMenu(page)
+    streamOnly = false
+    await block()
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC未接続',
+    )
+    expect(await paused(page)).toBe(false)
+    await expect(notices).toHaveCount(0)
+    await page.unroute('**/api/**')
+    await expect(page.locator('.remote-network')).toHaveAttribute(
+      'aria-label',
+      'PC接続中',
+    )
+    await (
+      await openPlayer(page)
+    )
+      .getByRole('button', { name: '停止', exact: true })
+      .click()
+    await closePlayer(page)
     await pcMode.click()
     await expect(pcMode).toBeEnabled()
     await block()
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(notices).toHaveCount(1)
+    await notices.getByRole('button').click()
     const before = retries
     await expect.poll(() => retries, { timeout: 7000 }).toBeGreaterThan(before)
     await expect(notices).toHaveCount(0)
@@ -1022,6 +1084,13 @@ test('connection settings retain drafts and reconnect URLs, and disconnect notic
     await expect(notices).toHaveCount(1)
     await settings()
     await expect(url).toHaveValue(connection.origin)
+    const startupBanner = await banner.elementHandle()
+    const beforeStartupRetry = retries
+    await expect
+      .poll(() => retries, { timeout: 10000 })
+      .toBeGreaterThanOrEqual(beforeStartupRetry + 6)
+    expect(await startupBanner.evaluate((node) => node.isConnected)).toBe(true)
+    await expect(connectionRegion.getByRole('status')).toHaveText('PC未接続')
     // Forgetting the saved PC also clears its protected URL after an empty edit.
     await url.fill('')
     const forget = page.getByRole('button', {

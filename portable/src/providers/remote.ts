@@ -42,18 +42,15 @@ export class RemoteProvider implements MusicClient {
   private enabled = false
   private offline = () => {
     if (!this.enabled) return
-    this.stream?.abort()
-    this.stream = null
-    this.update({
-      connected: false,
-      phase: 'offline',
-      error:
-        'PCとの通信が切れました。PCの再生は継続します。端末で再生へ切り替えることもできます。',
-    })
+    this.cancelConnection()
+    this.connectionFailed(
+      'offline',
+      'PCとの通信が切れました。PCの再生は継続します。端末で再生へ切り替えることもできます。',
+    )
     this.scheduleReconnect()
   }
   private online = () => {
-    if (this.enabled) void this.reconnect()
+    if (this.enabled && !this.state.connected) void this.reconnect()
   }
   constructor() {
     window.addEventListener('offline', this.offline)
@@ -61,7 +58,7 @@ export class RemoteProvider implements MusicClient {
   }
   state = initial()
   pair: SavedPair | null = null
-  private stream: AbortController | null = null
+  private connection: AbortController | null = null
   private revision = 0
   private busy = false
   private listeners = new Set<() => void>()
@@ -75,6 +72,16 @@ export class RemoteProvider implements MusicClient {
   private update(values: Partial<RemoteSnapshot>) {
     this.state = { ...this.state, ...values }
     for (const listener of this.listeners) listener()
+  }
+  private connectionFailed(
+    phase: 'offline' | 'failed' | 'revoked',
+    error: string,
+  ) {
+    // Keep the first failure visible throughout retries. A revoked credential
+    // may require registration, so surface that even during an existing outage.
+    if (this.state.error && (phase !== 'revoked' || this.state.phase === phase))
+      return
+    this.update({ connected: false, phase, error })
   }
   private options(init: RequestInit, signal?: AbortSignal): RequestInit {
     // Supported Chromium versions use this hint for local-network permission.
@@ -198,49 +205,60 @@ export class RemoteProvider implements MusicClient {
   }
   async connect(pair: SavedPair) {
     const changedHost = this.pair?.hostId !== pair.hostId
-    this.suspend()
+    this.cancelConnection()
     const revision = this.revision
+    const controller = new AbortController()
+    this.connection = controller
     this.pair = pair
     this.enabled = true
-    this.update({
-      ...(changedHost ? initial() : {}),
-      connected: false,
-      phase: !changedHost && this.state.library ? 'offline' : 'loading',
-      error: null,
-    })
+    if (changedHost) this.update({ ...initial(), phase: 'loading' })
+    else if (!this.state.error)
+      this.update({
+        connected: false,
+        phase: this.state.library ? 'offline' : 'loading',
+      })
+    const signal = controller.signal
+    const timer = setTimeout(() => controller.abort(), 12000)
     try {
       const [session, player, library] = await Promise.all([
-        this.json<RemoteSession>('/api/session'),
-        this.json<RemotePlayback>(REMOTE_STATE_PATH),
-        this.json<RemoteLibrary>('/api/library'),
+        this.json<RemoteSession>('/api/session', undefined, signal),
+        this.json<RemotePlayback>(REMOTE_STATE_PATH, undefined, signal),
+        this.json<RemoteLibrary>('/api/library', undefined, signal),
       ])
+      const playback = remotePlaybackSchema.parse(player)
+      const response = await fetch(
+        `${pair.base}${REMOTE_EVENTS_PATH}`,
+        this.options({}, signal),
+      )
+      if (response.status === 401)
+        throw new ApiError(
+          401,
+          '端末の登録が解除されました。登録し直してください。',
+        )
+      if (!response.ok || !response.body) throw new Error('stream')
       if (revision !== this.revision) return
       this.coverVersion++
       this.update({
         session,
-        player: remotePlaybackSchema.parse(player),
+        player: playback,
         library,
         connected: true,
         phase: 'connected',
+        error: null,
       })
-      const controller = new AbortController()
-      this.stream = controller
-      void this.watch(controller, revision)
+      void this.watch(response.body, controller, revision)
     } catch (error) {
+      controller.abort()
       if (revision === this.revision) {
-        this.update({
-          phase:
-            error instanceof ApiError && error.status === 401
-              ? 'revoked'
-              : this.state.library
-                ? 'offline'
-                : 'failed',
-          connected: false,
-          error: this.connectionMessage(error, pair.base),
-        })
-        if (!(error instanceof ApiError && error.status === 401))
-          this.scheduleReconnect()
+        const revoked = error instanceof ApiError && error.status === 401
+        this.connectionFailed(
+          revoked ? 'revoked' : this.state.library ? 'offline' : 'failed',
+          this.connectionMessage(error, pair.base),
+        )
+        if (!revoked) this.scheduleReconnect()
       }
+    } finally {
+      clearTimeout(timer)
     }
   }
   async reconnect() {
@@ -266,14 +284,13 @@ export class RemoteProvider implements MusicClient {
       throw new Error('画像を取得できません。')
     return blob
   }
-  private async watch(controller: AbortController, revision: number) {
+  private async watch(
+    stream: ReadableStream<Uint8Array>,
+    controller: AbortController,
+    revision: number,
+  ) {
     try {
-      const response = await fetch(
-        `${this.pair!.base}${REMOTE_EVENTS_PATH}`,
-        this.options({}, controller.signal),
-      )
-      if (!response.ok || !response.body) throw new Error('stream')
-      const reader = response.body.getReader()
+      const reader = stream.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
       try {
@@ -308,37 +325,31 @@ export class RemoteProvider implements MusicClient {
         await reader.cancel().catch(() => {})
       }
     } catch {
-      if (revision === this.revision && !controller.signal.aborted)
-        this.update({
-          connected: false,
-          phase: 'offline',
-          error:
-            'PCとの通信が切れました。PCの再生は継続します。再接続するか、端末で再生へ切り替えてください。',
-        })
-      if (!controller.signal.aborted && revision === this.revision)
-        this.scheduleReconnect()
+      if (revision !== this.revision || controller.signal.aborted) return
+      this.connectionFailed(
+        'offline',
+        'PCとの通信が切れました。PCの再生は継続します。再接続するか、端末で再生へ切り替えてください。',
+      )
+      this.scheduleReconnect()
     }
   }
-  suspend() {
-    this.enabled = false
+  private cancelConnection() {
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
     this.revision++
-    this.stream?.abort()
-    this.stream = null
-    this.update({
-      connected: false,
-      phase: this.state.library ? 'offline' : 'idle',
-    })
+    this.connection?.abort()
+    this.connection = null
   }
   dispose() {
-    this.suspend()
+    this.enabled = false
+    this.cancelConnection()
     window.removeEventListener('offline', this.offline)
     window.removeEventListener('online', this.online)
     this.listeners.clear()
   }
   disconnect() {
-    this.suspend()
+    this.enabled = false
+    this.cancelConnection()
     this.pair = null
     this.update(initial())
   }

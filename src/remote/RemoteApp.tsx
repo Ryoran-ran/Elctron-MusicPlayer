@@ -111,7 +111,6 @@ export function RemoteApp({
   libraryIntro,
   renderManagement,
   onNotice,
-  onConnectionError,
   onDownload,
   onDownloadAlbum,
   onRemoveSavedAlbum,
@@ -140,7 +139,6 @@ export function RemoteApp({
     settingsDisabled: boolean
   }) => ReactNode
   onNotice?: (kind: ToastKind, message: string) => void
-  onConnectionError?: (message: string) => void
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
   onRemoveSavedAlbum?: (albumId: number) => void
@@ -155,6 +153,7 @@ export function RemoteApp({
   sharedLibrary?: boolean
 }) {
   const local = client?.target === 'local'
+  const connectionManaged = !!renderManagement
   const collections = client?.collections?.snapshot()
   const deviceLists = collections?.source === 'device'
   const [collectionEditor, setCollectionEditor] =
@@ -257,12 +256,11 @@ export function RemoteApp({
         setLibrary(snapshot.library)
         setPlayer(snapshot.player)
         setSession(snapshot.session)
-        if (lastError !== snapshot.error) {
-          if (snapshot.error && !snapshot.connected && onConnectionError) {
-            onConnectionError(snapshot.error)
-            setError(null)
-          } else setError(snapshot.error)
-          lastError = snapshot.error
+        const snapshotError =
+          connectionManaged && !snapshot.connected ? null : snapshot.error
+        if (lastError !== snapshotError) {
+          setError(snapshotError)
+          lastError = snapshotError
         }
       }
       sync()
@@ -376,7 +374,7 @@ export function RemoteApp({
       window.removeEventListener('offline', offline)
       window.removeEventListener('online', online)
     }
-  }, [retry, client, api, onConnectionError])
+  }, [retry, client, api, connectionManaged])
 
   useEffect(() => {
     const media = matchMedia(
