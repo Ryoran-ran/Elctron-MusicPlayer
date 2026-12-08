@@ -487,6 +487,9 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     ).toBe(404)
     await expect.poll(() => counts(preview)).toEqual({ tracks: 6, media: 6 })
     await expect(preview.locator('.remote-albums img')).toHaveCount(2)
+    await expect(
+      preview.locator('.remote-albums .remote-audio-source'),
+    ).toHaveText(['サンプル音源', 'サンプル音源'])
     expect(await paused(preview)).toBe(true)
     await preview.screenshot({
       path: '.test-data/portable-preview-samples.png',
@@ -1596,7 +1599,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
   }
 })
 
-test('portable song rows use saved icons and player titles scroll automatically only when overflowing', async () => {
+test('portable song rows use source icons and player titles scroll automatically only when overflowing', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-titles-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -1626,9 +1629,11 @@ test('portable song rows use saved icons and player titles scroll automatically 
     await expect(
       page
         .locator('.remote-track')
-        .getByRole('img', { name: '端末に保存済み' }),
+        .getByRole('img', { name: '端末で取り込み', exact: true }),
     ).toHaveCount(2)
-    await expect(page.locator('.remote-saved-label')).toHaveText(['', ''])
+    const indicators = page.locator('.remote-track-source')
+    await expect(indicators).toHaveText(['', ''])
+    await expect(indicators.locator('svg.lucide-smartphone')).toHaveCount(2)
     await trackTitle(page, longTitle).click()
     await expect.poll(() => paused(page)).toBe(false)
     // Playing rows retain their number, without a second playback indicator.
@@ -2586,7 +2591,25 @@ test('playback modes share the album view and download while connected, without 
     await expect(
       page.getByRole('button', { name: '端末で再生', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
-    await page.getByRole('button', { name: 'Shared 1曲', exact: true }).click()
+    const imported = page.getByRole('button', {
+      name: '端末から取り込み 1曲',
+      exact: true,
+    })
+    await expect(imported.locator('.remote-audio-source')).toHaveText(
+      '端末で取り込み',
+    )
+    await imported.click()
+    await expect(trackTitle(page, 'Local')).toHaveAccessibleDescription(
+      '端末で取り込み',
+    )
+    await page
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
+    const shared = page.getByRole('button', { name: 'Shared 1曲', exact: true })
+    await expect(shared.locator('.remote-audio-source')).toHaveText(
+      'PCのアルバム',
+    )
+    await shared.click()
     const select = page.getByRole('button', {
       name: 'PC Song Shared',
       exact: true,
@@ -2600,8 +2623,15 @@ test('playback modes share the album view and download while connected, without 
       exact: true,
     })
     await expect(select).toBeDisabled()
+    await expect(select).toHaveAccessibleDescription('PCの曲')
+    const indicator = select.locator('..').locator('.remote-track-source')
+    await expect(indicator).toHaveCount(1)
+    await expect(indicator.locator('svg.lucide-monitor')).toBeVisible()
     await expect(save).not.toBeVisible()
-    await trackMenu(page, 'PC Song')
+    const trackActions = await trackMenu(page, 'PC Song')
+    await expect(trackActions.locator('.remote-track-menu-source')).toHaveText(
+      'PCの曲',
+    )
     await expect(save).toBeEnabled()
     await expect(remove).toHaveCount(0)
     await expect(
@@ -2618,6 +2648,12 @@ test('playback modes share the album view and download while connected, without 
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
     await expect(select).toBeEnabled()
+    await expect(select).toHaveAccessibleDescription('PCから保存')
+    await expect(indicator).toHaveCount(1)
+    await expect(indicator.locator('svg.lucide-circle-check')).toBeVisible()
+    await expect(trackActions.locator('.remote-track-menu-source')).toHaveText(
+      'PCから保存',
+    )
     await select.click()
     await expect.poll(() => paused(page)).toBe(false)
     expect(await paused(pc)).toBe(true)
@@ -2630,6 +2666,7 @@ test('playback modes share the album view and download while connected, without 
       .click()
     // Keep the same album open; only the destination changes.
     await expect(select).toBeVisible()
+    await expect(select).toHaveAccessibleDescription('PCから保存')
     await trackMenu(page, 'PC Song')
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
@@ -2685,6 +2722,7 @@ test('playback modes share the album view and download while connected, without 
     })
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await expect(page.locator('.remote-network')).toContainText('PC未接続')
+    await expect(select).toHaveAccessibleDescription('PCから保存')
     await trackMenu(page, 'PC Song')
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
@@ -2695,6 +2733,7 @@ test('playback modes share the album view and download while connected, without 
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     expect(await paused(page)).toBe(true)
     await expect(select).toBeDisabled()
+    await expect(select).toHaveAccessibleDescription('PCの曲')
     await trackMenu(page, 'PC Song')
     await expect(save).toBeDisabled()
     await expect(remove).toHaveCount(0)
@@ -2842,10 +2881,10 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     ).toBeVisible()
     await expect(
       page.getByRole('button', { name: 'Album 3曲', exact: true }),
-    ).toHaveAccessibleDescription('3曲中0曲保存済み')
+    ).toHaveAccessibleDescription('PCのアルバム 3曲中0曲保存済み')
     await expect(
       page.getByRole('button', { name: 'Unsaved 1曲', exact: true }),
-    ).toHaveAccessibleDescription('1曲中0曲保存済み')
+    ).toHaveAccessibleDescription('PCのアルバム 1曲中0曲保存済み')
     await onlySaved.click()
     await expect(page.locator('.remote-albums > button')).toHaveCount(0)
     await expect(
@@ -3197,7 +3236,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     ).toBeVisible()
     await expect(
       page.getByRole('button', { name: 'Album 3曲', exact: true }),
-    ).toHaveAccessibleDescription('3曲中3曲保存済み')
+    ).toHaveAccessibleDescription('PCのアルバム 3曲中3曲保存済み')
     await page.getByRole('button', { name: 'Unsaved 1曲', exact: true }).click()
     await trackTitle(page, 'Not saved').click()
     await expect.poll(() => paused(page)).toBe(false)

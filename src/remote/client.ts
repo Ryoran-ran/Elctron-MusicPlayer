@@ -23,6 +23,7 @@ export interface MusicSnapshot {
   error: string | null
 }
 export interface AlbumSaveStatus {
+  source: 'pc' | 'device' | 'sample'
   saved: number
   total: number | null
 }

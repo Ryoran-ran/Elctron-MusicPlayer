@@ -30,6 +30,9 @@ import {
   RotateCcw,
   SkipForward,
   CheckCircle2,
+  Monitor,
+  Smartphone,
+  Disc3,
   MoreHorizontal,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
@@ -60,6 +63,19 @@ import './remote.css'
 import { ApiError, type ConnectionPhase, type MusicClient } from './client'
 import { CoverLoaderContext } from './RemoteCover'
 import type { ToastKind } from '../components/toast-store'
+
+const ALBUM_SOURCE_LABELS = {
+  pc: 'PCのアルバム',
+  device: '端末で取り込み',
+  sample: 'サンプル音源',
+}
+const TRACK_SOURCE_INDICATORS = {
+  pc: { Icon: Monitor, label: 'PCの曲' },
+  downloaded: { Icon: CheckCircle2, label: 'PCから保存' },
+  device: { Icon: Smartphone, label: ALBUM_SOURCE_LABELS.device },
+  sample: { Icon: Disc3, label: ALBUM_SOURCE_LABELS.sample },
+  saved: { Icon: CheckCircle2, label: '端末に保存済み' },
+}
 
 async function legacyApi<T>(
   url: string,
@@ -681,6 +697,10 @@ export function RemoteApp({
       : item.tracks.length > 0 &&
           item.tracks.every((track) => savedTrackIds?.has(track.id))
   }
+  function albumSourceLabel(id: number) {
+    const source = client?.albumSaveStatus?.(id)?.source
+    return source ? ALBUM_SOURCE_LABELS[source] : null
+  }
   function albumSaveLabel(item: RemoteLibrary['albums'][number], id?: string) {
     const status = client?.albumSaveStatus?.(item.id)
     if (!status) return null
@@ -703,29 +723,41 @@ export function RemoteApp({
   function albumCards(items: RemoteLibrary['albums'], inGroup = false) {
     return (
       <div className="remote-albums">
-        {items.map((item) => (
-          <button
-            key={item.id}
-            aria-label={`${item.title} ${item.tracks.length}曲`}
-            aria-describedby={
-              client?.albumSaveStatus
-                ? `album-save-status-${item.id}`
-                : undefined
-            }
-            onClick={() => openAlbum(item.id, inGroup)}
-          >
-            <RemoteCover album={item} />
-            <span className="remote-card-text">
-              <strong>{item.title}</strong>
-              <small>{item.artist || 'アーティスト未登録'}</small>
-              {client?.albumSaveStatus ? (
-                albumSaveLabel(item, `album-save-status-${item.id}`)
-              ) : (
-                <span>{item.tracks.length}曲</span>
-              )}
-            </span>
-          </button>
-        ))}
+        {items.map((item) => {
+          const source = albumSourceLabel(item.id)
+          const sourceId = `album-source-${item.id}`
+          const statusId = `album-save-status-${item.id}`
+          return (
+            <button
+              key={item.id}
+              aria-label={`${item.title} ${item.tracks.length}曲`}
+              aria-describedby={source ? `${sourceId} ${statusId}` : undefined}
+              onClick={() => openAlbum(item.id, inGroup)}
+            >
+              <RemoteCover album={item} />
+              <span className="remote-card-text">
+                <strong>{item.title}</strong>
+                <small>
+                  {source ? (
+                    <>
+                      <span className="remote-audio-source" id={sourceId}>
+                        {source}
+                      </span>
+                      {item.artist && ` · ${item.artist}`}
+                    </>
+                  ) : (
+                    item.artist || 'アーティスト未登録'
+                  )}
+                </small>
+                {client?.albumSaveStatus ? (
+                  albumSaveLabel(item, statusId)
+                ) : (
+                  <span>{item.tracks.length}曲</span>
+                )}
+              </span>
+            </button>
+          )
+        })}
       </div>
     )
   }
@@ -746,6 +778,22 @@ export function RemoteApp({
     const active = entryId
       ? player?.queueEntryId === entryId
       : player?.trackId === item.track.id
+    const saved = savedTrackIds?.has(item.track.id)
+    const source = client?.albumSaveStatus?.(item.album.id)?.source
+    const sourceKind =
+      source === 'pc' && saved
+        ? 'downloaded'
+        : (source ?? (saved ? 'saved' : null))
+    const indicator = sourceKind ? TRACK_SOURCE_INDICATORS[sourceKind] : null
+    const sourceId = `track-source-${entryId ?? item.track.id}`
+    const details =
+      local && canPlayTrack && !canPlayTrack(item.track.id)
+        ? '端末に未保存'
+        : item.track.missing && !local
+          ? '音源が見つかりません'
+          : tab === 'albums' || tab === 'groups'
+            ? item.track.artist || (indicator ? '' : 'アーティスト未登録')
+            : item.album.title
     return (
       <div
         className={`remote-track ${active ? 'active' : ''}`}
@@ -766,6 +814,7 @@ export function RemoteApp({
         <button
           className="remote-track-title"
           aria-label={`${item.track.title} ${item.album.title}`}
+          aria-describedby={indicator ? sourceId : undefined}
           disabled={
             disabled ||
             (fromPlaylist && deviceLists && !local) ||
@@ -775,27 +824,23 @@ export function RemoteApp({
         >
           <strong>{item.track.title}</strong>
           <small>
-            {local && canPlayTrack && !canPlayTrack(item.track.id)
-              ? '端末に未保存'
-              : item.track.missing && !local
-                ? '音源が見つかりません'
-                : tab === 'albums' || tab === 'groups'
-                  ? item.track.artist || 'アーティスト未登録'
-                  : item.album.title}
+            {details}
             <span className="remote-track-time">
-              {' '}
-              · {time(item.track.duration)}
+              {details && ' · '}
+              {time(item.track.duration)}
             </span>
           </small>
         </button>
-        {savedTrackIds?.has(item.track.id) && (
+        {indicator && (
           <span
-            className="remote-saved-label"
+            className="remote-track-source"
+            id={sourceId}
+            data-saved={saved || undefined}
             role="img"
-            aria-label="端末に保存済み"
-            title="端末に保存済み"
+            aria-label={indicator.label}
+            title={indicator.label}
           >
-            <CheckCircle2 size={18} aria-hidden="true" />
+            <indicator.Icon size={18} aria-hidden="true" />
           </span>
         )}
         <span className="remote-duration">{time(item.track.duration)}</span>
@@ -815,8 +860,9 @@ export function RemoteApp({
         )}
         <RemoteTrackActions
           title={item.track.title}
+          sourceLabel={indicator?.label}
           storage={
-            savedTrackIds?.has(item.track.id)
+            saved
               ? onRemoveSaved
                 ? {
                     saved: true,
@@ -1427,7 +1473,15 @@ export function RemoteApp({
                       <div className="remote-album-heading">
                         <RemoteCover album={album} />
                         <div className="remote-album-description">
-                          <small>ALBUM</small>
+                          <small
+                            className={
+                              client?.albumSaveStatus
+                                ? 'remote-audio-source'
+                                : undefined
+                            }
+                          >
+                            {albumSourceLabel(album.id) ?? 'ALBUM'}
+                          </small>
                           <h2 className="remote-section-title">
                             {album.title}
                           </h2>

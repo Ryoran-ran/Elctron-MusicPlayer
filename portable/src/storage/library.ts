@@ -6,6 +6,8 @@ import type { CoverAdjustment } from '../../../shared/cover'
 import type { RemoteLibrary } from '../../../shared/remote'
 import { savedMetadata } from './saved-metadata'
 
+export const PREVIEW_SAMPLE_KEY_PREFIX = 'preview-sample-v1:'
+
 export interface SavedTrack {
   key: string
   hash: string
