@@ -2366,6 +2366,11 @@ svg {
   min-width: 0;
   flex: 1;
 }
+.deleted-tracks li > .deleted-track-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
 .deleted-tracks strong {
   display: block;
   font-size: 13px;

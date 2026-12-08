@@ -7,6 +7,7 @@ import { openDatabase } from '../database'
 import { LibraryRepository } from '../repositories/library'
 import { safePath, validateDatabaseFiles } from './paths'
 import { scanLibrary } from './scanner'
+import { purgeTrackCopy, recoverTrackPurge } from './track-purge'
 import type { LibrarySnapshot } from '../../../shared/types'
 import {
   discoverAudioImport,
@@ -51,6 +52,9 @@ import type {
   PlaylistQueueMode,
 } from '../../../shared/playlists'
 import type { AlbumGroupDetails } from '../../../shared/groups'
+
+const pendingPurgeWarning =
+  '音源の完全削除処理が保留中です。保存先へのアクセスを確認し、再読み込みしてください。'
 
 export class LibraryService {
   private db: Database.Database | null = null
@@ -133,7 +137,7 @@ export class LibraryService {
   }
   createBackup(parent: string): Promise<BackupInfo | null> {
     return this.backupOperation('backup', async (task) => {
-      this.requireRepository()
+      await recoverTrackPurge(this.root, this.requireRepository())
       const saved = await createLibraryBackup(this.root, this.db!, parent, task)
       this.backupLocations.set(saved.id, saved.path)
       return saved
@@ -175,6 +179,7 @@ export class LibraryService {
         throw new Error('復元するバックアップを選び直してください。')
       const root = chosen.root
       const wasOpen = this.db !== null
+      if (this.repository) await recoverTrackPurge(this.root, this.repository)
       const oldToken = this.token
       const oldWarnings = this.warnings
       const prepared = await prepareBackupRestore(
@@ -283,6 +288,7 @@ export class LibraryService {
       const db = openDatabase(path.join(root, 'library.sqlite'))
       const repository = new LibraryRepository(db)
       try {
+        const purgeWarnings = await this.trackPurgeWarnings(root, repository)
         const paths = new Set(repository.allFilePaths())
         const result = await scanLibrary(root, paths)
         repository.importScan(result.albums)
@@ -291,7 +297,7 @@ export class LibraryService {
         this.repository = repository
         this.root = root
         this.token = randomUUID()
-        this.warnings = result.warnings
+        this.warnings = [...purgeWarnings, ...result.warnings]
         return this.snapshot()
       } catch (error) {
         db.close()
@@ -302,10 +308,11 @@ export class LibraryService {
 
   private async scan(): Promise<LibrarySnapshot> {
     const repository = this.requireRepository()
+    const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
     const paths = new Set(repository.allFilePaths())
     const result = await scanLibrary(this.root, paths)
     repository.importScan(result.albums)
-    this.warnings = result.warnings
+    this.warnings = [...purgeWarnings, ...result.warnings]
     return this.snapshot()
   }
 
@@ -402,6 +409,7 @@ export class LibraryService {
   restoreTrack(id: number): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       const repository = this.requireRepository()
+      await recoverTrackPurge(this.root, repository)
       const track = repository.track(idSchema.parse(id))
       if (!track?.deletedAt) throw new Error('復元する曲が見つかりません。')
       let missing = false
@@ -421,6 +429,35 @@ export class LibraryService {
       repository.restoreTrack(id, missing)
       return this.snapshot()
     })
+  }
+
+  purgeTrack(id: number, token: string): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      if (token !== this.token)
+        throw new Error(
+          'ライブラリが切り替わりました。曲を選び直してください。',
+        )
+      const repository = this.requireRepository()
+      await purgeTrackCopy(this.root, repository, idSchema.parse(id))
+      const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
+      this.warnings = [
+        ...purgeWarnings,
+        ...this.warnings.filter((warning) => warning !== pendingPurgeWarning),
+      ]
+      return this.snapshot()
+    })
+  }
+
+  private async trackPurgeWarnings(
+    root: string,
+    repository: LibraryRepository,
+  ): Promise<string[]> {
+    try {
+      await recoverTrackPurge(root, repository)
+      return []
+    } catch {
+      return [pendingPurgeWarning]
+    }
   }
 
   async prepareAudioImportDraft(

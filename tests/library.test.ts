@@ -1971,6 +1971,132 @@ test('track edits, deletion and restoration retain metadata and copies across re
   }
 })
 
+test('permanent deletion removes only the managed copy, playlist entries and import records', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-track-purge-'))
+  const source = path.join(workspace, 'CD')
+  const root = path.join(workspace, 'Library')
+  const service = new LibraryService()
+  try {
+    await mkdir(source)
+    const first = tone()
+    const second = tone()
+    second[44] = 2
+    await writeFile(path.join(source, '01.wav'), first)
+    const original = path.join(source, '02.wav')
+    await writeFile(original, second)
+    await prepareManagedLibrary(root, null)
+    await service.open(root)
+    const imported = await service.importAudio([source])
+    const [keep, target] = imported.albums[0].tracks
+    const copy = path.join(root, target.filePath)
+    const entries = [target, keep, target].map((track) => ({
+      id: randomUUID(),
+      trackId: track.id,
+    }))
+    await service.savePlaylist(null, { name: 'レッスン', entries })
+    await assert.rejects(
+      service.purgeTrack(target.id, imported.token),
+      /見つかりません/,
+    )
+    await service.deleteTrack(target.id)
+    await assert.rejects(
+      service.purgeTrack(target.id, randomUUID()),
+      /切り替わりました/,
+    )
+
+    const savedCopy = `${copy}.tmp`
+    await rename(copy, savedCopy)
+    await symlink(original, copy)
+    await assert.rejects(
+      service.purgeTrack(target.id, imported.token),
+      /シンボリックリンク/,
+    )
+    assert.equal(service.snapshot().albums[0].deletedTracks[0].id, target.id)
+    await rm(copy)
+    await rename(savedCopy, copy)
+
+    const removed = await service.purgeTrack(target.id, imported.token)
+    assert.deepEqual(removed.albums[0].deletedTracks, [])
+    assert.deepEqual(
+      removed.albums[0].tracks.map((track) => track.id),
+      [keep.id],
+    )
+    assert.deepEqual(removed.playlists[0].entries, [entries[1]])
+    await assert.rejects(lstat(copy), { code: 'ENOENT' })
+    assert.deepEqual(await readFile(original), second)
+    assert.deepEqual(await readFile(path.join(root, keep.filePath)), first)
+    await assert.rejects(service.restoreTrack(target.id), /見つかりません/)
+
+    service.close()
+    const reopened = await service.open(root)
+    assert.deepEqual(
+      reopened.albums[0].tracks.map((track) => track.id),
+      [keep.id],
+    )
+    const reimported = await service.importAudio([source])
+    assert.deepEqual(reimported.importSummary, { imported: 1, skipped: 1 })
+    const again = reimported.albums[0].tracks.find(
+      (track) => track.filePath === target.filePath,
+    )!
+    assert.ok(again.id > target.id)
+    await service.deleteTrack(again.id)
+    await rm(copy)
+    assert.deepEqual(
+      (await service.purgeTrack(again.id, reopened.token)).albums[0]
+        .deletedTracks,
+      [],
+    )
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('reopening recovers an interrupted purge on either side of the database commit', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-track-purge-recovery-'))
+  const service = new LibraryService()
+  try {
+    const filePath = '01.wav'
+    const original = path.join(root, filePath)
+    const directory = path.join(root, '.dance-imports')
+    await mkdir(directory)
+    await writeFile(original, tone())
+    const opened = await service.open(root)
+    const track = opened.albums[0].tracks[0]
+    await service.deleteTrack(track.id)
+    for (const committed of [false, true]) {
+      service.close()
+      const pending = { id: randomUUID(), filePath, committed: false }
+      const staged = path.join(directory, `purge-${pending.id}`)
+      const database = openDatabase(path.join(root, 'library.sqlite'))
+      try {
+        const repository = new LibraryRepository(database)
+        repository.setPendingTrackPurge(pending)
+        await rename(original, staged)
+        if (committed) repository.purgeDeletedTrack(track.id, filePath, pending)
+      } finally {
+        database.close()
+      }
+      const recovered = await service.open(root)
+      assert.deepEqual(await readdir(directory), [])
+      assert.deepEqual(recovered.warnings, [])
+      if (committed) {
+        assert.deepEqual(recovered.albums[0].deletedTracks, [])
+        await assert.rejects(lstat(original), { code: 'ENOENT' })
+      } else {
+        assert.deepEqual(
+          recovered.albums[0].deletedTracks.map((item) => item.id),
+          [track.id],
+        )
+        assert.deepEqual(await readFile(original), tone())
+      }
+    }
+  } finally {
+    service.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('adding audio targets the selected album, appends order and deduplicates without resurrecting deleted tracks', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-targeted-add-'))
   const source = path.join(workspace, 'Original')

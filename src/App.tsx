@@ -286,6 +286,7 @@ export default function App() {
       'addTracks',
       'updateTrack',
       'deleteTrack',
+      'purgeTrack',
       'restoreTrack',
       'showTrackInFolder',
       'openAlbumFolder',
@@ -1593,11 +1594,14 @@ export default function App() {
           onClose={() => setDeletingTrack(null)}
         />
       )}
-      {showDeleted && selected && (
+      {showDeleted && selected && library && (
         <DeletedTracks
           album={selected}
           onRestore={(id) =>
             commitChange(() => window.libraryApi.restoreTrack(id))
+          }
+          onPurge={(id) =>
+            commitChange(() => window.libraryApi.purgeTrack(id, library.token))
           }
           onClose={() => setShowDeleted(false)}
         />

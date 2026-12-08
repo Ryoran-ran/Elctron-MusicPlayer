@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { z } from 'zod'
 import type {
   Album,
   AlbumDetails,
@@ -36,6 +37,15 @@ export interface ImportTarget {
   title: string
   folderPath: string
 }
+
+const pendingTrackPurgeKey = 'pending-track-purge'
+const lastPurgedTrackIdKey = 'last-purged-track-id'
+const pendingTrackPurgeSchema = z.object({
+  id: z.uuid(),
+  filePath: z.string().min(1),
+  committed: z.boolean(),
+})
+export type PendingTrackPurge = z.infer<typeof pendingTrackPurgeSchema>
 
 interface AlbumRow {
   id: number
@@ -337,9 +347,13 @@ export class LibraryRepository {
     const setCover = this.db.prepare(
       'UPDATE albums SET cover_path = ? WHERE id = ? AND cover_path IS NULL',
     )
+    // Keep removed IDs retired so saved references on other devices cannot match a new track.
     const insertTrack = this.db.prepare(`INSERT INTO tracks
-      (album_id, title, artist, track_number, file_path, duration)
-      VALUES (@albumId, @title, @artist, @trackNumber, @filePath, @duration)
+      (id, album_id, title, artist, track_number, file_path, duration)
+      VALUES (MAX(
+        COALESCE((SELECT MAX(id) FROM tracks), 0),
+        COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = '${lastPurgedTrackIdKey}'), 0)
+      ) + 1, @albumId, @title, @artist, @trackNumber, @filePath, @duration)
       ON CONFLICT(file_path) DO UPDATE SET missing = 0`)
     this.db.transaction(() => {
       this.db.prepare('UPDATE tracks SET missing = 1').run()
@@ -525,6 +539,50 @@ export class LibraryRepository {
       )
       .run(Number(missing), id)
     if (!result.changes) throw new Error('復元する曲が見つかりません。')
+  }
+
+  pendingTrackPurge(): PendingTrackPurge | null {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get(pendingTrackPurgeKey) as { value: string } | undefined
+    return row ? pendingTrackPurgeSchema.parse(JSON.parse(row.value)) : null
+  }
+
+  setPendingTrackPurge(pending: PendingTrackPurge | null): void {
+    if (!pending) {
+      this.db
+        .prepare('DELETE FROM settings WHERE key = ?')
+        .run(pendingTrackPurgeKey)
+      return
+    }
+    this.db
+      .prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+      .run(pendingTrackPurgeKey, JSON.stringify(pending))
+  }
+
+  purgeDeletedTrack(
+    id: number,
+    filePath: string,
+    pending: PendingTrackPurge | null,
+  ): void {
+    this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          'DELETE FROM tracks WHERE id = ? AND file_path = ? AND deleted_at IS NOT NULL',
+        )
+        .run(id, filePath)
+      if (!result.changes) throw new Error('完全に削除する曲が見つかりません。')
+      this.db
+        .prepare('DELETE FROM imported_files WHERE file_path = ?')
+        .run(filePath)
+      this.db
+        .prepare(
+          `INSERT INTO settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = MAX(CAST(settings.value AS INTEGER), CAST(excluded.value AS INTEGER))`,
+        )
+        .run(lastPurgedTrackIdKey, String(id))
+      if (pending) this.setPendingTrackPurge({ ...pending, committed: true })
+    })()
   }
 
   importFolder(key: string): string | null {

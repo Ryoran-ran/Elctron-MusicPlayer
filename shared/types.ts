@@ -136,6 +136,7 @@ export interface LibraryApi {
   addTracks(albumId: number): Promise<LibrarySnapshot | null>
   updateTrack(trackId: number, details: TrackDetails): Promise<LibrarySnapshot>
   deleteTrack(trackId: number): Promise<LibrarySnapshot>
+  purgeTrack(trackId: number, libraryToken: string): Promise<LibrarySnapshot>
   restoreTrack(trackId: number): Promise<LibrarySnapshot>
   showTrackInFolder(trackId: number): Promise<void>
   openAlbumFolder(albumId: number): Promise<void>

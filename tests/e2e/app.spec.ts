@@ -4033,7 +4033,7 @@ test('album editor saves metadata, keeps playback, handles cancel/errors and per
   }
 })
 
-test('track management edits, adds, confirms deletion, persists trash and restores without changing originals', async () => {
+test('track management edits, adds, restores and permanently deletes managed audio without changing originals', async () => {
   const workspace = await mkdtemp(
     path.join(tmpdir(), 'dance-track-management-e2e-'),
   )
@@ -4230,6 +4230,47 @@ test('track management edits, adds, confirms deletion, persists trash and restor
       path: 'test-results/track-management.png',
       fullPage: true,
     })
+    const snapshot = (await page.evaluate(() => window.libraryApi.initialize()))
+      .library!
+    const target = snapshot.albums[0].tracks.find(
+      (track) => track.title === '練習用ワルツ',
+    )!
+    const copy = path.join(snapshot.root, target.filePath)
+    await clickTrackMenuItem(page, '練習用ワルツ', '練習用ワルツを削除')
+    await page
+      .getByRole('dialog', { name: '曲を削除しますか？', exact: true })
+      .getByRole('button', { name: '削除する', exact: true })
+      .click()
+    await page
+      .getByRole('button', { name: '削除した曲を表示', exact: true })
+      .click()
+    const permanentlyDelete = deleted.getByRole('button', {
+      name: '練習用ワルツを完全に削除',
+      exact: true,
+    })
+    await permanentlyDelete.click()
+    const purge = page.getByRole('dialog', {
+      name: '曲を完全に削除しますか？',
+      exact: true,
+    })
+    await expect(purge).toContainText('練習用ワルツ')
+    await purge.getByRole('button', { name: 'キャンセル', exact: true }).click()
+    await expect(
+      deleted.getByRole('button', { name: '練習用ワルツを復元', exact: true }),
+    ).toBeVisible()
+    expect(await readFile(copy)).toEqual(originalBytes)
+    await permanentlyDelete.click()
+    await purge
+      .getByRole('button', { name: '完全に削除する', exact: true })
+      .click()
+    await expect(deleted).toContainText('削除した曲はありません')
+    await expect(purge).toHaveCount(0)
+    await expect(
+      deleted.getByRole('button', { name: '練習用ワルツを復元', exact: true }),
+    ).toHaveCount(0)
+    await expect(readFile(copy)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(original)).toEqual(originalBytes)
+    expect(await readFile(additional)).toEqual(additionalBytes)
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })
