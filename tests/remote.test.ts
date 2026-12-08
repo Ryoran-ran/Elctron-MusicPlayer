@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { RemoteServer } from '../electron/main/services/remote'
 import {
+  REMOTE_EVENTS_PATH,
+  REMOTE_STATE_PATH,
   remoteCommandSchema,
   remotePlaybackSchema,
   type RemoteRequest,
@@ -1231,6 +1233,74 @@ test('the app preview accepts only its active exact origin and still requires op
     assert.equal((await state(previous)).status, 403)
   } finally {
     await f.cleanup()
+  }
+})
+
+test('Portable playback state stays compatible with clients that do not request the next track', async () => {
+  const { server, cleanup } = await setup()
+  const abort = new AbortController()
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5000)])
+  try {
+    const { base, token } = await start(server)
+    await server.setPortableEnabled(true)
+    const origin = 'https://ryoran-ran.github.io'
+    const registration = await fetch(base + '/api/portable/connect', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, name: 'PWA検証端末' }),
+      signal,
+    })
+    assert.equal(registration.status, 200)
+    const { deviceToken } = await registration.json()
+    const request = (route: string) =>
+      fetch(base + route, {
+        headers: { Origin: origin, Authorization: `Bearer ${deviceToken}` },
+        signal,
+      })
+    const legacySchema = remotePlaybackSchema.omit({ nextPlayback: true })
+    const initial = { ...player, fadeRemaining: null, nextPlayback: null }
+    server.publish(initial)
+    const legacy = await (await request('/api/state')).json()
+    assert.deepEqual(legacySchema.parse(legacy), {
+      ...player,
+      fadeRemaining: null,
+    })
+    assert.deepEqual(await (await request(REMOTE_STATE_PATH)).json(), initial)
+
+    const [legacyStream, currentStream] = await Promise.all([
+      request('/api/events'),
+      request(REMOTE_EVENTS_PATH),
+    ])
+    const legacyReader = legacyStream.body!.getReader()
+    const currentReader = currentStream.body!.getReader()
+    async function readState(reader: typeof legacyReader) {
+      const decoder = new TextDecoder()
+      let data = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        assert.equal(done, false)
+        data += decoder.decode(value, { stream: true })
+        const state = /^event: state\ndata: (.+)\n\n/m.exec(data)
+        if (state) return JSON.parse(state[1])
+      }
+    }
+    assert.deepEqual(await readState(legacyReader), legacy)
+    assert.deepEqual(await readState(currentReader), initial)
+
+    const updated = {
+      ...initial,
+      position: 15,
+      nextPlayback: { trackId: 2, final: false },
+    }
+    server.publish(updated)
+    assert.deepEqual(legacySchema.parse(await readState(legacyReader)), {
+      ...legacy,
+      position: 15,
+    })
+    assert.deepEqual(await readState(currentReader), updated)
+  } finally {
+    abort.abort()
+    await cleanup()
   }
 })
 

@@ -6,6 +6,10 @@ import {
 } from './playback'
 import type { LibrarySnapshot } from './types'
 
+export const REMOTE_NEXT_PLAYBACK_QUERY = 'nextPlayback'
+export const REMOTE_STATE_PATH = `/api/state?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
+export const REMOTE_EVENTS_PATH = `/api/events?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
+
 export type RemoteCertificateInfo =
   | { available: false }
   | {

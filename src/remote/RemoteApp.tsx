@@ -35,11 +35,13 @@ import {
 import { AppIcon } from '../components/AppIcon'
 import { PlaybackNext } from '../components/PlaybackNext'
 import { SeekIcon } from '../components/SeekIcon'
-import type {
-  RemoteLibrary,
-  RemotePlayback,
-  RemoteCommand,
-  RemoteSession,
+import {
+  REMOTE_EVENTS_PATH,
+  REMOTE_STATE_PATH,
+  type RemoteLibrary,
+  type RemotePlayback,
+  type RemoteCommand,
+  type RemoteSession,
 } from '../../shared/remote'
 import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
@@ -181,7 +183,7 @@ export function RemoteApp({
         case '/api/library':
           value = snapshot.library
           break
-        case '/api/state':
+        case REMOTE_STATE_PATH:
           value = snapshot.player
           break
         case '/api/claim':
@@ -307,7 +309,7 @@ export function RemoteApp({
         }
         const [data, state] = await Promise.all([
           api<RemoteLibrary>('/api/library'),
-          api<RemotePlayback>('/api/state'),
+          api<RemotePlayback>(REMOTE_STATE_PATH),
         ])
         if (!active) return
         setSession(identity)
@@ -315,7 +317,7 @@ export function RemoteApp({
         history.replaceState(null, '', location.pathname)
         setLibrary(data)
         setPlayer(state)
-        stream = new EventSource('/api/events')
+        stream = new EventSource(REMOTE_EVENTS_PATH)
         stream.addEventListener('session', (event) => {
           if (active) setSession(JSON.parse((event as MessageEvent).data))
         })
