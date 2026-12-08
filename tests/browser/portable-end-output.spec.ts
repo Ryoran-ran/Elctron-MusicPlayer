@@ -12,11 +12,17 @@ declare global {
       ends: number
       records: string[]
       error: string | null
+      onsetSeconds?: number
     }
   }
 }
 
-async function preparePage(page: Page, seconds = 1.2, changeToneAt?: number) {
+async function preparePage(
+  page: Page,
+  seconds = 1.2,
+  changeToneAt?: number,
+  measureOnset = false,
+) {
   const bundle = await build({
     entryPoints: ['portable/src/providers/local.ts'],
     bundle: true,
@@ -28,7 +34,7 @@ async function preparePage(page: Page, seconds = 1.2, changeToneAt?: number) {
   await page.setContent('<button id="A">A</button><button id="B">B</button>')
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   await page.evaluate(
-    ({ seconds, changeToneAt }) => {
+    ({ seconds, changeToneAt, measureOnset }) => {
       // Measure the application's post-gain samples while routing the whole
       // test graph through a silent sink, so generated tones are not audible.
       const NativeOutput = AudioContext
@@ -44,6 +50,27 @@ async function preparePage(page: Page, seconds = 1.2, changeToneAt?: number) {
           this.monitor.fftSize = 2048
           this.monitor.smoothingTimeConstant = 0
           this.monitor.connect(mute)
+          if (measureOnset) {
+            const capture = this.createScriptProcessor(256, 1, 1)
+            this.monitor.connect(capture)
+            capture.connect(mute)
+            window.endOutput.onsetSeconds = 0
+            capture.onaudioprocess = (event) => {
+              const data = event.inputBuffer.getChannelData(0)
+              const [first, later] = [330, 660].map((frequency) => {
+                let sine = 0
+                let cosine = 0
+                for (let i = 0; i < data.length; i++) {
+                  const phase = (2 * Math.PI * frequency * i) / this.sampleRate
+                  sine += data[i] * Math.sin(phase)
+                  cosine += data[i] * Math.cos(phase)
+                }
+                return sine ** 2 + cosine ** 2
+              })
+              if (first > 1 && first > later)
+                window.endOutput.onsetSeconds! += data.length / this.sampleRate
+            }
+          }
           window.endOutput.analyser = this.monitor
           window.endOutput.context = this
         }
@@ -129,9 +156,41 @@ async function preparePage(page: Page, seconds = 1.2, changeToneAt?: number) {
         }
       }
     },
-    { seconds, changeToneAt },
+    { seconds, changeToneAt, measureOnset },
   )
 }
+
+test('WebKit preserves the opening tone and omits the lead-in from the track timeline', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 2, 0.16, true)
+    await page.locator('#A').click()
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.duration))
+      .toBeCloseTo(2, 2)
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.onsetSeconds))
+      .toBeGreaterThan(0.13)
+    const position = await page.evaluate(async () => {
+      const { player } = window.endOutput
+      await player.command({ type: 'toggle' })
+      await player.command({ type: 'seek', seconds: 1 })
+      const seconds = {
+        logical: player.position,
+        raw: player.audio.currentTime,
+        duration: player.audio.duration,
+      }
+      player.dispose()
+      return seconds
+    })
+    expect(position.logical).toBeCloseTo(1, 2)
+    expect(position.raw).toBeCloseTo(1.1, 2)
+    expect(position.duration).toBeCloseTo(2.1, 2)
+  } finally {
+    await browser.close()
+  }
+})
 
 test('local mute silences the Web Audio output even when the media element ignores mute', async () => {
   const browser = await webkit.launch()
