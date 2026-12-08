@@ -2,12 +2,14 @@ import { useRemoteActionMenu } from './useRemoteActionMenu'
 import { MoreHorizontal, ListPlus, Flag, Download, Trash2 } from 'lucide-react'
 export function RemoteTrackActions({
   title,
+  sourceLabel,
   disabled,
   reserveDisabled = false,
   onReserve,
   storage,
 }: {
   title: string
+  sourceLabel?: string
   disabled: boolean
   reserveDisabled?: boolean
   onReserve: (kind: 'next' | 'final') => void
@@ -18,7 +20,7 @@ export function RemoteTrackActions({
   }
 }) {
   const details = useRemoteActionMenu()
-  const menuDisabled = (disabled || reserveDisabled) && !storage
+  const menuDisabled = (disabled || reserveDisabled) && !storage && !sourceLabel
   return (
     <details ref={details} className="remote-track-actions">
       <summary
@@ -32,6 +34,9 @@ export function RemoteTrackActions({
         <MoreHorizontal size={21} />
       </summary>
       <div className="remote-track-menu" aria-label={`${title}の操作メニュー`}>
+        {sourceLabel && (
+          <p className="remote-track-menu-source">{sourceLabel}</p>
+        )}
         {storage && (
           <>
             <button

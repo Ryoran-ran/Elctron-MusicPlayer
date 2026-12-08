@@ -7,7 +7,11 @@ import type {
 import { LocalClient } from './local-client'
 import { RemoteProvider } from './remote'
 import { SavedLibrarySync } from './saved-library'
-import { getSetting, setSetting } from '../storage/library'
+import {
+  getSetting,
+  PREVIEW_SAMPLE_KEY_PREFIX,
+  setSetting,
+} from '../storage/library'
 import type { LocalPlaybackContext } from './local'
 import type {
   CollectionManager,
@@ -133,12 +137,13 @@ export class PortableClient implements MusicClient {
     const albumIds = new Map<number, number>()
     const remoteTotals = new Map<number, number>()
     const savedTotals = new Map<number, { total: number; savedAt: string }>()
-    const pcAlbums = new Set<number>()
+    const albumSources = new Map<number, AlbumSaveStatus['source']>()
     if (host && source)
       for (const album of source.albums) {
         const id = this.id(`album:${host}:${album.id}`)
         albumIds.set(album.id, id)
         remoteTotals.set(id, album.tracks.length)
+        albumSources.set(id, 'pc')
         albums.set(`${host}:${album.id}`, {
           ...album,
           id,
@@ -175,7 +180,10 @@ export class PortableClient implements MusicClient {
           albums.set(key, destination)
         }
         if (metadata) {
-          pcAlbums.add(destination.id)
+          albumSources.set(
+            destination.id,
+            record.key.startsWith(PREVIEW_SAMPLE_KEY_PREFIX) ? 'sample' : 'pc',
+          )
           const total = record.albumTrackCount
           const previous = savedTotals.get(destination.id)
           if (
@@ -197,13 +205,15 @@ export class PortableClient implements MusicClient {
       }
     this.albumSaveStatuses = new Map(
       [...albums.values()].map((album) => {
+        const source = albumSources.get(album.id) ?? 'device'
         const total =
           remoteTotals.get(album.id) ??
           savedTotals.get(album.id)?.total ??
-          (pcAlbums.has(album.id) ? null : album.tracks.length)
+          (source === 'device' ? album.tracks.length : null)
         return [
           album.id,
           {
+            source,
             saved: album.tracks.filter((track) => this.localIds.has(track.id))
               .length,
             total: total === null ? null : Math.max(total, album.tracks.length),

@@ -513,6 +513,9 @@ select {
   color: #9b91aa;
   font-size: 11px;
 }
+.remote-audio-source {
+  font-weight: 600;
+}
 .remote-card-text > .remote-album-save-status,
 .remote-album-heading div > .remote-album-save-status {
   display: flex;
@@ -628,6 +631,9 @@ select {
   font-size: 10px;
   letter-spacing: 1.8px;
 }
+.remote-album-heading .remote-audio-source {
+  letter-spacing: normal;
+}
 .remote-section-title {
   font-size: 23px;
   margin: 6px 0;
@@ -698,6 +704,14 @@ select {
 .remote-track-time {
   display: none;
 }
+.remote-track-source {
+  color: var(--muted);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.remote-track-source[data-saved] {
+  color: var(--accent);
+}
 .remote-duration {
   color: #9a92a6;
   font-size: 11px;
@@ -757,6 +771,12 @@ select {
   text-align: left;
   font-size: 13px;
   border: 0;
+}
+.remote-track-menu-source {
+  margin: 5px 12px 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
 }
 .remote-track-menu hr {
   border: 0;

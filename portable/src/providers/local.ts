@@ -17,6 +17,7 @@ import {
   verifyOutputClock,
   withOutputDeadline,
 } from './output-clock'
+import { preparePlaybackLeadIn, type PlaybackLeadIn } from './playback-lead-in'
 
 export interface LocalPlaybackItem {
   track: SavedTrack
@@ -75,6 +76,9 @@ export class LocalPlayback {
   error: string | null = null
   private selection: Selection | null = null
   private url: string | null = null
+  private leadIn: (PlaybackLeadIn & { hash: string }) | null = null
+  private leadInPreparation: AbortController | null = null
+  private fadeLeadTimer: ReturnType<typeof setTimeout> | undefined
   private revision = 0
   private restart = true
   private readonly completion = new PlaybackCompletion()
@@ -253,6 +257,7 @@ export class LocalPlayback {
         networkState: audio.networkState,
         currentTime: audio.currentTime,
         duration: audio.duration,
+        leadInSeconds: this.leadIn?.seconds ?? 0,
         hasSource: !!audio.src,
         currentSourceMatches: audio.currentSrc === audio.src,
         buffered: ranges(audio.buffered),
@@ -417,18 +422,27 @@ export class LocalPlayback {
   get speed() {
     return Math.round(this.audio.defaultPlaybackRate * 100)
   }
+  private get mediaPosition() {
+    const position = this.audio.currentTime
+    return Number.isFinite(position)
+      ? Math.max(0, position - (this.leadIn?.seconds ?? 0))
+      : 0
+  }
+  private sourceTime(seconds: number) {
+    return seconds > 0 ? seconds + (this.leadIn?.seconds ?? 0) : 0
+  }
   get position() {
     return (
-      this.recovery?.position ??
-      this.pendingSeek?.seconds ??
-      (Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0)
+      this.recovery?.position ?? this.pendingSeek?.seconds ?? this.mediaPosition
     )
   }
   get duration() {
     return (
       this.recovery?.duration ??
       this.pendingSeek?.duration ??
-      (Number.isFinite(this.audio.duration) ? this.audio.duration : 0)
+      (Number.isFinite(this.audio.duration)
+        ? Math.max(0, this.audio.duration - (this.leadIn?.seconds ?? 0))
+        : 0)
     )
   }
   get playing() {
@@ -441,8 +455,9 @@ export class LocalPlayback {
     duration = this.duration,
   ) {
     this.pendingSeek?.cancel()
+    const sourceTime = this.sourceTime(seconds)
     if (!this.reloadOnSeek || !this.output || !this.audio.src) {
-      if (this.audio.src) this.audio.currentTime = seconds
+      if (this.audio.src) this.audio.currentTime = sourceTime
       return Promise.resolve(true)
     }
     let settle!: (value: boolean) => void
@@ -484,7 +499,7 @@ export class LocalPlayback {
     const seeked = () => {
       if (
         !this.audio.seeking &&
-        Math.abs(this.audio.currentTime - seconds) < 0.1
+        Math.abs(this.audio.currentTime - sourceTime) < 0.1
       )
         finish(true)
     }
@@ -492,7 +507,7 @@ export class LocalPlayback {
       if (finished || this.audio.readyState < 1) return
       try {
         this.audio.playbackRate = this.audio.defaultPlaybackRate
-        this.audio.currentTime = seconds
+        this.audio.currentTime = sourceTime
         if (!this.audio.seeking) seeked()
       } catch {
         this.error =
@@ -540,23 +555,32 @@ export class LocalPlayback {
     for (const listener of this.listeners) listener()
   }
   private audible = () => {
+    clearTimeout(this.fadeLeadTimer)
     if (
       !this.recovery &&
       !this.audio.paused &&
+      !this.audio.seeking &&
       this.audio.readyState >= 2 &&
       (!this.output || this.output.state === 'running')
-    )
-      this.fade.resume()
+    ) {
+      const remaining = (this.leadIn?.seconds ?? 0) - this.audio.currentTime
+      if (remaining > 0)
+        this.fadeLeadTimer = setTimeout(
+          this.audible,
+          Math.max(10, (remaining * 1000) / this.audio.playbackRate),
+        )
+      else this.fade.resume()
+    }
     this.syncSignalSampling()
     this.notify()
   }
   private buffering = () => {
+    clearTimeout(this.fadeLeadTimer)
     this.fade.pause()
     this.stopSignalSampling()
   }
   private paused = () => {
-    this.fade.pause()
-    this.stopSignalSampling()
+    this.buffering()
     this.notify()
   }
   private failed = () => {
@@ -733,7 +757,7 @@ export class LocalPlayback {
         this.audio.error ||
         this.audio.readyState < 2 ||
         (this.audio.paused && !this.audio.ended) ||
-        this.audio.currentTime < recovery.position - 0.15
+        this.mediaPosition < recovery.position - 0.15
       )
         throw new DOMException(
           'Could not restore playback position',
@@ -747,7 +771,7 @@ export class LocalPlayback {
       this.diagnostic('output-recovery-succeeded', {
         trigger,
         method,
-        position: this.audio.currentTime,
+        position: this.mediaPosition,
       })
       if (this.audio.ended || recovery.fadeCompleted) this.finishPlayback()
       else this.audible()
@@ -787,7 +811,7 @@ export class LocalPlayback {
       audio.src = this.url
       audio.load()
       // Before metadata, setting currentTime sets the default start position.
-      audio.currentTime = position
+      audio.currentTime = this.sourceTime(position)
     }
   }
 
@@ -854,6 +878,33 @@ export class LocalPlayback {
       this.settings.startDelayEnabled ? this.settings.startDelay : 0,
     )
   }
+  private async prepareSource(blob: Blob, hash: string) {
+    if (this.leadIn?.hash === hash) return this.leadIn
+    if (
+      !this.reloadOnSeek ||
+      typeof AudioContext === 'undefined' ||
+      this.leadInPreparation
+    )
+      return null
+    const controller = new AbortController()
+    this.leadInPreparation = controller
+    const operation = preparePlaybackLeadIn(blob, controller.signal).finally(
+      () => {
+        this.leadInPreparation = null
+      },
+    )
+    try {
+      const result = await withOutputDeadline(
+        operation,
+        2500,
+        controller.signal,
+      )
+      return result ? { ...result, hash } : null
+    } catch {
+      controller.abort()
+      return null
+    }
+  }
   private async load(selection: Selection, autoplay: boolean, delay: number) {
     // Stop invalidates pending blob reads, countdowns and old play promises.
     this.stop(false)
@@ -875,12 +926,17 @@ export class LocalPlayback {
       })
       throw error
     })
+    const leadIn =
+      revision === this.revision
+        ? await this.prepareSource(blob, selection.track.hash)
+        : null
     if (revision !== this.revision) {
       this.diagnostic('load-stale', { revision })
       return
     }
     if (this.url) URL.revokeObjectURL(this.url)
-    this.url = URL.createObjectURL(blob)
+    this.leadIn = leadIn
+    this.url = URL.createObjectURL(leadIn?.blob ?? blob)
     this.selection = selection
     this.audio.src = this.url
     ++this.sourceRevision
@@ -1000,6 +1056,8 @@ export class LocalPlayback {
     const duration = this.duration
     this.completion.cancel()
     this.stopSignalSampling()
+    clearTimeout(this.fadeLeadTimer)
+    this.leadInPreparation?.abort()
     ++this.revision
     this.countdown.cancel()
     this.pendingSeek?.cancel()
@@ -1022,6 +1080,7 @@ export class LocalPlayback {
     this.audio.load()
     if (this.url) URL.revokeObjectURL(this.url)
     this.url = null
+    this.leadIn = null
     this.notify()
   }
   updateContext(context: LocalPlaybackContext) {
@@ -1154,7 +1213,7 @@ export class LocalPlayback {
             output,
           ])
           if (ready && resume && revision === this.revision) await this.begin(0)
-        } else this.audio.currentTime = target
+        } else this.audio.currentTime = this.sourceTime(target)
       } else if (command.type === 'step') {
         const autoplay =
           this.playing || this.countdown.pending || this.fade.settling

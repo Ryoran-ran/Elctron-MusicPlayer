@@ -168,11 +168,6 @@
   flex-wrap: wrap;
   gap: 10px;
 }
-.remote-saved-label {
-  color: var(--accent);
-  display: inline-flex;
-  flex-shrink: 0;
-}
 @media (prefers-color-scheme: dark) {
   :root {
     color: #eee9fa;
@@ -1075,4 +1070,69 @@
 .portable-diagnostics small {
   display: block;
   margin-top: 0.6rem;
+}
+
+.portable-menu-arrow {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+
+.portable-page {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #f7f8fc;
+  color: inherit;
+}
+.portable-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: env(safe-area-inset-top, 0px);
+  border-bottom: 1px solid var(--line);
+  background: inherit;
+}
+.portable-page-header > div,
+.portable-page-content {
+  max-width: 640px;
+  margin-inline: auto;
+  padding-inline: max(16px, env(safe-area-inset-left, 0px))
+    max(16px, env(safe-area-inset-right, 0px));
+}
+.portable-page-header > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 10px;
+}
+.portable-page-header h1 {
+  font-size: 20px;
+}
+.portable-page-content {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.portable-page-content h2 {
+  font-size: 16px;
+}
+.portable-page-content form > button {
+  margin-block: 8px;
+}
+.portable-connection-status > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  .portable-page {
+    background: #171520;
+  }
 }

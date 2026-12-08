@@ -3,6 +3,7 @@ import {
   digest,
   getSetting,
   openLibrary,
+  PREVIEW_SAMPLE_KEY_PREFIX,
   type SavedTrack,
 } from '../storage/library'
 
@@ -105,7 +106,7 @@ export async function seedPreviewSamples(): Promise<number> {
       samples.push({
         blob,
         track: {
-          key: `preview-sample-v1:${id}`,
+          key: `${PREVIEW_SAMPLE_KEY_PREFIX}${id}`,
           hash,
           bytes: blob.size,
           mime: 'audio/wav',
