@@ -1527,7 +1527,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
   }
 })
 
-test('portable song rows use saved icons and detail titles scroll only when overflowing on phones and tablets', async () => {
+test('portable song rows use saved icons and player titles scroll automatically only when overflowing', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-titles-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -1569,11 +1569,24 @@ test('portable song rows use saved icons and detail titles scroll only when over
     const source = await page
       .locator('audio')
       .evaluate((audio) => (audio as HTMLAudioElement).currentSrc)
+    const miniTitle = page.locator('strong.remote-scrolling-title')
     for (const width of [320, 820]) {
       await page.setViewportSize({ width, height: 1000 })
       await page
         .getByRole('button', { name: 'プレイリスト', exact: true })
         .click()
+      await expect(miniTitle).toHaveText(longTitle)
+      await expect(miniTitle).toHaveAttribute('data-overflow', 'true')
+      await expect
+        .poll(() =>
+          miniTitle.locator('span').evaluate((span) => {
+            const transform = getComputedStyle(span).transform
+            return transform === 'none'
+              ? 0
+              : new DOMMatrixReadOnly(transform).m41
+          }),
+        )
+        .toBeLessThan(-2)
       const details = await openPlayer(page)
       const title = details.getByRole('heading', {
         name: longTitle,
@@ -1642,19 +1655,30 @@ test('portable song rows use saved icons and detail titles scroll only when over
           .evaluate((audio) => (audio as HTMLAudioElement).currentSrc),
       ).toBe(source)
     }
-    await openPlayer(page)
+    await page.setViewportSize({ width: 1280, height: 1000 })
+    await expect(miniTitle).toHaveAttribute('data-overflow', 'true')
+    await expect(miniTitle.locator('span')).toHaveCSS(
+      'animation-name',
+      'remote-title-scroll',
+    )
+    await page.setViewportSize({ width: 820, height: 1000 })
+    const reducedMotionDetails = await openPlayer(page)
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await expect(page.locator('.remote-scrolling-title > span')).toHaveCSS(
+    await expect(miniTitle.locator('span')).toHaveCSS('animation-name', 'none')
+    const reducedMotionTitle = reducedMotionDetails.locator(
+      '.remote-scrolling-title',
+    )
+    await expect(reducedMotionTitle.locator('span')).toHaveCSS(
       'animation-name',
       'none',
     )
-    await expect(page.locator('.remote-scrolling-title')).toHaveCSS(
-      'overflow-x',
-      'auto',
-    )
+    await expect(reducedMotionTitle).toHaveCSS('overflow-x', 'auto')
     await closePlayer(page)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await trackTitle(page, '02 Tango').click()
+    await expect(miniTitle).toHaveText('02 Tango')
+    await expect(miniTitle).toHaveAttribute('data-overflow', 'false')
+    await expect(miniTitle.locator('span')).toHaveCSS('animation-name', 'none')
     const details = await openPlayer(page)
     const short = details.getByRole('heading', {
       name: '02 Tango',

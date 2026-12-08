@@ -511,6 +511,13 @@ export function RemoteApp({
       album.tracks.map((track) => ({ album, track })),
     ) ?? []
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
+  const currentTitle = current?.track.title ?? '曲を選択してください'
+  const playerTrackTitle =
+    sharedLibrary && current ? (
+      <ScrollingTrackTitle as="strong" title={currentTitle} />
+    ) : (
+      <strong>{currentTitle}</strong>
+    )
   const nextTrack = allTracks.find(
     ({ track }) => track.id === player?.nextPlayback?.trackId,
   )
@@ -1773,7 +1780,7 @@ export function RemoteApp({
                     <RemoteCover album={current?.album} />
                   </button>
                   <span className="remote-play-status">{statusText}</span>
-                  <h2>{current?.track.title ?? '曲を選択してください'}</h2>
+                  <h2>{currentTitle}</h2>
                   <p>
                     {current?.album.title ??
                       (local
@@ -1844,9 +1851,7 @@ export function RemoteApp({
                         >
                           <RemoteCover album={current?.album} />
                           <span>
-                            <strong>
-                              {current?.track.title ?? '曲を選択してください'}
-                            </strong>
+                            {playerTrackTitle}
                             <small
                               title={
                                 compactCountdown == null
@@ -1949,9 +1954,7 @@ export function RemoteApp({
                         >
                           <RemoteCover album={current?.album} />
                           <span>
-                            <strong>
-                              {current?.track.title ?? '曲を選択してください'}
-                            </strong>
+                            {playerTrackTitle}
                             <small>
                               {current?.album.title ??
                                 (local
@@ -2006,13 +2009,9 @@ export function RemoteApp({
                         {statusText}
                       </span>
                       {sharedLibrary ? (
-                        <ScrollingTrackTitle
-                          title={current?.track.title ?? '曲を選択してください'}
-                        />
+                        <ScrollingTrackTitle title={currentTitle} />
                       ) : (
-                        <h3>
-                          {current?.track.title ?? '曲を選択してください'}
-                        </h3>
+                        <h3>{currentTitle}</h3>
                       )}
                       <button
                         disabled={!current}
