@@ -88,6 +88,233 @@ function playbackClock(t: TestContext) {
   }
 }
 
+function recoverySetup(
+  t: TestContext,
+  options: {
+    restartWorks?: boolean
+    blockRebuild?: boolean
+    holdSuspend?: boolean
+  } = {},
+) {
+  const advance = playbackClock(t)
+  const globals = ['Audio', 'AudioContext'].map(
+    (name) =>
+      [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+  )
+  const contexts: Output[] = []
+  const events: { event: string; detail: unknown }[] = []
+  let finishSuspend = () => {}
+  class Output extends EventTarget {
+    private readonly index = contexts.push(this)
+    state = 'suspended'
+    frozen = this.index === 1
+    resumes = 0
+    gain = { value: 1 }
+    destination = {}
+    get currentTime() {
+      return this.frozen ? 1011.48 : performance.now() / 1000
+    }
+    createGain() {
+      return { gain: this.gain, connect() {}, disconnect() {} }
+    }
+    createMediaElementSource() {
+      return { connect() {}, disconnect() {} }
+    }
+    async suspend() {
+      this.state = 'suspended'
+      if (options.holdSuspend)
+        await new Promise<void>((resolve) => {
+          finishSuspend = resolve
+        })
+    }
+    async resume() {
+      this.resumes++
+      if (this.index === 2 && options.blockRebuild)
+        throw new DOMException('Tap required', 'NotAllowedError')
+      if (this.resumes === 2 && options.restartWorks) this.frozen = false
+      this.state = 'running'
+    }
+    async close() {
+      this.state = 'closed'
+    }
+  }
+  Object.defineProperty(globalThis, 'Audio', {
+    configurable: true,
+    value: TestAudio,
+  })
+  Object.defineProperty(globalThis, 'AudioContext', {
+    configurable: true,
+    value: Output,
+  })
+  const player = new LocalPlayback(
+    async () => new Blob(['audio']),
+    (event, _state, detail) => {
+      events.push({ event, detail })
+    },
+  )
+  t.after(() => {
+    player.dispose()
+    for (const [name, descriptor] of globals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  })
+  async function detectStall() {
+    for (let index = 0; index < 3; index++) {
+      player.audio.currentTime += 2
+      await advance(2000)
+    }
+  }
+  return {
+    player,
+    contexts,
+    events,
+    advance,
+    detectStall,
+    finishSuspend: () => finishSuspend(),
+  }
+}
+
+test('a running context with a stalled clock is restarted only while the media clock advances', async (t) => {
+  const { player, contexts, events, advance, detectStall } = recoverySetup(t, {
+    restartWorks: true,
+  })
+  await player.select(tracks[0], context, null, true)
+  const audio = player.audio
+  for (let sample = 0; sample < 4; sample++) await advance(2000)
+  assert.equal(contexts[0].resumes, 1)
+  await player.command({ type: 'toggle' })
+  await player.command({ type: 'toggle' })
+  await detectStall()
+  assert.equal(player.recoveryStatus(), 'repairing')
+  assert.equal(contexts[0].gain.value, 0)
+  await advance(100)
+  assert.equal(player.audio, audio)
+  assert.equal(player.recoveryStatus(), null)
+  assert.equal(player.position, 6)
+  assert.equal(contexts[0].gain.value, 1)
+  assert.deepEqual(
+    events.find((record) => record.event === 'output-recovery-succeeded')
+      ?.detail,
+    {
+      trigger: 'automatic',
+      method: 'resume',
+      position: 6,
+    },
+  )
+  contexts[0].frozen = true
+  await detectStall()
+  assert.equal(player.recoveryStatus(), 'manual')
+  assert.equal(player.playing, false)
+  assert.equal(contexts[0].resumes, 2)
+})
+
+test('a blocked automatic rebuild offers manual recovery, preserving position, speed, volume, queue and fade progress', async (t) => {
+  const { player, contexts, events, advance, detectStall } = recoverySetup(t, {
+    blockRebuild: true,
+  })
+  player.settings = {
+    ...player.settings,
+    mode: 'continuous',
+    fadeOutEnabled: true,
+    fadeOutAfter: 45,
+  }
+  const queue = {
+    id: 'queue',
+    items: tracks.map((track) => ({ track, entryId: track.key })),
+  }
+  await player.command({ type: 'volume', value: 0.3 })
+  await player.command({ type: 'speed', value: 110 })
+  await player.select(tracks[0], queue, 'A', true)
+  player.reserve(tracks[2], 'next')
+  const originalAudio = player.audio
+  await detectStall()
+  const remaining = player.fadeState?.remaining
+  for (let index = 0; index < 12; index++) await advance(100)
+  assert.equal(player.recoveryStatus(), 'manual')
+  assert.equal(player.position, 6)
+  assert.equal(contexts.length, 2)
+  assert.equal(originalAudio.paused, true)
+  assert.equal(originalAudio.src, '')
+  assert.equal(contexts[0].state, 'closed')
+  assert.equal(player.audio.paused, true)
+  await advance(8000)
+  assert.equal(player.fadeState?.remaining, remaining)
+  assert.equal(contexts.length, 2)
+  player.recoverOutput()
+  player.recoverOutput()
+  assert.equal(contexts.length, 3)
+  await flush()
+  await advance(100)
+  assert.equal(player.recoveryStatus(), null)
+  assert.equal(player.queueEntryId, 'A')
+  assert.equal(player.track?.key, 'A')
+  assert.equal(player.reservation?.track.key, 'C')
+  assert.equal(player.settings.mode, 'continuous')
+  assert.equal(player.position, 6)
+  assert.equal(player.speed, 110)
+  assert.equal(player.audio.preservesPitch, true)
+  assert.equal(player.fadeState?.remaining, remaining)
+  assert.equal(contexts[2].gain.value, 0.3)
+  assert.equal(player.audio.paused, false)
+  assert.ok(
+    events.some(
+      ({ event, detail }) =>
+        event === 'output-recovery-failed' &&
+        (detail as { reason: string }).reason === 'NotAllowedError',
+    ),
+  )
+  assert.ok(events.some(({ event }) => event === 'output-recovery-succeeded'))
+})
+
+test('stopping during a pending context operation prevents old audio from resuming after a new selection', async (t) => {
+  const { player, contexts, events, advance, detectStall, finishSuspend } =
+    recoverySetup(t, { holdSuspend: true })
+  await player.select(tracks[0], context, null, true)
+  const original = player.audio as unknown as TestAudio
+  await detectStall()
+  assert.equal(player.recoveryStatus(), 'repairing')
+  player.stop()
+  await player.select(tracks[1], context, null, true)
+  finishSuspend()
+  await advance(10000)
+  assert.equal(player.track?.key, 'B')
+  assert.equal(player.recoveryStatus(), null)
+  assert.equal(contexts[0].resumes, 1)
+  assert.equal(original.plays, 1)
+  assert.equal(original.paused, true)
+  assert.equal((player.audio as unknown as TestAudio).plays, 1)
+  assert.ok(events.some(({ event }) => event === 'output-recovery-cancelled'))
+})
+
+test('a context operation that never settles times out, allowing a rebuild and one normal advance', async (t) => {
+  const { player, contexts, events, advance, detectStall, finishSuspend } =
+    recoverySetup(t, { holdSuspend: true })
+  player.settings = { ...player.settings, mode: 'continuous' }
+  await player.select(tracks[0], context, null, true)
+  await detectStall()
+  await advance(1400)
+  await advance(100)
+  assert.equal(player.recoveryStatus(), null)
+  assert.equal(player.track?.key, 'A')
+  assert.equal(player.position, 6)
+  assert.equal(contexts.length, 2)
+  assert.equal(contexts[0].state, 'closed')
+  finishSuspend()
+  await flush()
+  assert.equal(contexts[0].resumes, 1)
+  const audio = player.audio as unknown as TestAudio
+  audio.finish()
+  audio.dispatchEvent(new Event('ended'))
+  await flush()
+  assert.equal(player.track?.key, 'B')
+  assert.equal(audio.plays, 2)
+  assert.equal(
+    events.filter(({ event }) => event === 'output-recovery-succeeded').length,
+    1,
+  )
+})
+
 test('diagnostic snapshots observe output state without resuming, reloading, changing volume or starting playback, and a broken logger cannot interrupt playback', async (t) => {
   setup(t)
   const records: { event: string; state: unknown }[] = []

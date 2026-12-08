@@ -12,6 +12,11 @@ import {
 } from '../../../src/features/player/timedFade'
 import { mediaBlob, type SavedTrack } from '../storage/library'
 import { PlaybackSignalProbe, SIGNAL_INTERVAL_MS } from '../diagnostics/signal'
+import {
+  OutputClockMonitor,
+  verifyOutputClock,
+  withOutputDeadline,
+} from './output-clock'
 
 export interface LocalPlaybackItem {
   track: SavedTrack
@@ -35,6 +40,12 @@ interface PendingSeek {
   done: Promise<boolean>
   cancel: () => void
 }
+interface OutputRecovery {
+  position: number
+  duration: number
+  controller: AbortController | null
+  fadeCompleted: boolean
+}
 export const DEFAULT_LOCAL_SETTINGS: RemoteSettings = {
   mode: 'single',
   selectOnly: false,
@@ -51,7 +62,10 @@ export const DEFAULT_LOCAL_SETTINGS: RemoteSettings = {
 let diagnosticSequence = 0
 
 export class LocalPlayback {
-  readonly audio = new Audio()
+  private media = new Audio()
+  get audio() {
+    return this.media
+  }
   settings = { ...DEFAULT_LOCAL_SETTINGS }
   volume = 1
   muted = false
@@ -68,8 +82,11 @@ export class LocalPlayback {
   private output: AudioContext | null = null
   private gain: GainNode | null = null
   private source: MediaElementAudioSourceNode | null = null
-  private readonly audioId = `audio-${++diagnosticSequence}`
+  private audioId = `audio-${++diagnosticSequence}`
   private outputId: string | null = null
+  private readonly outputClock = new OutputClockMonitor()
+  private recovery: OutputRecovery | null = null
+  private automaticRecoveryUsed = false
   private signalProbe: PlaybackSignalProbe | null = null
   private signalTimer: ReturnType<typeof setTimeout> | null = null
   private observedAudioSession: (EventTarget & { state?: string }) | null = null
@@ -90,7 +107,10 @@ export class LocalPlayback {
       this.fadeState = state
       this.notify()
     },
-    () => this.finishPlayback(),
+    () => {
+      if (this.recovery) this.recovery.fadeCompleted = true
+      else this.finishPlayback()
+    },
     undefined,
     () => {
       this.diagnostic('fade-silenced')
@@ -128,45 +148,52 @@ export class LocalPlayback {
       detail?: unknown,
     ) => unknown,
   ) {
-    this.audio.preload = 'metadata'
-    this.audio.preservesPitch = true
-    for (const event of [
-      'timeupdate',
-      'durationchange',
-      'play',
-      'ratechange',
-      'volumechange',
-    ])
-      this.audio.addEventListener(event, this.notify)
-    this.audio.addEventListener('playing', this.audible)
-    this.audio.addEventListener('seeked', this.audible)
-    this.audio.addEventListener('waiting', this.buffering)
-    this.audio.addEventListener('seeking', this.buffering)
-    this.audio.addEventListener('pause', this.paused)
-    this.audio.addEventListener('ended', this.ended)
-    this.audio.addEventListener('error', this.failed)
-    if (this.diagnosticSink) {
-      for (const event of this.diagnosticEvents)
-        this.audio.addEventListener(event, this.mediaDiagnostic)
-      if (typeof document !== 'undefined')
-        document.addEventListener('visibilitychange', this.signalVisibility)
-      if (typeof window !== 'undefined') {
-        window.addEventListener('pageshow', this.signalVisibility)
-        window.addEventListener('pagehide', this.signalPageHidden)
-      }
-      try {
-        const session = (
-          navigator as Navigator & {
-            audioSession?: EventTarget & { state?: string }
-          }
-        ).audioSession
-        if (session?.addEventListener) {
-          this.observedAudioSession = session
-          session.addEventListener('statechange', this.audioSessionChanged)
+    this.bindAudio(this.audio, true)
+    if (typeof document !== 'undefined')
+      document.addEventListener('visibilitychange', this.signalVisibility)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pageshow', this.signalVisibility)
+      window.addEventListener('pagehide', this.signalPageHidden)
+    }
+    try {
+      const session = (
+        navigator as Navigator & {
+          audioSession?: EventTarget & { state?: string }
         }
-      } catch {
-        /* Optional diagnostic observer. */
+      ).audioSession
+      if (session?.addEventListener) {
+        this.observedAudioSession = session
+        session.addEventListener('statechange', this.audioSessionChanged)
       }
+    } catch {
+      /* Optional diagnostic observer. */
+    }
+  }
+  private bindAudio(audio: HTMLAudioElement, bind: boolean) {
+    if (bind) {
+      audio.preload = 'metadata'
+      audio.preservesPitch = true
+    }
+    const events: [string, EventListener][] = [
+      ['timeupdate', this.notify],
+      ['durationchange', this.notify],
+      ['play', this.notify],
+      ['ratechange', this.notify],
+      ['volumechange', this.notify],
+      ['playing', this.audible],
+      ['seeked', this.audible],
+      ['waiting', this.buffering],
+      ['seeking', this.buffering],
+      ['pause', this.paused],
+      ['ended', this.ended],
+      ['error', this.failed],
+    ]
+    if (this.diagnosticSink)
+      for (const event of this.diagnosticEvents)
+        events.push([event, this.mediaDiagnostic])
+    for (const [event, handler] of events) {
+      if (bind) audio.addEventListener(event, handler)
+      else audio.removeEventListener(event, handler)
     }
   }
   // Snapshots use cached signal measurements; never resume, reload or reconnect.
@@ -203,6 +230,7 @@ export class LocalPlayback {
       revision: this.revision,
       sourceRevision: this.sourceRevision,
       audioId: this.audioId,
+      outputRecovery: this.recoveryStatus(),
       track: this.track
         ? {
             hash: this.track.hash,
@@ -296,10 +324,11 @@ export class LocalPlayback {
     }
     this.diagnostic(`media:${event.type}`)
   }
-  private canSampleSignal() {
+  private canMonitorOutput() {
     return (
       !this.disposed &&
-      !!this.signalProbe?.available &&
+      !this.recovery &&
+      !!this.track &&
       this.output?.state === 'running' &&
       this.observedAudioSession?.state !== 'interrupted' &&
       !this.audio.paused &&
@@ -317,9 +346,10 @@ export class LocalPlayback {
     if (this.signalTimer) clearTimeout(this.signalTimer)
     this.signalTimer = null
     this.signalProbe?.reset()
+    this.outputClock.reset()
   }
   private syncSignalSampling = () => {
-    if (!this.canSampleSignal()) {
+    if (!this.canMonitorOutput()) {
       this.stopSignalSampling()
       return
     }
@@ -327,11 +357,23 @@ export class LocalPlayback {
     this.signalTimer = setTimeout(() => {
       this.signalTimer = null
       this.sampleSignal('interval')
+      if (this.canMonitorOutput()) {
+        const stall = this.outputClock.observe({
+          at: performance.now(),
+          mediaTime: this.audio.currentTime,
+          contextTime: this.output!.currentTime,
+        })
+        if (stall) {
+          this.diagnostic('output-stall-detected', stall)
+          void this.recover('automatic')
+          return
+        }
+      }
       this.syncSignalSampling()
     }, SIGNAL_INTERVAL_MS)
   }
   private sampleSignal(reason: 'interval' | 'user-report') {
-    if (!this.canSampleSignal()) return
+    if (!this.canMonitorOutput() || !this.signalProbe?.available) return
     const reading = this.signalProbe!.sample({
       at: performance.now(),
       sourceRevision: this.sourceRevision,
@@ -351,11 +393,19 @@ export class LocalPlayback {
     this.sampleSignal('user-report')
     return this.diagnosticSnapshot()
   }
-  private signalVisibility = () => this.syncSignalSampling()
-  private signalPageHidden = () => this.stopSignalSampling()
+  private signalVisibility = () => {
+    if (document.visibilityState === 'hidden') this.signalPageHidden()
+    else this.syncSignalSampling()
+  }
+  private signalPageHidden = () => {
+    this.stopSignalSampling()
+    this.pauseRecovery('page-hidden')
+  }
   private audioSessionChanged = () => {
     this.diagnostic('audio-session-state')
-    this.signalProbe?.reset()
+    this.stopSignalSampling()
+    if (this.observedAudioSession?.state === 'interrupted')
+      this.pauseRecovery('audio-interrupted')
     this.syncSignalSampling()
   }
   get track() {
@@ -369,17 +419,20 @@ export class LocalPlayback {
   }
   get position() {
     return (
+      this.recovery?.position ??
       this.pendingSeek?.seconds ??
       (Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0)
     )
   }
   get duration() {
     return (
+      this.recovery?.duration ??
       this.pendingSeek?.duration ??
       (Number.isFinite(this.audio.duration) ? this.audio.duration : 0)
     )
   }
   get playing() {
+    if (this.recovery) return !!this.recovery.controller
     return this.pendingSeek?.resume ?? !this.audio.paused
   }
   private resetMediaPosition(
@@ -482,6 +535,7 @@ export class LocalPlayback {
   }
   private audible = () => {
     if (
+      !this.recovery &&
       !this.audio.paused &&
       this.audio.readyState >= 2 &&
       (!this.output || this.output.state === 'running')
@@ -500,7 +554,7 @@ export class LocalPlayback {
     this.notify()
   }
   private failed = () => {
-    if (!this.track || !this.audio.error) return
+    if (this.recovery || !this.track || !this.audio.error) return
     this.stop(false)
     this.error =
       '音源を再生できません。保存し直すか、別の音源を選択してください。'
@@ -508,6 +562,10 @@ export class LocalPlayback {
   }
   // Create/resume during the original button gesture, before reading IndexedDB.
   // Web Audio also supplies volume/fade on iOS, where audio.volume is ignored.
+  prepareSelectionOutput() {
+    if (this.recovery) this.stop(false)
+    return this.prepareOutput()
+  }
   prepareOutput() {
     this.diagnostic('output-prepare')
     // Web Audio defaults to ambient audio. Declare music playback where the
@@ -568,16 +626,189 @@ export class LocalPlayback {
   }
   private outputStateChanged = () => {
     this.diagnostic('output-state')
+    if (String(this.output?.state) === 'interrupted')
+      this.pauseRecovery('audio-interrupted')
     if (this.output?.state === 'running') this.audible()
     else this.buffering()
   }
+  recoveryStatus = () =>
+    this.recovery ? (this.recovery.controller ? 'repairing' : 'manual') : null
+
+  recoverOutput = () => {
+    if (this.recoveryStatus() === 'manual') void this.recover('manual')
+  }
+
+  private pauseRecovery(reason: string) {
+    if (!this.recovery?.controller) return
+    this.recovery.controller.abort()
+    this.recovery.controller = null
+    this.audio.pause()
+    this.diagnostic('output-recovery-cancelled', { reason })
+    this.notify()
+  }
+
+  private async recover(trigger: 'automatic' | 'manual') {
+    if (!this.track || !this.url || this.recovery?.controller || this.disposed)
+      return
+    const recovery = this.recovery ?? {
+      position: this.position,
+      duration: this.duration,
+      controller: null,
+      fadeCompleted: false,
+    }
+    this.recovery = recovery
+    ++this.revision
+    this.completion.cancel()
+    this.stopSignalSampling()
+    this.fade.pause()
+    this.applyVolume()
+    this.audio.pause()
+    if (trigger === 'automatic' && this.automaticRecoveryUsed) {
+      this.diagnostic('output-recovery-failed', {
+        trigger,
+        reason: 'automatic-limit',
+      })
+      this.notify()
+      return
+    }
+
+    if (trigger === 'automatic') this.automaticRecoveryUsed = true
+    const controller = new AbortController()
+    const { signal } = controller
+    recovery.controller = controller
+    this.diagnostic('output-recovery-start', {
+      trigger,
+      position: recovery.position,
+    })
+    this.notify()
+    let method: 'resume' | 'rebuild' =
+      trigger === 'automatic' ? 'resume' : 'rebuild'
+    try {
+      if (method === 'resume') {
+        try {
+          const output = this.output!
+          await withOutputDeadline(output.suspend(), 1400, signal)
+          signal.throwIfAborted()
+          await withOutputDeadline(output.resume(), 1400, signal)
+          signal.throwIfAborted()
+          await withOutputDeadline(this.audio.play(), 3000, signal)
+          await verifyOutputClock(output, signal)
+        } catch (error) {
+          signal.throwIfAborted()
+          this.diagnostic('output-recovery-attempt-failed', {
+            method,
+            reason: recoveryError(error),
+          })
+          method = 'rebuild'
+        }
+      }
+      if (method === 'rebuild') {
+        signal.throwIfAborted()
+        this.replaceAudio(recovery.position)
+        // Both calls start in the user's tap for manual recovery. Waiting for
+        // metadata or resume() first can lose iOS's user activation.
+        const ready = this.prepareOutput()
+        await withOutputDeadline(
+          Promise.all([ready, this.audio.play()]),
+          4500,
+          signal,
+        )
+        signal.throwIfAborted()
+        if (!this.output)
+          throw new DOMException(
+            'AudioContext unavailable',
+            'NotSupportedError',
+          )
+        await verifyOutputClock(this.output, signal)
+      }
+      signal.throwIfAborted()
+      if (
+        this.audio.seeking ||
+        this.audio.error ||
+        this.audio.readyState < 2 ||
+        (this.audio.paused && !this.audio.ended) ||
+        this.audio.currentTime < recovery.position - 0.15
+      )
+        throw new DOMException(
+          'Could not restore playback position',
+          'PositionError',
+        )
+
+      this.recovery = null
+      this.error = null
+      this.completion.arm()
+      this.applyVolume()
+      this.diagnostic('output-recovery-succeeded', {
+        trigger,
+        method,
+        position: this.audio.currentTime,
+      })
+      if (this.audio.ended || recovery.fadeCompleted) this.finishPlayback()
+      else this.audible()
+    } catch (error) {
+      if (signal.aborted) return
+      controller.abort()
+      recovery.controller = null
+      this.audio.pause()
+      this.diagnostic('output-recovery-failed', {
+        trigger,
+        method,
+        reason: recoveryError(error),
+      })
+      this.notify()
+    }
+  }
+
+  private replaceAudio(position: number) {
+    const previous = this.audio
+    const speed = previous.defaultPlaybackRate
+    const audio = new Audio()
+    audio.hidden = previous.hidden
+    this.bindAudio(previous, false)
+    previous.pause()
+    previous.removeAttribute('src')
+    previous.load()
+    this.releaseOutput('replace-audio')
+    previous.replaceWith?.(audio)
+    this.media = audio
+    this.audioId = `audio-${++diagnosticSequence}`
+    ++this.sourceRevision
+    this.bindAudio(audio, true)
+    audio.defaultPlaybackRate = speed
+    audio.playbackRate = speed
+    this.applyVolume()
+    if (this.url) {
+      audio.src = this.url
+      audio.load()
+      // Before metadata, setting currentTime sets the default start position.
+      audio.currentTime = position
+    }
+  }
+
+  private releaseOutput(reason: 'dispose' | 'replace-audio') {
+    const output = this.output
+    if (!output) return
+    output.removeEventListener('statechange', this.outputStateChanged)
+    this.signalProbe?.dispose()
+    this.signalProbe = null
+    this.source?.disconnect?.()
+    this.gain?.disconnect?.()
+    this.source = null
+    this.gain = null
+    this.diagnostic('output-graph-disconnected', { reason })
+    this.output = null
+    this.outputId = null
+    void output.close().catch(() => {})
+  }
   private applyVolume() {
-    const value = Math.max(0, Math.min(1, this.volume * this.fade.gain))
+    const value = this.recovery
+      ? 0
+      : Math.max(0, Math.min(1, this.volume * this.fade.gain))
     if (this.gain) {
       this.audio.volume = 1
       this.gain.gain.value = value
     } else this.audio.volume = value
-    this.audio.muted = this.muted
+    this.audio.muted = this.muted || (!!this.recovery && !this.gain)
   }
   private adjacent(direction: -1 | 1, automatic = false): Selection | null {
     const current = this.selection
@@ -721,7 +952,7 @@ export class LocalPlayback {
   }
   private finishPlayback() {
     this.diagnostic('completion-request')
-    if (this.fade.settling) return
+    if (this.recovery || this.fade.settling) return
     if (!this.completion.finish()) return
     const current = this.selection
     if (!current) return
@@ -764,7 +995,11 @@ export class LocalPlayback {
     this.audio.pause()
     this.fade.cancel()
     this.restart = true
-    if (resetSource) void this.resetMediaPosition(0, false, duration)
+    if (this.recovery) {
+      this.pauseRecovery('stop-or-selection')
+      this.recovery = null
+      if (!this.disposed) this.replaceAudio(0)
+    } else if (resetSource) void this.resetMediaPosition(0, false, duration)
     else if (this.audio.src) this.audio.currentTime = 0
     this.notify()
   }
@@ -844,7 +1079,10 @@ export class LocalPlayback {
           ? command.value
           : { ...this.settings, mode: command.value },
       )
-      if (!this.settings.fadeOutEnabled) this.fade.cancel()
+      if (!this.settings.fadeOutEnabled) {
+        if (this.recovery) this.recovery.fadeCompleted = false
+        this.fade.cancel()
+      }
     } else if (command.type === 'speed' || command.type === 'adjustSpeed') {
       const speed = normalizeSpeed(
         command.type === 'speed'
@@ -863,7 +1101,10 @@ export class LocalPlayback {
     else {
       if (!this.track) throw new Error('保存済みの曲を選択してください。')
       if (command.type === 'toggle') {
-        if (this.countdown.pending) {
+        if (this.recovery) {
+          if (this.recovery.controller) this.pauseRecovery('pause')
+          else await this.recover('manual')
+        } else if (this.countdown.pending) {
           ++this.revision
           this.countdown.cancel()
         } else if (!this.playing) {
@@ -890,7 +1131,10 @@ export class LocalPlayback {
             ? command.seconds
             : this.position + command.direction * SEEK_STEP_SECONDS
         const target = Math.max(0, Math.min(this.duration, seconds))
-        if (this.reloadOnSeek && this.output) {
+        if (this.recovery) {
+          this.pauseRecovery('seek')
+          this.recovery.position = target
+        } else if (this.reloadOnSeek && this.output) {
           const resume = this.playing
           const revision = ++this.revision
           const output = resume ? this.prepareOutput() : Promise.resolve()
@@ -938,10 +1182,9 @@ export class LocalPlayback {
   dispose() {
     if (this.disposed) return
     this.diagnostic('dispose')
-    this.clear()
     this.disposed = true
+    this.clear()
     this.stopSignalSampling()
-    this.signalProbe?.dispose()
     if (typeof document !== 'undefined')
       document.removeEventListener('visibilitychange', this.signalVisibility)
     if (typeof window !== 'undefined') {
@@ -952,29 +1195,12 @@ export class LocalPlayback {
       'statechange',
       this.audioSessionChanged,
     )
-    this.output?.removeEventListener('statechange', this.outputStateChanged)
-    // Disconnect the graph only at disposal, never as an attempted recovery.
-    this.source?.disconnect?.()
-    this.gain?.disconnect?.()
-    this.diagnostic('output-graph-disconnected', { reason: 'dispose' })
-    for (const event of [
-      'timeupdate',
-      'durationchange',
-      'play',
-      'ratechange',
-      'volumechange',
-    ])
-      this.audio.removeEventListener(event, this.notify)
-    this.audio.removeEventListener('playing', this.audible)
-    this.audio.removeEventListener('seeked', this.audible)
-    this.audio.removeEventListener('waiting', this.buffering)
-    this.audio.removeEventListener('seeking', this.buffering)
-    this.audio.removeEventListener('pause', this.paused)
-    this.audio.removeEventListener('ended', this.ended)
-    this.audio.removeEventListener('error', this.failed)
-    for (const event of this.diagnosticEvents)
-      this.audio.removeEventListener(event, this.mediaDiagnostic)
-    void this.output?.close().catch(() => {})
+    this.bindAudio(this.audio, false)
+    this.releaseOutput('dispose')
     this.listeners.clear()
   }
+}
+
+function recoveryError(error: unknown) {
+  return error instanceof Error ? error.name : 'unknown'
 }

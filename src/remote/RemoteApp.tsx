@@ -103,6 +103,7 @@ export interface RemoteHeaderContext {
 export function RemoteApp({
   client,
   toolbar,
+  playbackNotice,
   header,
   renderSidebar,
   desktopLayout = false,
@@ -127,6 +128,7 @@ export function RemoteApp({
 }: {
   client?: MusicClient
   toolbar?: ReactNode
+  playbackNotice?: ReactNode
   header?: ReactNode | ((context: RemoteHeaderContext) => ReactNode)
   renderSidebar?: (navigation: ReactNode) => ReactNode
   desktopLayout?: boolean
@@ -1880,6 +1882,7 @@ export function RemoteApp({
                   aria-label="再生操作"
                   aria-disabled={(!compactPlayer && pending) || undefined}
                 >
+                  {(!compactPlayer || !playerExpanded) && playbackNotice}
                   {compactPlayer ? (
                     <>
                       <div className="remote-compact-timeline">
@@ -2050,6 +2053,7 @@ export function RemoteApp({
                       aria-label="再生操作"
                       aria-disabled={pending || undefined}
                     >
+                      {playbackNotice}
                       {playbackControls}
                     </div>
                   </PlayerDetails>

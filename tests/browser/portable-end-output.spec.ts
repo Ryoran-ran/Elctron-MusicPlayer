@@ -16,7 +16,7 @@ declare global {
   }
 }
 
-async function preparePage(page: Page, seconds = 1.2) {
+async function preparePage(page: Page, seconds = 1.2, changeToneAt?: number) {
   const bundle = await build({
     entryPoints: ['portable/src/providers/local.ts'],
     bundle: true,
@@ -27,102 +27,173 @@ async function preparePage(page: Page, seconds = 1.2) {
   })
   await page.setContent('<button id="A">A</button><button id="B">B</button>')
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
-  await page.evaluate((seconds) => {
-    // Measure the application's post-gain samples while routing the whole
-    // test graph through a silent sink, so generated tones are not audible.
-    const NativeOutput = AudioContext
-    class TestOutput extends NativeOutput {
-      private monitor: AnalyserNode
-      constructor() {
-        super()
-        const mute = super.createGain()
-        mute.gain.value = 0
-        mute.connect(this.destination)
-        Object.defineProperty(this, 'destination', { value: mute })
-        this.monitor = this.createAnalyser()
-        this.monitor.fftSize = 2048
-        this.monitor.smoothingTimeConstant = 0
-        this.monitor.connect(mute)
-        window.endOutput.analyser = this.monitor
-        window.endOutput.context = this
+  await page.evaluate(
+    ({ seconds, changeToneAt }) => {
+      // Measure the application's post-gain samples while routing the whole
+      // test graph through a silent sink, so generated tones are not audible.
+      const NativeOutput = AudioContext
+      class TestOutput extends NativeOutput {
+        private monitor: AnalyserNode
+        constructor() {
+          super()
+          const mute = super.createGain()
+          mute.gain.value = 0
+          mute.connect(this.destination)
+          Object.defineProperty(this, 'destination', { value: mute })
+          this.monitor = this.createAnalyser()
+          this.monitor.fftSize = 2048
+          this.monitor.smoothingTimeConstant = 0
+          this.monitor.connect(mute)
+          window.endOutput.analyser = this.monitor
+          window.endOutput.context = this
+        }
+        createGain() {
+          const gain = super.createGain()
+          gain.connect(this.monitor)
+          return gain
+        }
       }
-      createGain() {
-        const gain = super.createGain()
-        gain.connect(this.monitor)
-        return gain
-      }
-    }
-    window.AudioContext = TestOutput
-    const blobs = new Map<string, Blob>()
-    for (const [name, frequency] of [
-      ['A', 330],
-      ['B', 990],
-    ] as const) {
-      const rate = 48000,
-        samples = rate * seconds
-      const bytes = new ArrayBuffer(44 + samples * 2)
-      const view = new DataView(bytes)
-      const text = (offset: number, value: string) =>
-        [...value].forEach((letter, i) =>
-          view.setUint8(offset + i, letter.charCodeAt(0)),
-        )
-      text(0, 'RIFF')
-      view.setUint32(4, bytes.byteLength - 8, true)
-      text(8, 'WAVEfmt ')
-      view.setUint32(16, 16, true)
-      view.setUint16(20, 1, true)
-      view.setUint16(22, 1, true)
-      view.setUint32(24, rate, true)
-      view.setUint32(28, rate * 2, true)
-      view.setUint16(32, 2, true)
-      view.setUint16(34, 16, true)
-      text(36, 'data')
-      view.setUint32(40, samples * 2, true)
-      for (let i = 0; i < samples; i++)
-        view.setInt16(
-          44 + i * 2,
-          Math.sin((2 * Math.PI * frequency * i) / rate) * 16000,
-          true,
-        )
-      blobs.set(name, new Blob([bytes], { type: 'audio/wav' }))
-    }
-    const player = new window.EndOutputModule.LocalPlayback(
-      async (hash) => blobs.get(hash)!,
-      (event) => {
-        window.endOutput.records.push(event)
-      },
-    )
-    window.endOutput = {
-      player,
-      ends: 0,
-      records: [],
-      error: null,
-    }
-    player.audio.addEventListener('ended', () => window.endOutput.ends++)
-    for (const name of ['A', 'B']) {
-      document.getElementById(name)!.onclick = () => {
-        void player
-          .select(
-            {
-              key: name,
-              hash: name,
-              title: name,
-              album: 'test',
-              bytes: blobs.get(name)!.size,
-              mime: 'audio/wav',
-              savedAt: '',
-            },
-            undefined,
-            null,
+      window.AudioContext = TestOutput
+      const blobs = new Map<string, Blob>()
+      for (const [name, frequency] of [
+        ['A', 330],
+        ['B', 990],
+      ] as const) {
+        const rate = 48000,
+          samples = rate * seconds
+        const bytes = new ArrayBuffer(44 + samples * 2)
+        const view = new DataView(bytes)
+        const text = (offset: number, value: string) =>
+          [...value].forEach((letter, i) =>
+            view.setUint8(offset + i, letter.charCodeAt(0)),
+          )
+        text(0, 'RIFF')
+        view.setUint32(4, bytes.byteLength - 8, true)
+        text(8, 'WAVEfmt ')
+        view.setUint32(16, 16, true)
+        view.setUint16(20, 1, true)
+        view.setUint16(22, 1, true)
+        view.setUint32(24, rate, true)
+        view.setUint32(28, rate * 2, true)
+        view.setUint16(32, 2, true)
+        view.setUint16(34, 16, true)
+        text(36, 'data')
+        view.setUint32(40, samples * 2, true)
+        for (let i = 0; i < samples; i++)
+          view.setInt16(
+            44 + i * 2,
+            Math.sin(
+              (2 *
+                Math.PI *
+                (changeToneAt && i / rate >= changeToneAt ? 660 : frequency) *
+                i) /
+                rate,
+            ) * 16000,
             true,
           )
-          .catch((error) => {
-            window.endOutput.error = String(error)
-          })
+        blobs.set(name, new Blob([bytes], { type: 'audio/wav' }))
       }
-    }
-  }, seconds)
+      const player = new window.EndOutputModule.LocalPlayback(
+        async (hash) => blobs.get(hash)!,
+        (event) => {
+          window.endOutput.records.push(event)
+        },
+      )
+      window.endOutput = {
+        player,
+        ends: 0,
+        records: [],
+        error: null,
+      }
+      player.audio.addEventListener('ended', () => window.endOutput.ends++)
+      for (const name of ['A', 'B']) {
+        document.getElementById(name)!.onclick = () => {
+          void player
+            .select(
+              {
+                key: name,
+                hash: name,
+                title: name,
+                album: 'test',
+                bytes: blobs.get(name)!.size,
+                mime: 'audio/wav',
+                savedAt: '',
+              },
+              undefined,
+              null,
+              true,
+            )
+            .catch((error) => {
+              window.endOutput.error = String(error)
+            })
+        }
+      }
+    },
+    { seconds, changeToneAt },
+  )
 }
+
+test('WebKit recreates a frozen output and emits the actual audio at the recovered position', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 20, 4)
+    await page.locator('#A').click()
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.endOutput.player.audio.currentTime),
+      )
+      .toBeGreaterThan(0.2)
+    const original = await page.evaluateHandle(
+      () => window.endOutput.player.audio,
+    )
+    await page.evaluate(() => {
+      Object.defineProperty(window.endOutput.context!, 'currentTime', {
+        value: 1011.48,
+      })
+    })
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            window.endOutput.records.includes('output-recovery-succeeded'),
+          ),
+        { timeout: 12000 },
+      )
+      .toBe(true)
+    expect(
+      await original.evaluate(
+        (audio) => audio.paused && !audio.hasAttribute('src'),
+      ),
+    ).toBe(true)
+    const state = await page.evaluate(() => {
+      const { player, analyser, context, records } = window.endOutput
+      const bins = new Float32Array(analyser!.frequencyBinCount)
+      analyser!.getFloatFrequencyData(bins)
+      let peak = 1
+      for (let index = 2; index < bins.length; index++)
+        if (bins[index] > bins[peak]) peak = index
+      return {
+        track: player.track?.key,
+        position: player.position,
+        frequency: (peak * context!.sampleRate) / analyser!.fftSize,
+        level: bins[peak],
+        connections: records.filter(
+          (event) => event === 'output-graph-connected',
+        ).length,
+      }
+    })
+    expect(state.track).toBe('A')
+    expect(state.position).toBeGreaterThan(4)
+    expect(state.position).toBeLessThan(12)
+    expect(Math.abs(state.frequency - 660)).toBeLessThan(40)
+    expect(state.level).toBeGreaterThan(-50)
+    expect(state.connections).toBe(2)
+    await page.evaluate(() => window.endOutput.player.dispose())
+  } finally {
+    await browser.close()
+  }
+})
 
 test('WebKit outputs decoded audio after repeated natural ends and selection of a different Blob with fade disabled', async () => {
   const browser = await webkit.launch()

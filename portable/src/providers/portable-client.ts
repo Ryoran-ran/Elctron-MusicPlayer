@@ -442,7 +442,7 @@ export class PortableClient implements MusicClient {
           playlistSource !== 'device' ||
           collectionRevision === this.collectionRevision)
       // Unlock output before the settings write yields out of the tap gesture.
-      if (autoplay) await this.local.playback.prepareOutput()
+      if (autoplay) await this.local.playback.prepareSelectionOutput()
       if (!unchanged()) return
       // Lists play in their displayed order, skipping tracks not saved locally.
       await this.local.command({ type: 'mode', value: 'continuous' })

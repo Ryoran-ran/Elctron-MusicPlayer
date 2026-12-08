@@ -85,6 +85,10 @@ function App() {
   useSyncExternalStore(client.subscribe, client.snapshot)
   const state = useSyncExternalStore(remote.subscribe, remote.snapshot)
   const localState = useSyncExternalStore(local.subscribe, local.snapshot)
+  const outputRecovery = useSyncExternalStore(
+    playback.subscribe,
+    playback.recoveryStatus,
+  )
   const [mode, setMode] = useState<Target>('local')
   const [switchTo, setSwitchTo] = useState<Target | null>(null)
   const [tracks, setTracks] = useState<SavedTrack[]>([])
@@ -834,6 +838,21 @@ function App() {
       <RemoteApp
         client={client}
         toolbar={toolbar}
+        playbackNotice={
+          mode === 'local' &&
+          outputRecovery && (
+            <div className="portable-output-recovery">
+              <span role="status">
+                {outputRecovery === 'repairing'
+                  ? '音声出力を復旧しています…'
+                  : '音声出力が止まりました。'}
+              </span>
+              {outputRecovery === 'manual' && (
+                <button onClick={playback.recoverOutput}>音声出力を復旧</button>
+              )}
+            </div>
+          )
+        }
         header={header}
         desktopLayout={desktop}
         compactPlayer={!desktop}

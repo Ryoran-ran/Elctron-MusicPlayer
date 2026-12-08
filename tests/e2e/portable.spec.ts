@@ -3947,6 +3947,76 @@ async function finishAudio(page: Page) {
   })
 }
 
+test('the detailed player can recover audio after the automatic attempt requires a tap', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-recovery-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await storage(page)
+    await page
+      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+      .setInputFiles({
+        name: 'Recovery.wav',
+        mimeType: 'audio/wav',
+        buffer: silence(),
+      })
+    await expect.poll(async () => (await counts(page)).tracks).toBe(1)
+    await closeMenu(page)
+    await page.evaluate(() => {
+      const NativeContext = AudioContext
+      let count = 0
+      window.AudioContext = class extends NativeContext {
+        private readonly index = ++count
+        constructor() {
+          super()
+          if (this.index === 1)
+            Object.defineProperty(this, 'currentTime', { value: 1011.48 })
+          if (this.index === 2)
+            Object.defineProperty(this, 'state', { value: 'suspended' })
+        }
+        resume() {
+          return this.index === 2
+            ? Promise.reject(
+                new DOMException('Tap required', 'NotAllowedError'),
+              )
+            : super.resume()
+        }
+      }
+    })
+    await page
+      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
+      .click()
+    await trackTitle(page, 'Recovery').click()
+    const details = await openPlayer(page)
+    const restore = details.getByRole('button', {
+      name: '音声出力を復旧',
+      exact: true,
+    })
+    await expect(restore).toBeVisible({ timeout: 13000 })
+    await expect.poll(() => paused(page)).toBe(true)
+    await restore.click()
+    await expect(restore).not.toBeVisible()
+    await expect(
+      details.getByText('音声出力を復旧しています…'),
+    ).not.toBeVisible()
+    await expect.poll(() => paused(page)).toBe(false)
+    await expect(page.locator('audio')).toHaveCount(1)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBeGreaterThan(4)
+    await expect(
+      details.getByRole('heading', { name: 'Recovery', exact: true }),
+    ).toBeVisible()
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('local diagnostics mark incidents without interrupting playback and export prior sessions after restart while offline', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-diagnostics-'))
   const host = await server()
