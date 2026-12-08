@@ -133,6 +133,56 @@ async function preparePage(page: Page, seconds = 1.2, changeToneAt?: number) {
   )
 }
 
+test('local mute silences the Web Audio output even when the media element ignores mute', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 20)
+    await page.evaluate(() => {
+      // Model a media element whose mute property has no effect on the audio
+      // delivered to MediaElementAudioSourceNode.
+      Object.defineProperty(window.endOutput.player.audio, 'muted', {
+        get: () => false,
+        set: () => {},
+      })
+    })
+    await page.locator('#A').click()
+    await page.evaluate(() =>
+      window.endOutput.player.command({ type: 'volume', value: 0.4 }),
+    )
+    const reading = () =>
+      page.evaluate(() => {
+        const state = window.endOutput.player.incidentSnapshot()
+        return 'signal' in state ? state.signal?.lastPlaying : null
+      })
+    const level = async () => (await reading())?.output.rms ?? -1
+    await expect.poll(level).toBeGreaterThan(0.05)
+    const before = (await reading())!
+    await page.evaluate(() =>
+      window.endOutput.player.command({ type: 'muted', value: true }),
+    )
+    await expect.poll(level).toBe(0)
+    await expect
+      .poll(async () => (await reading())?.mediaTime)
+      .toBeGreaterThan(before.mediaTime)
+    const muted = (await reading())!
+    expect(muted.input.rms).toBeGreaterThan(0.05)
+    expect(muted.volume).toBe(0.4)
+    expect(muted.muted).toBe(true)
+    await page.evaluate(() =>
+      window.endOutput.player.command({ type: 'muted', value: false }),
+    )
+    await expect.poll(level).toBeGreaterThan(0.05)
+    const restored = (await reading())!
+    expect(restored.output.rms / restored.input.rms).toBeCloseTo(0.4, 1)
+    expect(restored.mediaTime).toBeGreaterThanOrEqual(muted.mediaTime)
+    expect(restored.sourceRevision).toBe(before.sourceRevision)
+    await page.evaluate(() => window.endOutput.player.dispose())
+  } finally {
+    await browser.close()
+  }
+})
+
 test('WebKit recreates a frozen output and emits the actual audio at the recovered position', async () => {
   const browser = await webkit.launch()
   try {

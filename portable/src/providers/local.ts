@@ -806,7 +806,8 @@ export class LocalPlayback {
       : Math.max(0, Math.min(1, this.volume * this.fade.gain))
     if (this.gain) {
       this.audio.volume = 1
-      this.gain.gain.value = value
+      // Apply mute on the output path even if the media element's mute is ignored.
+      this.gain.gain.value = this.muted ? 0 : value
     } else this.audio.volume = value
     this.audio.muted = this.muted || (!!this.recovery && !this.gain)
   }
