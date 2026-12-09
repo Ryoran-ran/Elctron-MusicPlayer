@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { FileAudio, FolderOpen } from 'lucide-react'
 import { editAlbum } from './storage/album-edits'
 import { importFile } from './storage/library'
 import { preparePortableCover } from './PortableLibraryDialog'
@@ -24,20 +25,28 @@ const titleOrder = new Intl.Collator('ja', { numeric: true })
 
 export function PortableAudioImport({
   album,
+  inboxTitle = '端末から取り込み',
   disabled,
   run,
   onComplete,
 }: {
   album?: AlbumTarget
+  inboxTitle?: string
   disabled: boolean
   run: (save: () => Promise<void>) => Promise<void>
   onComplete: (message: string) => void
 }) {
   const [groups, setGroups] = useState<ImportGroup[]>([])
+  const [folderSelected, setFolderSelected] = useState(false)
+  const [destination, setDestination] = useState<'inbox' | 'album'>('inbox')
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
+  const filesInput = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
   const operation = useRef<AbortController | null>(null)
   const canPickFolder = 'webkitdirectory' in HTMLInputElement.prototype
+  const createAlbum = !album && (folderSelected || destination === 'album')
+  const total = groups.reduce((sum, group) => sum + group.files.length, 0)
   useEffect(() => () => operation.current?.abort(), [])
 
   function choose(files: FileList | null, folder: boolean) {
@@ -75,6 +84,8 @@ export function PortableAudioImport({
       group.files.push(file)
     }
     if (!next.size) setError('MP3・M4A・WAVの音源が見つかりませんでした。')
+    setFolderSelected(folder)
+    setDestination('inbox')
     setGroups(
       [...next].map(([path, group]) => ({ ...group, cover: covers.get(path) })),
     )
@@ -82,11 +93,16 @@ export function PortableAudioImport({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (disabled || !groups.length || operation.current) return
+    if (
+      disabled ||
+      !groups.length ||
+      operation.current ||
+      (createAlbum && groups.some((group) => !group.title.trim()))
+    )
+      return
     const controller = new AbortController()
     operation.current = controller
     setError('')
-    const total = groups.reduce((sum, group) => sum + group.files.length, 0)
     let processed = 0
     let stored = 0
     const failures: string[] = []
@@ -105,11 +121,13 @@ export function PortableAudioImport({
             try {
               await importFile(
                 file,
-                {
-                  key: group.key,
-                  title,
-                  trackNumber: Math.min(9999, nextNumber),
-                },
+                album || createAlbum
+                  ? {
+                      key: group.key,
+                      title,
+                      trackNumber: Math.min(9999, nextNumber),
+                    }
+                  : undefined,
                 controller.signal,
               )
               nextNumber++
@@ -121,7 +139,7 @@ export function PortableAudioImport({
             }
             processed++
           }
-          if (hasSaved && !album) {
+          if (hasSaved && createAlbum) {
             let cover: Blob | undefined
             if (group.cover && !controller.signal.aborted) {
               try {
@@ -171,37 +189,75 @@ export function PortableAudioImport({
       onSubmit={(event) => void submit(event)}
     >
       <fieldset disabled={disabled}>
-        {!album && canPickFolder && (
-          <label>
-            フォルダを選択
-            <input
-              type="file"
-              multiple
-              ref={(input) => {
-                input?.setAttribute('webkitdirectory', '')
-              }}
-              onChange={(event) => {
-                choose(event.currentTarget.files, true)
-                event.currentTarget.value = ''
-              }}
-            />
-          </label>
-        )}
-        <label>
-          {album ? '追加する音源ファイル' : '複数の音源ファイルを選択'}
+        <div className="portable-import-pickers">
+          <button
+            type="button"
+            className="remote-primary"
+            onClick={() => filesInput.current?.click()}
+          >
+            <FileAudio size={18} aria-hidden="true" />
+            ファイルを選ぶ
+          </button>
           <input
+            ref={filesInput}
             type="file"
             accept=".mp3,.m4a,.wav"
             multiple
+            hidden
             onChange={(event) => {
               choose(event.currentTarget.files, false)
               event.currentTarget.value = ''
             }}
           />
-        </label>
-        {groups.map((group, index) => (
-          <div className="portable-import-group" key={group.key}>
-            {!album && (
+          {!album && canPickFolder && (
+            <>
+              <button
+                type="button"
+                onClick={() => folderInput.current?.click()}
+              >
+                <FolderOpen size={18} aria-hidden="true" />
+                フォルダを選ぶ
+              </button>
+              <input
+                type="file"
+                multiple
+                hidden
+                ref={(input) => {
+                  folderInput.current = input
+                  input?.setAttribute('webkitdirectory', '')
+                }}
+                onChange={(event) => {
+                  choose(event.currentTarget.files, true)
+                  event.currentTarget.value = ''
+                }}
+              />
+            </>
+          )}
+        </div>
+        {total > 0 && (
+          <p className="portable-import-selection" role="status">
+            {total === 1 ? groups[0].files[0].name : `${total}曲を選択中`}
+          </p>
+        )}
+        {!album && !folderSelected && total > 0 && (
+          <label className="portable-import-destination">
+            保存先
+            <select
+              value={destination}
+              onChange={(event) => {
+                setDestination(
+                  event.target.value === 'album' ? 'album' : 'inbox',
+                )
+              }}
+            >
+              <option value="inbox">{inboxTitle}</option>
+              <option value="album">新しいアルバム</option>
+            </select>
+          </label>
+        )}
+        {createAlbum &&
+          groups.map((group, index) => (
+            <div className="portable-import-group" key={group.key}>
               <label>
                 アルバム名
                 <input
@@ -219,16 +275,17 @@ export function PortableAudioImport({
                   }}
                 />
               </label>
-            )}
-            <small>{group.files.length}曲を選択中</small>
-          </div>
-        ))}
+              {groups.length > 1 && <small>{group.files.length}曲</small>}
+            </div>
+          ))}
         {!!groups.length && (
           <button
             className="remote-primary"
-            disabled={groups.some((group) => !group.title.trim())}
+            disabled={
+              createAlbum && groups.some((group) => !group.title.trim())
+            }
           >
-            {album ? '曲を追加する' : 'アルバムとして取り込む'}
+            {album ? '曲を追加する' : '取り込む'}
           </button>
         )}
       </fieldset>

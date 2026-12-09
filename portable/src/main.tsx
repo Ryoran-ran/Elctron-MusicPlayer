@@ -21,8 +21,6 @@ import {
   deleteTracks,
   forgetPair,
   getSetting,
-  importFile,
-  listTracks,
   pairs,
   setSetting,
   type SavedPair,
@@ -55,6 +53,7 @@ import {
 import { AppIcon } from '../../src/components/AppIcon'
 import { PortableDrawer } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
+import { PortableStoragePage } from './PortableStoragePage'
 import { PortableAudioImport } from './PortableAudioImport'
 import {
   PortableLibraryEditors,
@@ -78,7 +77,7 @@ import { usePlaybackShortcuts } from '../../src/features/player/usePlaybackShort
 import './portable.css'
 
 type Target = 'local' | 'remote'
-type ManagementPage = 'connection' | 'import'
+type ManagementPage = 'connection' | 'import' | 'storage'
 const message = (error: unknown) =>
   error instanceof DOMException && error.name === 'QuotaExceededError'
     ? '保存容量が不足しています。既存の音源は変更していません。'
@@ -111,7 +110,6 @@ function App() {
   )
   const [mode, setMode] = useState<Target>('local')
   const [switchTo, setSwitchTo] = useState<Target | null>(null)
-  const [tracks, setTracks] = useState<SavedTrack[]>([])
   const [registered, setRegistered] = useState<SavedPair[]>([])
   const [storedConnection] = useState(() => readConnectionPreferences())
   const [connection, setConnection] = useState(
@@ -126,7 +124,6 @@ function App() {
     launch.connection || launch.error ? 'connection' : null,
   )
   const pageReturnFocus = useRef<HTMLElement>(null)
-  const [newAlbumImport, setNewAlbumImport] = useState(false)
   const [libraryEditor, setLibraryEditor] = useState<LibraryEditor | null>(null)
   const connectionNoticeShown = useRef(false)
   const [toasts] = useState(() => new ToastStore())
@@ -251,7 +248,6 @@ function App() {
   )
   const [busy, setBusy] = useState(false)
   const [initialized, setInitialized] = useState(false)
-  const [managing, setManaging] = useState(false)
   const [download, setDownload] = useState<string | null>(null)
   const transfer = useRef<AbortController | null>(null)
   const [offlineReady, setOfflineReady] = useState(false)
@@ -279,9 +275,7 @@ function App() {
     stopLocal,
   )
   async function refresh() {
-    const [saved, registered] = await Promise.all([listTracks(), pairs()])
-    setTracks(saved)
-    setRegistered(registered)
+    setRegistered(await pairs())
     await local.reconnect()
     client.refreshAlbumPlayback()
     const estimate = await navigator.storage?.estimate?.()
@@ -678,7 +672,6 @@ function App() {
       client.setTarget(next)
       setMode(next)
       setSwitchTo(null)
-      setManaging(false)
       await setSetting('mode', next)
     })
   }
@@ -729,9 +722,12 @@ function App() {
       const subject = album
         ? `「${album.title}」の保存済み${album.count}曲`
         : `「${saved[0].title}」`
+      const original = saved.every((track) => track.metadata)
+        ? 'PCの音源は残ります。'
+        : '保存管理から削除すると復元できません。'
       if (
         !confirm(
-          `${subject}を端末内から${album ? '一括' : ''}削除しますか？PCの音源は残ります。${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
+          `${subject}を端末内から${album ? '一括' : ''}削除しますか？${original}${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
         )
       )
         return
@@ -863,7 +859,6 @@ function App() {
   }
   const closePage = () => {
     setScannerOpen(false)
-    setNewAlbumImport(false)
     setPage(null)
   }
   const connecting = state.phase === 'loading'
@@ -1374,7 +1369,37 @@ function App() {
               </PortablePage>
             )
           }
+          if (page === 'storage') {
+            return (
+              <PortableStoragePage
+                albums={localState.library?.albums}
+                local={local}
+                storage={storage}
+                disabled={busy || !!download || !initialized}
+                onPersist={() =>
+                  void action(async () => {
+                    const allowed = await navigator.storage?.persist?.()
+                    notify(
+                      allowed
+                        ? '永続保存が許可されました。'
+                        : '永続保存は許可されませんでした。',
+                      allowed ? 'success' : 'warning',
+                    )
+                    await refresh()
+                  })
+                }
+                onRemove={removeSavedTracks}
+                onClose={closePage}
+                returnFocusRef={pageReturnFocus}
+              >
+                <ToastViewport store={toasts} />
+              </PortableStoragePage>
+            )
+          }
           if (page === 'import') {
+            const inbox = localState.library?.albums.find(
+              (album) => local.albumKey(album.id) === 'files',
+            )
             return (
               <PortablePage
                 key="import"
@@ -1384,53 +1409,14 @@ function App() {
                 }}
                 returnFocusRef={pageReturnFocus}
               >
-                <section
-                  className="portable-panel"
-                  aria-label="音源ファイルを選択"
-                >
-                  <p>
-                    MP3・M4A・WAVに対応しています。1曲128 MiBまで取り込めます。
-                  </p>
-                  <label>
-                    音源ファイル
-                    <input
-                      type="file"
-                      accept=".mp3,.m4a,.wav"
-                      disabled={busy || !initialized}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0]
-                        event.target.value = ''
-                        if (file)
-                          void action(async () => {
-                            await importFile(file)
-                            await refresh()
-                            notify('音源を端末に保存しました。', 'success')
-                          })
-                      }}
-                    />
-                  </label>
-                </section>
-                <section
-                  className="portable-panel"
-                  aria-label="アルバムとして取り込む"
-                >
-                  {newAlbumImport ? (
-                    <>
-                      <h2>アルバムとして取り込む</h2>
-                      <PortableAudioImport
-                        disabled={busy || !initialized || !!download}
-                        run={saveLibrary}
-                        onComplete={(notice) => notify(notice, 'success')}
-                      />
-                    </>
-                  ) : (
-                    <button
-                      disabled={busy || !initialized || !!download}
-                      onClick={() => setNewAlbumImport(true)}
-                    >
-                      フォルダ・複数ファイルからアルバムを作成
-                    </button>
-                  )}
+                <section className="portable-panel" aria-label="取り込む音源">
+                  <p>MP3・M4A・WAV · 1曲128 MiBまで</p>
+                  <PortableAudioImport
+                    inboxTitle={inbox?.title}
+                    disabled={busy || !initialized || !!download}
+                    run={saveLibrary}
+                    onComplete={(notice) => notify(notice, 'success')}
+                  />
                 </section>
                 <ToastViewport store={toasts} />
               </PortablePage>
@@ -1469,87 +1455,14 @@ function App() {
                     <ChevronRight className="portable-menu-arrow" size={17} />
                   </button>
                   <button
-                    aria-expanded={managing}
-                    onClick={() => setManaging((value) => !value)}
+                    onClick={(event) =>
+                      openPage('storage', event.currentTarget)
+                    }
                   >
                     <HardDrive size={18} />
                     保存管理
+                    <ChevronRight className="portable-menu-arrow" size={17} />
                   </button>
-                  {managing && (
-                    <section className="portable-panel" aria-label="保存管理">
-                      <h2>保存管理</h2>
-                      <p>
-                        {tracks.length}曲を保存済み · 音源
-                        {(
-                          [
-                            ...new Map(
-                              tracks.map((track) => [track.hash, track.bytes]),
-                            ).values(),
-                          ].reduce((sum, bytes) => sum + bytes, 0) /
-                          1024 /
-                          1024
-                        ).toFixed(1)}
-                        MiB
-                      </p>
-                      <p>
-                        推定使用量：
-                        {storage.usage === undefined
-                          ? '取得不可'
-                          : `${(storage.usage / 1024 / 1024).toFixed(1)}MiB`}{' '}
-                        ／推定上限：
-                        {storage.quota === undefined
-                          ? '取得不可'
-                          : `${(storage.quota / 1024 / 1024).toFixed(0)}MiB`}
-                      </p>
-                      <p>
-                        永続保存：
-                        {storage.persistent
-                          ? '許可済み'
-                          : '未許可・ブラウザーの管理対象'}
-                      </p>
-                      <button
-                        onClick={() =>
-                          void action(async () => {
-                            const allowed = await navigator.storage?.persist?.()
-                            notify(
-                              allowed
-                                ? '永続保存が許可されました。'
-                                : '永続保存は許可されませんでした。原本はPCに残してください。',
-                              allowed ? 'success' : 'warning',
-                            )
-                            await refresh()
-                          })
-                        }
-                      >
-                        永続保存をリクエスト
-                      </button>
-                      <ul>
-                        {tracks.map((track) => {
-                          const id = local.savedTrackId(track.key)
-                          const displayed =
-                            (id && local.savedTrack(id)) || track
-                          return (
-                            <li key={track.key}>
-                              <span>
-                                {displayed.title}
-                                <small>
-                                  {displayed.album}
-                                  {track.deletedAt && ' · 削除した曲'}
-                                </small>
-                              </span>
-                              <button
-                                aria-label={`${displayed.title}を端末から削除`}
-                                disabled={busy || !!download}
-                                onClick={() => removeSavedTracks([track])}
-                              >
-                                端末から削除
-                              </button>
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    </section>
-                  )}
 
                   <button
                     aria-label="再生設定"

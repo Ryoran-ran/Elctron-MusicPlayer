@@ -1299,6 +1299,41 @@
   margin-top: 10px;
 }
 
+.portable-import-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.portable-import-pickers button {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.portable-import-pickers input[hidden] {
+  display: none;
+}
+
+.portable-batch-import .portable-import-selection {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.portable-batch-import .portable-import-destination {
+  display: grid;
+  gap: 6px;
+  margin-block: 4px;
+}
+
+.portable-import-destination select {
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+
 .portable-batch-import .portable-import-group,
 .portable-batch-import .portable-import-progress {
   padding: 10px 0;
@@ -1474,4 +1509,124 @@
   .album-editor .button.primary {
     color: #1f1831;
   }
+}
+
+.portable-storage-summary > p:first-of-type,
+.portable-storage-persistence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.portable-storage-summary > p:first-of-type {
+  font-size: 14px;
+}
+
+.portable-storage-summary > p:first-of-type span {
+  color: var(--muted);
+}
+
+.portable-storage-persistence {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 12px;
+}
+
+.portable-storage-persistence p {
+  margin: 0;
+}
+
+.portable-storage-persistence button,
+.portable-storage-tracks button {
+  font-size: 13px;
+}
+
+.portable-storage-folders {
+  margin-top: 20px;
+}
+
+.portable-storage-folders ul {
+  list-style: none;
+  margin-top: 8px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.portable-storage-folders li > button,
+.portable-storage-album-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.portable-storage-folders li > button {
+  width: 100%;
+  min-height: 62px;
+  padding: 8px 12px;
+}
+
+.portable-storage-folders .remote-cover,
+.portable-storage-album-heading .remote-cover,
+.portable-storage-folder-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 8px;
+}
+
+.portable-storage-folder-icon {
+  display: grid;
+  place-items: center;
+  background: #8871b419;
+  color: var(--accent);
+}
+
+.portable-storage-folder-label,
+.portable-storage-album-heading > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.portable-storage-folder-label small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.portable-storage-album-heading > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.portable-storage-album-heading p {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.portable-storage-tracks ul {
+  margin: 0;
+  padding: 0;
+}
+
+.portable-storage-tracks li button {
+  flex-shrink: 0;
+  padding-inline: 10px;
+}
+
+.portable-storage-remove-album {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: #a43e54;
+}
+
+.portable-storage-empty {
+  color: var(--muted);
+  padding: 16px;
 }

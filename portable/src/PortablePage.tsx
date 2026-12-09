@@ -5,11 +5,13 @@ import { ArrowLeft } from 'lucide-react'
 export function PortablePage({
   title,
   onClose,
+  backLabel = 'ライブラリに戻る',
   returnFocusRef,
   children,
 }: {
   title: string
   onClose: () => void
+  backLabel?: string
   returnFocusRef: RefObject<HTMLElement | null>
   children: ReactNode
 }) {
@@ -43,7 +45,7 @@ export function PortablePage({
           <button
             type="button"
             className="remote-icon"
-            aria-label="ライブラリに戻る"
+            aria-label={backLabel}
             onClick={onClose}
             autoFocus
           >

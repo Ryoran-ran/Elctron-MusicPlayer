@@ -3,6 +3,7 @@ import {
   expect,
   _electron as electron,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -312,16 +313,36 @@ async function importMusic(page: Page) {
       .click()
   return screen
 }
+const audioInput = (screen: Locator) =>
+  screen.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+async function importAudioFiles(
+  page: Page,
+  files: Parameters<Locator['setInputFiles']>[0],
+) {
+  const screen = await importMusic(page)
+  const picker = screen.getByRole('button', {
+    name: 'ファイルを選ぶ',
+    exact: true,
+  })
+  await expect(picker).toBeEnabled()
+  await audioInput(screen).setInputFiles(files)
+  await screen.getByRole('button', { name: '取り込む', exact: true }).click()
+  await expect(picker).toBeEnabled()
+}
 async function claim(page: Page) {
   await menu(page)
   await page.getByRole('button', { name: '操作する', exact: true }).click()
   await closeMenu(page)
 }
 async function storage(page: Page) {
-  await menu(page)
-  const toggle = page.getByRole('button', { name: '保存管理', exact: true })
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true')
-    await toggle.click()
+  const screen = page.getByRole('dialog', { name: '保存管理', exact: true })
+  if (!(await screen.isVisible()))
+    await (
+      await menu(page)
+    )
+      .getByRole('button', { name: '保存管理', exact: true })
+      .click()
+  return screen
 }
 async function trackMenu(page: Page, title: string) {
   const button = page
@@ -554,13 +575,11 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await importMusic(preview)
     const data = silence()
     data[100] = 7
-    await preview
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'Preview.wav',
-        mimeType: 'audio/wav',
-        buffer: data,
-      })
+    await importAudioFiles(preview, {
+      name: 'Preview.wav',
+      mimeType: 'audio/wav',
+      buffer: data,
+    })
     await expect.poll(() => counts(preview)).toEqual({ tracks: 6, media: 6 })
     await closeMenu(preview)
     await preview
@@ -1082,14 +1101,13 @@ test('connection settings persist and the disconnect banner stays visible across
     await expect(pcMode).toBeDisabled()
     await page.getByRole('button', { name: '端末で再生', exact: true }).click()
     await importMusic(page)
-    const file = page.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-    await file.setInputFiles({
+    await importAudioFiles(page, {
       name: 'Offline Lesson.wav',
       mimeType: 'audio/wav',
       buffer: silence(),
     })
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
-    await file.setInputFiles({
+    await importAudioFiles(page, {
       name: 'invalid.wav',
       mimeType: 'audio/wav',
       buffer: Buffer.from('invalid'),
@@ -1314,6 +1332,69 @@ test('Portable album cards keep Japanese title order after saving and reloading 
   }
 })
 
+test('Portable lets the same file picker save several songs to either destination', async () => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), 'dance-portable-file-destination-'),
+  )
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 390, height: 760 })
+    const importer = await importMusic(page)
+    const pickFiles = importer.getByRole('button', { name: 'ファイルを選ぶ' })
+    const destination = importer.getByRole('combobox', {
+      name: '保存先',
+      exact: true,
+    })
+    const submit = importer.getByRole('button', {
+      name: '取り込む',
+      exact: true,
+    })
+    await expect(pickFiles).toBeVisible()
+    await expect(
+      importer.getByRole('button', { name: 'フォルダを選ぶ' }),
+    ).toBeVisible()
+    await expect(destination).toHaveCount(0)
+    const files = ['01 Waltz', '02 Tango'].map((title, index) => {
+      const buffer = silence()
+      buffer[100] = index + 1
+      return { name: `${title}.wav`, mimeType: 'audio/wav', buffer }
+    })
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      pickFiles.click(),
+    ])
+    expect(chooser.isMultiple()).toBe(true)
+    await chooser.setFiles(files)
+    await expect(importer.getByText('2曲を選択中')).toBeVisible()
+    expect(await counts(page)).toEqual({ tracks: 0, media: 0 })
+    await expect(destination).toHaveValue('inbox')
+    await submit.click()
+    await expect(destination).toHaveCount(0)
+    await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
+
+    await audioInput(importer).setInputFiles(files)
+    await destination.selectOption({ label: '新しいアルバム' })
+    await expect(importer.getByLabel('アルバム名')).toHaveValue('01 Waltz')
+    await importer.getByLabel('アルバム名').fill('レッスン用')
+    await submit.click()
+    await expect(destination).toHaveCount(0)
+    await expect.poll(() => counts(page)).toEqual({ tracks: 4, media: 2 })
+    await closeMenu(page)
+    await expect(
+      page.getByRole('button', { name: '端末から取り込み 2曲', exact: true }),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'レッスン用 2曲', exact: true }),
+    ).toBeVisible()
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable imports folders and manages directly imported albums offline', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-edit-album-'))
   const host = await server()
@@ -1337,13 +1418,17 @@ test('Portable imports folders and manages directly imported albums offline', as
       await browser.closeAllConnections()
     })
     const importer = await importMusic(page)
-    await importer
-      .getByRole('button', { name: 'フォルダ・複数ファイルからアルバムを作成' })
-      .click()
-    await importer.getByLabel('フォルダを選択').setInputFiles(folder)
+    const [folderChooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      importer.getByRole('button', { name: 'フォルダを選ぶ' }).click(),
+    ])
+    await folderChooser.setFiles(folder)
+    await expect(
+      importer.getByRole('combobox', { name: '保存先', exact: true }),
+    ).toHaveCount(0)
     await expect(importer.getByLabel('アルバム名')).toHaveValue('Practice')
     await importer
-      .getByRole('button', { name: 'アルバムとして取り込む' })
+      .getByRole('button', { name: '取り込む', exact: true })
       .click()
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
     await closeMenu(page)
@@ -1426,7 +1511,7 @@ test('Portable imports folders and manages directly imported albums offline', as
       .getByRole('button', { name: '曲を追加' })
       .click()
     const add = page.getByRole('dialog', { name: '曲を追加' })
-    await add.getByLabel('追加する音源ファイル').setInputFiles({
+    await audioInput(add).setInputFiles({
       name: 'Samba.wav',
       mimeType: 'audio/wav',
       buffer: silence(),
@@ -1476,6 +1561,53 @@ test('Portable imports folders and manages directly imported albums offline', as
       .click()
     await expect(trash.getByText('削除した曲はありません。')).toBeVisible()
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
+    await trash.getByRole('button', { name: '閉じる', exact: true }).click()
+
+    await importAudioFiles(page, {
+      name: 'Solo.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await expect.poll(() => counts(page)).toEqual({ tracks: 3, media: 1 })
+    await closeMenu(page)
+    await trackTitle(page, 'Waltz Edited').click()
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.setViewportSize({ width: 320, height: 700 })
+    const savedAlbums = await storage(page)
+    await expect(page.locator('.portable-drawer')).toHaveCount(0)
+    await expect(savedAlbums.getByText('3曲を保存済み')).toBeVisible()
+    const soloFolder = savedAlbums.getByRole('button', {
+      name: /^端末から取り込み 1曲/,
+    })
+    await soloFolder.click()
+    await expect(savedAlbums.getByText('Solo', { exact: true })).toBeVisible()
+    await expect(
+      savedAlbums.getByText('Waltz Edited', { exact: true }),
+    ).toHaveCount(0)
+    await expect.poll(() => paused(page)).toBe(false)
+    const backToFolders = savedAlbums.getByRole('button', {
+      name: '保存アルバム一覧に戻る',
+    })
+    await backToFolders.click()
+    await expect(soloFolder).toBeFocused()
+    await savedAlbums.getByRole('button', { name: /^Lesson 2曲/ }).click()
+    await expect(
+      savedAlbums.getByText('Waltz Edited', { exact: true }),
+    ).toBeVisible()
+    await expect(savedAlbums.getByText('Solo', { exact: true })).toHaveCount(0)
+    await savedAlbums
+      .getByRole('button', { name: 'アルバムの保存曲を一括削除' })
+      .click()
+    await expect(
+      savedAlbums.getByText('このアルバムに保存した曲はありません。'),
+    ).toBeVisible()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    await expect.poll(() => paused(page)).toBe(true)
+    await backToFolders.click()
+    await expect(
+      savedAlbums.getByRole('button', { name: /^Lesson / }),
+    ).toHaveCount(0)
+    await expect(soloFolder).toBeVisible()
   } finally {
     await app.close()
     await stopServer(host)
@@ -1490,13 +1622,10 @@ test('Portable reload restores an offline album, selected song, query and scroll
   try {
     const page = await portable(app)
     await page.setViewportSize({ width: 430, height: 600 })
-    const importer = await importMusic(page)
-    const picker = importer.locator('input[type=file]')
     for (let index = 1; index <= 9; index++) {
       const audio = silence()
       audio[44] = index
-      await expect(picker).toBeEnabled()
-      await picker.setInputFiles({
+      await importAudioFiles(page, {
         name: `Practice ${index}.wav`,
         mimeType: 'audio/wav',
         buffer: audio,
@@ -1626,8 +1755,7 @@ test('phone swipes navigate the library and player without changing playback', a
   try {
     const page = await portable(app)
     await page.setViewportSize({ width: 430, height: 760 })
-    const importer = await importMusic(page)
-    await importer.locator('input[type=file]').setInputFiles({
+    await importAudioFiles(page, {
       name: 'Practice.wav',
       mimeType: 'audio/wav',
       buffer: silence(),
@@ -1836,42 +1964,35 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       await page.screenshot({ path: `.test-data/portable-clean-${width}.png` })
     }
     await page.setViewportSize({ width: 430, height: 932 })
-    await importMusic(page)
-    const fileInput = page.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-    // Check the browser-rendered selector too: a successful import alone
-    // doesn't tell us whether the native file button received our theme.
-    for (const width of [430, 1440]) {
+    const importer = await importMusic(page)
+    const filePicker = importer.getByRole('button', { name: 'ファイルを選ぶ' })
+    for (const width of [320, 430, 1440]) {
       await page.setViewportSize({ width, height: 932 })
-      await fileInput.scrollIntoViewIfNeeded()
-      const selector = await fileInput.evaluate((element) => {
-        const style = getComputedStyle(element, '::file-selector-button')
-        return {
-          background: style.backgroundColor,
-          radius: style.borderRadius,
-          color: style.color,
-          height: style.minHeight,
-        }
-      })
-      expect(selector).toEqual({
-        background: 'rgb(238, 233, 255)',
-        radius: '8px',
-        color: 'rgb(109, 91, 208)',
-        height: '36px',
-      })
+      await expect(filePicker).toBeVisible()
+      await expect(filePicker).toHaveCSS('min-height', '44px')
+      await expect(audioInput(importer)).not.toBeVisible()
+      await expect(
+        importer.getByRole('button', { name: 'フォルダを選ぶ' }),
+      ).toBeVisible()
+      await expect
+        .poll(() =>
+          importer.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        )
+        .toBe(true)
       await page.screenshot({
         path: `.test-data/portable-file-picker-${width}.png`,
       })
     }
     await page.setViewportSize({ width: 430, height: 932 })
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'Practice.wav',
-        mimeType: 'audio/wav',
-        buffer: silence(),
-      })
+    await importAudioFiles(page, {
+      name: 'Practice.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
     await expect(page.locator('.toast-success')).toContainText(
-      '音源を端末に保存しました',
+      '1曲を端末に取り込みました',
     )
     await closeMenu(page)
     const libraryTop = await page
@@ -1952,7 +2073,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       .click()
     expect(await paused(page)).toBe(false)
     await page.setViewportSize({ width: 430, height: 932 })
-    for (const open of [connectionPage, importMusic]) {
+    for (const open of [connectionPage, importMusic, storage]) {
       const screen = await open(page)
       await expect(screen).toBeVisible()
       await expect(page.locator('.portable-drawer')).toHaveCount(0)
@@ -1989,7 +2110,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
     await page.locator('.toast-warning button').click()
     await expect(page.locator('.toast-warning')).toHaveCount(0)
     await expect(
-      page.getByRole('dialog', { name: 'メニュー', exact: true }),
+      page.getByRole('dialog', { name: '保存管理', exact: true }),
     ).toBeVisible()
     expect(await paused(page)).toBe(false)
     await closeMenu(page)
@@ -2076,13 +2197,9 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       mimeType: 'audio/wav',
       buffer: silence(),
     }
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles(file)
+    await importAudioFiles(page, file)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles(file)
+    await importAudioFiles(page, file)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await storage(page)
     await expect(
@@ -2131,13 +2248,11 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       .click()
     await closePlayer(page)
     await importMusic(page)
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'invalid.wav',
-        mimeType: 'audio/wav',
-        buffer: Buffer.from('not audio'),
-      })
+    await importAudioFiles(page, {
+      name: 'invalid.wav',
+      mimeType: 'audio/wav',
+      buffer: Buffer.from('not audio'),
+    })
     await expect(
       page.getByRole('alert').filter({ hasText: 'MP3・M4A・WAV' }),
     ).toBeVisible()
@@ -2150,9 +2265,11 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     )
     const extra = silence()
     extra[100] = 1
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({ name: 'Full.wav', mimeType: 'audio/wav', buffer: extra })
+    await importAudioFiles(page, {
+      name: 'Full.wav',
+      mimeType: 'audio/wav',
+      buffer: extra,
+    })
     await expect(
       page.getByRole('alert').filter({ hasText: '保存容量が不足' }),
     ).toBeVisible()
@@ -2248,9 +2365,11 @@ test('portable song rows use source icons and player titles scroll automatically
     for (const [index, title] of [longTitle, '02 Tango'].entries()) {
       const buffer = silence()
       buffer[100] = index + 1
-      await page
-        .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-        .setInputFiles({ name: `${title}.wav`, mimeType: 'audio/wav', buffer })
+      await importAudioFiles(page, {
+        name: `${title}.wav`,
+        mimeType: 'audio/wav',
+        buffer,
+      })
       await expect
         .poll(() => counts(page))
         .toEqual({
@@ -3055,17 +3174,23 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await page.getByRole('button', { name: 'アルバム', exact: true }).click()
     await page.getByRole('button', { name: 'Lesson 1曲', exact: true }).click()
     await importMusic(page)
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'Duplicate.wav',
-        mimeType: 'audio/wav',
-        buffer: silence(),
-      })
+    await importAudioFiles(page, {
+      name: 'Duplicate.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
-    await storage(page)
-    await page.getByRole('button', { name: 'Duplicateを端末から削除' }).click()
+    const savedAlbums = await storage(page)
+    await savedAlbums
+      .getByRole('button', { name: /^端末から取り込み 1曲/ })
+      .click()
+    await savedAlbums
+      .getByRole('button', { name: 'Duplicateを端末から削除' })
+      .click()
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    await savedAlbums
+      .getByRole('button', { name: '保存アルバム一覧に戻る' })
+      .click()
     await closeMenu(page)
     await expect(
       page.getByRole('button', { name: '01 Demo Lesson', exact: true }),
@@ -3218,9 +3343,11 @@ test('playback modes share the album view and download while connected, without 
     const data = silence()
     data[100] = 1
     // A pre-existing local ID must not accidentally address the same numeric PC ID.
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({ name: 'Local.wav', mimeType: 'audio/wav', buffer: data })
+    await importAudioFiles(page, {
+      name: 'Local.wav',
+      mimeType: 'audio/wav',
+      buffer: data,
+    })
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await connectionPage(page)
     await page.getByLabel('初回登録用URL・接続用URL').fill(link.href)
@@ -4046,12 +4173,10 @@ test('device playlists and album groups edit offline, persist per browser, prese
   try {
     const page = await portable(app)
     await importMusic(page)
-    const input = page.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
     for (const [index, title] of ['A', 'B'].entries()) {
       const data = silence()
       data[100] = index + 1
-      await expect(input).toBeEnabled()
-      await input.setInputFiles({
+      await importAudioFiles(page, {
         name: `${title}.wav`,
         mimeType: 'audio/wav',
         buffer: data,
@@ -4059,7 +4184,6 @@ test('device playlists and album groups edit offline, persist per browser, prese
       await expect
         .poll(() => counts(page))
         .toEqual({ tracks: index + 1, media: index + 1 })
-      await expect(input).toBeEnabled()
     }
     await closeMenu(page)
     await page
@@ -4721,13 +4845,11 @@ test('the detailed player can recover audio after the automatic attempt requires
   try {
     const page = await portable(app)
     await importMusic(page)
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'Recovery.wav',
-        mimeType: 'audio/wav',
-        buffer: silence(),
-      })
+    await importAudioFiles(page, {
+      name: 'Recovery.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
     await expect.poll(async () => (await counts(page)).tracks).toBe(1)
     await closeMenu(page)
     await page.evaluate(() => {
@@ -4791,13 +4913,11 @@ test('local diagnostics mark incidents without interrupting playback and export 
   try {
     let page = await portable(app)
     await importMusic(page)
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'Private Song.wav',
-        mimeType: 'audio/wav',
-        buffer: silence(),
-      })
+    await importAudioFiles(page, {
+      name: 'Private Song.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
     await expect.poll(async () => (await counts(page)).tracks).toBe(1)
     await closeMenu(page)
     await page
@@ -4965,13 +5085,11 @@ test('the Portable countdown has distinct mini-player actions and extends past t
   try {
     const page = await portable(app)
     await importMusic(page)
-    await page
-      .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-      .setInputFiles({
-        name: 'Countdown.wav',
-        mimeType: 'audio/wav',
-        buffer: silence(),
-      })
+    await importAudioFiles(page, {
+      name: 'Countdown.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
     await expect.poll(async () => (await counts(page)).tracks).toBe(1)
     await closeMenu(page)
     const settings = await localSettings(page)
@@ -5111,13 +5229,11 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     ].entries()) {
       const data = silence()
       data[data.length - 1] = index + 1
-      await page
-        .locator('input[type=file][accept=".mp3,.m4a,.wav"]')
-        .setInputFiles({
-          name: `${name}.wav`,
-          mimeType: 'audio/wav',
-          buffer: data,
-        })
+      await importAudioFiles(page, {
+        name: `${name}.wav`,
+        mimeType: 'audio/wav',
+        buffer: data,
+      })
       await expect.poll(async () => (await counts(page)).tracks).toBe(index + 1)
     }
     await closeMenu(page)
