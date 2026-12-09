@@ -1205,17 +1205,26 @@ test('Portable reload restores an offline album, query and scroll without starti
       await expect.poll(async () => (await counts(page)).tracks).toBe(index)
     }
     await closeMenu(page)
-    await page
-      .getByRole('button', { name: '端末から取り込み 9曲', exact: true })
-      .click()
     const search = page.getByRole('searchbox', { name: '曲・アルバムを検索' })
+    const shell = page.locator('.remote-shell')
+    const albumCard = page.getByRole('button', {
+      name: '端末から取り込み 9曲',
+      exact: true,
+    })
+    await search.fill('端末から')
+    await albumCard.scrollIntoViewIfNeeded()
+    const listTop = await shell.evaluate((node) => {
+      node.scrollTop += 35
+      return node.scrollTop
+    })
+    expect(listTop).toBeGreaterThan(0)
+    await albumCard.click()
     await search.fill('Practice')
     await search.blur()
     await page
       .getByRole('button', { name: 'Practice 1 端末から取り込み', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
-    const shell = page.locator('.remote-shell')
     await shell.evaluate((node) => {
       node.scrollTop = 220
     })
@@ -1227,6 +1236,18 @@ test('Portable reload restores an offline album, query and scroll without starti
     ).toBeVisible()
     await expect.poll(() => shell.evaluate((node) => node.scrollTop)).toBe(220)
     expect(await paused(page)).toBe(true)
+    const back = page.getByRole('button', { name: 'アルバム一覧', exact: true })
+    await expect(back).toBeInViewport()
+    expect((await back.boundingBox())!.y).toBeGreaterThanOrEqual(
+      (await page.locator('.remote-header').boundingBox())!.height - 1,
+    )
+    await back.click()
+    await expect(search).toHaveValue('端末から')
+    await expect
+      .poll(() => shell.evaluate((node) => node.scrollTop))
+      .toBe(listTop)
+    await albumCard.click()
+    await search.fill('Practice')
     // A saved view pointing at a removed album falls back to the shelf.
     await page.evaluate(() => {
       const request = indexedDB.open('dance-portable')

@@ -18,6 +18,7 @@ export const desktopViewSchema = z.object({
   tags: z.array(z.string()),
   scroll: viewScroll,
   shelfScroll: viewScroll,
+  groupScroll: viewScroll.optional(),
 })
 
 export const remoteViewSchema = z.object({
@@ -27,6 +28,10 @@ export const remoteViewSchema = z.object({
   groupFilter: z.string().nullable(),
   playlist: z.string().nullable(),
   query: z.string(),
+  albumList: z
+    .object({ top: viewScroll, query: z.string() })
+    .nullable()
+    .optional(),
   scroll: viewScroll,
 })
 export type LibraryViewEntity = 'album' | 'group' | 'playlist'
@@ -49,6 +54,18 @@ function scrollContainer(element: HTMLElement | null) {
     : window
 }
 
+export function libraryScrollTop(element: HTMLElement | null) {
+  const container = scrollContainer(element)
+  return Math.max(
+    0,
+    container instanceof HTMLElement ? container.scrollTop : container.scrollY,
+  )
+}
+
+export function scrollLibraryTo(element: HTMLElement | null, top: number) {
+  scrollContainer(element).scrollTo({ top })
+}
+
 export function useSaveViewState(
   key: string,
   view: object | null,
@@ -56,13 +73,10 @@ export function useSaveViewState(
 ) {
   const save = useEffectEvent(() => {
     if (!view) return
-    const container = scrollContainer(ref.current)
-    const scroll =
-      container instanceof HTMLElement ? container.scrollTop : container.scrollY
     try {
       sessionStorage.setItem(
         key,
-        JSON.stringify({ ...view, scroll: Math.max(0, scroll) }),
+        JSON.stringify({ ...view, scroll: libraryScrollTop(ref.current) }),
       )
     } catch {
       // Navigation should continue when storage is unavailable.
@@ -80,6 +94,6 @@ export function useRestoreViewScroll(
   scroll: number | null,
 ) {
   useLayoutEffect(() => {
-    if (scroll !== null) scrollContainer(ref.current).scrollTo({ top: scroll })
+    if (scroll !== null) scrollLibraryTo(ref.current, scroll)
   }, [ref, scroll])
 }

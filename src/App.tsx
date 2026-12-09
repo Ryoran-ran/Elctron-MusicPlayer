@@ -1,7 +1,13 @@
 import { version } from '../package.json'
 import { UpdatePanel } from './components/UpdatePanel'
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -169,6 +175,8 @@ export default function App() {
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
+  const groupScroll = useRef(0)
+  const returningToGroup = useRef(false)
   const [restoredScroll, setRestoredScroll] = useState<number | null>(null)
   useRestoreViewScroll(scrollRef, restoredScroll)
   const reportError = useCallback((message: string) => setNotice(message), [])
@@ -219,6 +227,7 @@ export default function App() {
           playlistId: showPlaylists ? (selectedPlaylist?.id ?? null) : null,
           tags: tagFilters,
           shelfScroll: shelfScroll.current,
+          groupScroll: groupScroll.current,
         }
       : null,
     scrollRef,
@@ -395,6 +404,7 @@ export default function App() {
             !showGroups && !showPlaylists && !album && hasView
               ? view.scroll
               : view.shelfScroll
+          groupScroll.current = view.groupScroll ?? 0
           setRestoredScroll(hasView ? view.scroll : 0)
         }
         restore(state.preferences)
@@ -448,6 +458,13 @@ export default function App() {
     if (!selectedId && !showGroups && !showPlaylists && scrollRef.current)
       scrollRef.current.scrollTop = shelfScroll.current
   }, [selectedId, showPlaylists, showGroups])
+
+  useLayoutEffect(() => {
+    if (showGroups && returningToGroup.current && scrollRef.current) {
+      returningToGroup.current = false
+      scrollRef.current.scrollTop = groupScroll.current
+    }
+  }, [showGroups])
 
   function acceptImportSnapshot(snapshot: LibrarySnapshot | null) {
     if (snapshot) {
@@ -557,6 +574,8 @@ export default function App() {
   }
 
   function openAlbum(album: Album, fromGroup = false) {
+    if (fromGroup && showGroups)
+      groupScroll.current = scrollRef.current?.scrollTop ?? 0
     if (selectedId === null && !showPlaylists && !showGroups)
       shelfScroll.current = scrollRef.current?.scrollTop ?? 0
     setShowPlaylists(false)
@@ -590,6 +609,11 @@ export default function App() {
   }
 
   function openGroup(id: number | null) {
+    returningToGroup.current =
+      id !== null &&
+      !showGroups &&
+      selectedId !== null &&
+      selectedGroupId === id
     if (selectedId === null && !showPlaylists && !showGroups)
       shelfScroll.current = scrollRef.current?.scrollTop ?? 0
     if (selectedGroupId !== id) setTagFilters([])
@@ -1017,15 +1041,17 @@ export default function App() {
             />
           ) : selected && library ? (
             <>
-              <button
-                className="back-link"
-                onClick={() =>
-                  selectedGroup ? openGroup(selectedGroup.id) : openShelf()
-                }
-              >
-                <ArrowLeft size={16} />{' '}
-                {selectedGroup ? 'グループに戻る' : 'CD棚に戻る'}
-              </button>
+              <div className="album-back-bar">
+                <button
+                  className="back-link"
+                  onClick={() =>
+                    selectedGroup ? openGroup(selectedGroup.id) : openShelf()
+                  }
+                >
+                  <ArrowLeft size={16} />{' '}
+                  {selectedGroup ? 'グループに戻る' : 'CD棚に戻る'}
+                </button>
+              </div>
               <section className="album-detail">
                 <div
                   className={`cover-drop ${dragging ? 'dragging' : ''}`}

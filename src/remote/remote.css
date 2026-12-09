@@ -56,10 +56,12 @@ select {
   margin: auto;
   padding: 0 28px 32px;
 }
-.remote-header {
+.remote-topbar {
   position: sticky;
   top: 0;
   z-index: 20;
+}
+.remote-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -598,6 +600,14 @@ select {
   padding: 0 8px 0 0;
   margin: -10px 0 14px;
   font-size: 13px;
+}
+.remote-album-back {
+  background: #f7f8fc;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+.remote-album-back .remote-back {
+  margin: 0;
 }
 .remote-album-heading {
   display: flex;

@@ -662,6 +662,11 @@
   border-bottom: 1px solid var(--line);
   background: #fff;
 }
+.portable-desktop .remote-album-back {
+  margin-inline: -40px;
+  padding-inline: 28px;
+  background: #fff;
+}
 .portable-breadcrumb {
   display: flex;
   align-items: center;
@@ -917,6 +922,7 @@
 }
 @media (prefers-color-scheme: dark) {
   .portable-sidebar,
+  .portable-shell .remote-album-back,
   .portable-desktop .portable-header {
     background: #242130;
   }

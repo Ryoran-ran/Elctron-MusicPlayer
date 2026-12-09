@@ -3,6 +3,7 @@ import {
   useMemo,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -65,6 +66,8 @@ import { CoverLoaderContext } from './RemoteCover'
 import type { ToastKind } from '../components/toast-store'
 import {
   readViewState,
+  libraryScrollTop,
+  scrollLibraryTo,
   remoteViewSchema,
   useRestoreViewScroll,
   useSaveViewState,
@@ -249,6 +252,8 @@ export function RemoteApp({
   const compactPlayer = compactPlayerOverride ?? phone
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
+  const albumList = useRef<{ top: number; query: string } | null>(null)
+  const albumReturnTop = useRef<number | null>(null)
   const pendingRef = useRef(false)
   const [retry, setRetry] = useState(0)
   const [tab, setTab] = useState<'albums' | 'groups' | 'playlists'>('albums')
@@ -609,6 +614,7 @@ export function RemoteApp({
       (!savedView.group || !!selectedGroup) &&
       (!savedView.playlist || !!selectedPlaylist)
     setQuery(hasView ? savedView.query : '')
+    albumList.current = selectedAlbum ? (savedView.albumList ?? null) : null
     setRestoredScroll(hasView ? savedView.scroll : 0)
     setSavedView(null)
   }, [canRestoreView, entityKey, library, savedView])
@@ -628,6 +634,7 @@ export function RemoteApp({
               ? entityKey('playlist', playlist.id)
               : null,
           query,
+          albumList: album ? albumList.current : null,
         }
       : null,
     scrollPanel,
@@ -636,11 +643,29 @@ export function RemoteApp({
   const matches = (value: string) =>
     value.normalize('NFKC').toLowerCase().includes(normalized)
   function scrollToTop() {
-    scrollPanel.current?.scrollTo({ top: 0 })
-    window.scrollTo({ top: 0 })
+    scrollLibraryTo(scrollPanel.current, 0)
+  }
+  useLayoutEffect(() => {
+    if (albumId === null && albumReturnTop.current !== null) {
+      scrollLibraryTo(scrollPanel.current, albumReturnTop.current)
+      albumReturnTop.current = null
+    }
+  }, [albumId])
+  function backFromAlbum() {
+    albumReturnTop.current = albumList.current?.top ?? 0
+    setQuery(albumList.current?.query ?? '')
+    albumList.current = null
+    setAlbumId(null)
   }
   function openAlbum(id: number, inGroup = false) {
     setSavedView(null)
+    if (tab === (inGroup ? 'groups' : 'albums')) {
+      if (!album)
+        albumList.current = {
+          top: libraryScrollTop(scrollPanel.current),
+          query,
+        }
+    } else albumList.current = null
     if (!inGroup) setTab('albums')
     setAlbumId(id)
     setPlaylistId(null)
@@ -1327,57 +1352,71 @@ export function RemoteApp({
         aria-busy={pending}
       >
         {renderSidebar?.(navigation)}
-        {(typeof header === 'function'
-          ? header({ title: pageTitle })
-          : header) ?? (
-          <header className="remote-header">
-            <h1>
-              <AppIcon size={28} />
-              Dance Music{' '}
-              <span>{client ? (local ? '端末' : 'PC') : 'リモコン'}</span>
-            </h1>
-            <div className="remote-header-tools">
-              <span
-                className={`remote-network ${phase === 'connected' ? 'online' : ''}`}
-              >
-                {local ? (
-                  <Library size={17} />
-                ) : phase === 'connected' ? (
-                  <Wifi size={17} />
-                ) : (
-                  <WifiOff size={17} />
-                )}
-                <span className="remote-network-label">
-                  {phase === 'connected'
-                    ? local
-                      ? '端末内'
-                      : '接続中'
-                    : phase === 'offline'
-                      ? '再接続中'
-                      : phase === 'revoked'
-                        ? '接続解除'
-                        : '接続待ち'}
+        <div className="remote-topbar">
+          {(typeof header === 'function'
+            ? header({ title: pageTitle })
+            : header) ?? (
+            <header className="remote-header">
+              <h1>
+                <AppIcon size={28} />
+                Dance Music{' '}
+                <span>{client ? (local ? '端末' : 'PC') : 'リモコン'}</span>
+              </h1>
+              <div className="remote-header-tools">
+                <span
+                  className={`remote-network ${phase === 'connected' ? 'online' : ''}`}
+                >
+                  {local ? (
+                    <Library size={17} />
+                  ) : phase === 'connected' ? (
+                    <Wifi size={17} />
+                  ) : (
+                    <WifiOff size={17} />
+                  )}
+                  <span className="remote-network-label">
+                    {phase === 'connected'
+                      ? local
+                        ? '端末内'
+                        : '接続中'
+                      : phase === 'offline'
+                        ? '再接続中'
+                        : phase === 'revoked'
+                          ? '接続解除'
+                          : '接続待ち'}
+                  </span>
                 </span>
-              </span>
-              <button
-                className="remote-icon"
-                aria-label="ページを再読み込み"
-                title="ページを再読み込み"
-                onClick={() => window.location.reload()}
-              >
-                <RotateCw size={20} />
-              </button>
-              <button
-                className={`remote-icon ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
-                aria-label="再生設定"
-                disabled={disabled}
-                onClick={openSettings}
-              >
-                <SlidersHorizontal size={20} />
-              </button>
-            </div>
-          </header>
-        )}
+                <button
+                  className="remote-icon"
+                  aria-label="ページを再読み込み"
+                  title="ページを再読み込み"
+                  onClick={() => window.location.reload()}
+                >
+                  <RotateCw size={20} />
+                </button>
+                <button
+                  className={`remote-icon ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
+                  aria-label="再生設定"
+                  disabled={disabled}
+                  onClick={openSettings}
+                >
+                  <SlidersHorizontal size={20} />
+                </button>
+              </div>
+            </header>
+          )}
+          {album &&
+            (tab === 'albums' || (tab === 'groups' && group)) &&
+            (connectionManaged ||
+              phase === 'connected' ||
+              phase === 'offline') && (
+              <div className="remote-album-back">
+                <button className="remote-back" onClick={backFromAlbum}>
+                  <ArrowLeft size={18} />
+                  {tab === 'groups' ? 'グループに戻る' : 'アルバム一覧'}
+                </button>
+              </div>
+            )}
+        </div>
         {renderManagement?.({
           ownership: ownershipPanel,
           openSettings,
@@ -1544,16 +1583,6 @@ export function RemoteApp({
                 {(tab === 'albums' || (tab === 'groups' && group)) &&
                   (album ? (
                     <>
-                      <button
-                        className="remote-back"
-                        onClick={() => {
-                          setAlbumId(null)
-                          setQuery('')
-                        }}
-                      >
-                        <ArrowLeft size={18} />
-                        {tab === 'groups' ? 'グループに戻る' : 'アルバム一覧'}
-                      </button>
                       <div className="remote-album-heading">
                         <RemoteCover album={album} />
                         <div className="remote-album-description">
