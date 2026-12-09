@@ -77,6 +77,8 @@ test('playlist picker searches many albums, retains selections, fixes the destin
     }
     await service.open(root)
     await service.savePlaylist(null, { name: 'パーティ用', entries: [] })
+    for (let i = 1; i <= 7; i++)
+      await service.savePlaylist(null, { name: `レッスン ${i}`, entries: [] })
   } finally {
     service.close()
   }
@@ -111,7 +113,7 @@ test('playlist picker searches many albums, retains selections, fixes the destin
       exact: true,
     })
     await expect(
-      dialog.getByRole('combobox', { name: '追加先のプレイリスト' }),
+      dialog.getByRole('radiogroup', { name: '追加先のプレイリスト' }),
     ).toHaveCount(0)
     const search = dialog.getByRole('searchbox', { name: 'アルバム名を検索' })
     await checkLayout(dialog)
@@ -175,10 +177,11 @@ test('playlist picker searches many albums, retains selections, fixes the destin
     await expect(dialog).toHaveCount(0)
     const saved = (await page.evaluate(() => window.libraryApi.initialize()))
       .library!
-    expect(saved.playlists[0].entries.map((entry) => entry.trackId)).toEqual([
-      before.albums[0].tracks[0].id,
-      before.albums[17].tracks[0].id,
-    ])
+    expect(
+      saved.playlists
+        .find((playlist) => playlist.name === 'パーティ用')
+        ?.entries.map((entry) => entry.trackId),
+    ).toEqual([before.albums[0].tracks[0].id, before.albums[17].tracks[0].id])
     await page
       .locator('.sidebar')
       .getByRole('button', { name: /^CD棚/ })
@@ -199,13 +202,36 @@ test('playlist picker searches many albums, retains selections, fixes the destin
       name: 'プレイリストに曲を追加',
       exact: true,
     })
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+    await expect(
+      dialog.getByRole('searchbox', { name: 'アルバム名を検索' }),
+    ).toHaveCount(0)
+    await expect(dialog).toContainText('01 Demo')
+    const destinations = dialog.getByRole('radiogroup', {
+      name: '追加先のプレイリスト',
+    })
+    await expect(
+      destinations.getByRole('radio', { name: 'パーティ用', exact: true }),
+    ).toBeVisible()
     await dialog
-      .getByRole('combobox', { name: '追加先のプレイリスト', exact: true })
-      .selectOption('0')
+      .getByRole('searchbox', { name: 'プレイリスト名を検索' })
+      .fill('レッスン ７')
+    await expect(destinations.getByRole('radio')).toHaveCount(2)
+    await destinations
+      .getByRole('radio', { name: 'レッスン 7', exact: true })
+      .check()
+    await expect(
+      dialog.getByRole('button', { name: '1曲を追加', exact: true }),
+    ).toBeEnabled()
+    await destinations
+      .getByRole('radio', { name: '新しいプレイリストを作成', exact: true })
+      .check()
     await dialog
       .getByRole('textbox', { name: 'プレイリスト名', exact: true })
       .fill('予備用')
-    await checkLayout(dialog)
+    await expect(
+      dialog.getByRole('button', { name: '1曲を追加', exact: true }),
+    ).toBeInViewport()
     await page.screenshot({
       path: 'test-results/playlist-picker-new-target.png',
     })

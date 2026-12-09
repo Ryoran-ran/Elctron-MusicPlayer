@@ -13,17 +13,152 @@ import {
 import type {
   CollectionEntry,
   CollectionKind,
+  CollectionManager,
   CollectionSnapshot,
 } from './collections'
 import { RemoteCover } from './RemoteCover'
 import { useRemoteActionMenu } from './useRemoteActionMenu'
 import { useTrackReorder } from '../components/useTrackReorder'
+import {
+  PlaylistDestinations,
+  type PlaylistDestination,
+} from '../components/PlaylistDestinations'
 import { MAX_QUEUE_LENGTH } from '../../shared/queue'
 
 export interface CollectionDraft {
   kind: CollectionKind
   id: number | null
 }
+
+export function RemotePlaylistAdd({
+  track,
+  manager,
+  onClose,
+  onAdded,
+}: {
+  track: { id: number; title: string; trigger: HTMLElement }
+  manager: CollectionManager
+  onClose: () => void
+  onAdded: () => void
+}) {
+  const { playlists } = manager.snapshot()
+  const [destination, setDestination] = useState<PlaylistDestination>(
+    playlists.length ? null : 'new',
+  )
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useId()
+  const valid = destination === 'new' ? !!name.trim() : !!destination
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => {
+      element?.close()
+      track.trigger.focus({ preventScroll: true })
+    }
+  }, [track.trigger])
+
+  async function submit() {
+    if (busy || !valid) return
+    setBusy(true)
+    setError(null)
+    try {
+      const current = manager.snapshot()
+      const song = current.albums
+        .flatMap((album) => album.tracks)
+        .find((item) => item.trackId === track.id)
+      if (!song) throw new Error('追加する曲を端末に保存してください。')
+      const target =
+        destination === 'new'
+          ? { id: null, name, entries: [] }
+          : current.playlists.find((playlist) => playlist.id === destination)
+      if (!target) throw new Error('追加先のプレイリストが見つかりません。')
+      await manager.savePlaylist(target.id, {
+        name: target.name,
+        entries: [
+          ...target.entries,
+          { id: crypto.randomUUID(), key: song.key },
+        ],
+      })
+      onAdded()
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : 'プレイリストに追加できませんでした。',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="remote-collection-editor remote-playlist-add-dialog"
+      aria-labelledby={heading}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) onClose()
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
+        }}
+      >
+        <header>
+          <h2 id={heading}>端末のプレイリストに追加</h2>
+        </header>
+        <div className="remote-collection-editor-body">
+          <strong>{track.title}</strong>
+          {error && (
+            <p className="remote-error" role="alert">
+              {error}
+            </p>
+          )}
+          {playlists.length > 0 && (
+            <PlaylistDestinations
+              playlists={playlists}
+              value={destination}
+              onChange={setDestination}
+              disabled={busy}
+            />
+          )}
+          {destination === 'new' && (
+            <label className="remote-collection-name">
+              プレイリスト名
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                disabled={busy}
+                maxLength={100}
+                required
+              />
+            </label>
+          )}
+        </div>
+        <footer>
+          <button type="button" disabled={busy} onClick={onClose}>
+            キャンセル
+          </button>
+          <button
+            type="submit"
+            className="remote-primary"
+            disabled={busy || !valid}
+          >
+            {busy ? '追加中…' : '追加する'}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  )
+}
+
 export function RemoteCollectionActions({
   name,
   kind,

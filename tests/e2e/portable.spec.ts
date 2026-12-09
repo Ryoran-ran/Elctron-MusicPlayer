@@ -4572,6 +4572,27 @@ test('device playlists and album groups edit offline, persist per browser, prese
     await expect(activeTitle).toHaveText('A')
     await closePlayer(page)
     await (
+      await trackMenu(page, 'B')
+    )
+      .getByRole('button', { name: 'プレイリストに追加', exact: true })
+      .click()
+    const append = page.getByRole('dialog', {
+      name: '端末のプレイリストに追加',
+      exact: true,
+    })
+    await append
+      .getByRole('radio', { name: 'Lesson renamed', exact: true })
+      .check()
+    await append.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(append).toHaveCount(0)
+    await expect(page.locator('.remote-track-title strong')).toHaveText([
+      'B',
+      'A',
+      'B',
+    ])
+    await expect(activeTitle).toHaveText('A')
+    expect(await paused(page)).toBe(false)
+    await (
       await collectionMenu(page, 'Lesson renamed')
     )
       .getByRole('button', { name: 'プレイリストを削除', exact: true })
@@ -4726,23 +4747,55 @@ test('device lists stay independent of PC lists, retain unavailable references a
     await page
       .getByRole('button', { name: 'PC Album 2曲', exact: true })
       .click()
+    const [waltz, tango] = baseline.albums[0].tracks.map((track) => track.title)
+    const shortcut = { name: 'プレイリストに追加', exact: true }
+    await expect(
+      (await trackMenu(page, waltz)).getByRole('button', shortcut),
+    ).toHaveCount(0)
+    await page.keyboard.press('Escape')
     await downloadAlbum(page, 'PC Album')
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
-    await deviceLists(page, 'プレイリスト')
-    await page
-      .getByRole('button', { name: 'プレイリストを作成', exact: true })
-      .click()
+    await (await trackMenu(page, waltz)).getByRole('button', shortcut).click()
     const create = page.getByRole('dialog', {
-      name: '端末のプレイリストを作成',
+      name: '端末のプレイリストに追加',
       exact: true,
     })
     await create
       .getByLabel('プレイリスト名', { exact: true })
       .fill('My playlist')
-    await addEditorSong(create, 'Waltz')
-    await addEditorSong(create, 'Tango')
-    await create.getByRole('button', { name: '保存する', exact: true }).click()
-    await expect(create).not.toBeVisible()
+    await create.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(create).toHaveCount(0)
+    await expect(
+      page.getByRole('heading', { name: 'PC Album', exact: true }),
+    ).toBeVisible()
+    await (await trackMenu(page, tango)).getByRole('button', shortcut).click()
+    const destination = create.getByRole('radiogroup', {
+      name: '追加先のプレイリスト',
+      exact: true,
+    })
+    await expect(
+      destination.getByRole('radio', { name: 'PC playlist', exact: true }),
+    ).toHaveCount(0)
+    await create
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', { name: `${tango}の操作`, exact: true }),
+    ).toBeFocused()
+    await (await trackMenu(page, tango)).getByRole('button', shortcut).click()
+    await destination
+      .getByRole('radio', { name: 'My playlist', exact: true })
+      .check()
+    await create.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(create).toHaveCount(0)
+    await deviceLists(page, 'プレイリスト')
+    await page
+      .getByRole('button', { name: 'My playlist 2曲', exact: true })
+      .click()
+    await expect(page.locator('.remote-track-title strong')).toHaveText([
+      waltz,
+      tango,
+    ])
     await deviceLists(page, 'グループ')
     await page
       .getByRole('button', { name: 'グループを作成', exact: true })

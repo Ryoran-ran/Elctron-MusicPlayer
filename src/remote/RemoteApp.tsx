@@ -56,6 +56,7 @@ import type { RemoteLibraryAction } from './useRemoteActionMenu'
 import {
   RemoteCollectionActions,
   RemoteCollectionEditor,
+  RemotePlaylistAdd,
   type CollectionDraft,
 } from './RemoteCollections'
 import type { CollectionKind } from './collections'
@@ -202,6 +203,11 @@ export function RemoteApp({
   const [collectionEditor, setCollectionEditor] =
     useState<CollectionDraft | null>(null)
   const [collectionBusy, setCollectionBusy] = useState(false)
+  const [playlistTrack, setPlaylistTrack] = useState<{
+    id: number
+    title: string
+    trigger: HTMLElement
+  } | null>(null)
   const coverVersion = client?.coverVersion
   const coverLoader = useMemo(() => {
     if (!client?.loadCover || coverVersion === undefined)
@@ -1045,6 +1051,20 @@ export function RemoteApp({
           title={item.track.title}
           actions={actions}
           sourceLabel={indicator?.label}
+          playlist={
+            saved && collections
+              ? {
+                  disabled:
+                    !collections.ready || !!collections.error || collectionBusy,
+                  onSelect: (trigger) =>
+                    setPlaylistTrack({
+                      id: item.track.id,
+                      title: item.track.title,
+                      trigger,
+                    }),
+                }
+              : undefined
+          }
           storage={
             actions
               ? undefined
@@ -2380,6 +2400,20 @@ export function RemoteApp({
               else setSelectedGroupId(id)
               setQuery('')
               setCollectionEditor(null)
+            }}
+          />
+        )}
+        {playlistTrack && client?.collections && (
+          <RemotePlaylistAdd
+            track={playlistTrack}
+            manager={client.collections}
+            onClose={() => setPlaylistTrack(null)}
+            onAdded={() => {
+              setPlaylistTrack(null)
+              onNotice?.(
+                'success',
+                `「${playlistTrack.title}」をプレイリストに追加しました。`,
+              )
             }}
           />
         )}

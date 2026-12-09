@@ -30,6 +30,10 @@ import { TrackMenu, type TrackMenuItem } from './TrackMenu'
 import { Cover } from './Cover'
 import { formatTime } from './Player'
 import { ReorderGrip, useTrackReorder } from './useTrackReorder'
+import {
+  PlaylistDestinations,
+  type PlaylistDestination,
+} from './PlaylistDestinations'
 
 function Modal({
   title,
@@ -559,28 +563,173 @@ export function PlaylistNameDialog({
   )
 }
 
-export function PlaylistAddDialog({
-  library,
-  initialTrackIds,
-  initialPlaylistId,
-  onSave,
-  onClose,
-}: {
+interface PlaylistAddProps {
   library: LibrarySnapshot
-  initialTrackIds?: number[]
-  initialPlaylistId?: number
   onSave: (id: number | null, details: PlaylistDetails) => Promise<void>
   onClose: () => void
+}
+
+function appendTracks(
+  playlist: Playlist | undefined,
+  name: string,
+  trackIds: number[],
+) {
+  return playlistDetailsSchema.safeParse({
+    name: playlist?.name ?? name,
+    entries: [
+      ...(playlist?.entries ?? []),
+      ...trackIds.map((trackId) => ({ id: crypto.randomUUID(), trackId })),
+    ],
+  })
+}
+
+export function PlaylistAddDialog({
+  initialTrackIds,
+  initialPlaylistId,
+  ...props
+}: PlaylistAddProps & {
+  initialTrackIds?: number[]
+  initialPlaylistId?: number
 }) {
+  const playlist = props.library.playlists.find(
+    (item) => item.id === initialPlaylistId,
+  )
+  return initialTrackIds ? (
+    <PlaylistTargetDialog
+      {...props}
+      trackIds={initialTrackIds}
+      preferred={playlist}
+    />
+  ) : (
+    <PlaylistTrackPicker {...props} playlist={playlist} />
+  )
+}
+
+function PlaylistTargetDialog({
+  library,
+  trackIds,
+  preferred,
+  onSave,
+  onClose,
+}: PlaylistAddProps & {
+  trackIds: number[]
+  preferred?: Playlist
+}) {
+  const [destination, setDestination] = useState<PlaylistDestination>(
+    preferred?.id ?? (library.playlists.length ? null : 'new'),
+  )
+  const [name, setName] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const ids = new Set(trackIds)
+  const chosen = library.albums.flatMap((album) =>
+    album.tracks
+      .filter(
+        (track) => ids.has(track.id) && !track.missing && !track.deletedAt,
+      )
+      .map((track) => ({ track, album })),
+  )
+  const playlist = library.playlists.find((item) => item.id === destination)
+  const valid =
+    !!chosen.length && (destination === 'new' ? !!name.trim() : !!playlist)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving || !valid) return
+    const result = appendTracks(
+      playlist,
+      name,
+      chosen.map(({ track }) => track.id),
+    )
+    if (!result.success) {
+      setError(result.error.issues[0].message)
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await onSave(playlist?.id ?? null, result.data)
+      onClose()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      title="プレイリストに曲を追加"
+      className="playlist-target-dialog"
+      busy={saving}
+      onClose={onClose}
+    >
+      <p className="editor-description">
+        {chosen.length === 1 ? (
+          <>
+            <strong>{chosen[0].track.title}</strong> · {chosen[0].album.title}
+          </>
+        ) : (
+          `${chosen.length}曲を選択中`
+        )}
+      </p>
+      {error && (
+        <div className="notice" role="alert">
+          {error}
+        </div>
+      )}
+      <form onSubmit={(event) => void submit(event)}>
+        <fieldset disabled={saving}>
+          {library.playlists.length > 0 && (
+            <PlaylistDestinations
+              playlists={library.playlists}
+              value={destination}
+              onChange={setDestination}
+              disabled={saving}
+            />
+          )}
+          {destination === 'new' && (
+            <label className="playlist-new-name">
+              プレイリスト名
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={100}
+                required
+                autoComplete="off"
+              />
+            </label>
+          )}
+        </fieldset>
+        <div className="editor-actions">
+          <button
+            className="button secondary"
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+          >
+            キャンセル
+          </button>
+          <button className="button primary" disabled={saving || !valid}>
+            {chosen.length}曲を追加
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function PlaylistTrackPicker({
+  library,
+  playlist,
+  onSave,
+  onClose,
+}: PlaylistAddProps & { playlist?: Playlist }) {
   const tracks = library.albums.flatMap((album) =>
     album.tracks.map((track) => ({ album, track })),
   )
-  const [trackIds, setTrackIds] = useState<number[]>(initialTrackIds ?? [])
-  const [albumId, setAlbumId] = useState(
-    tracks.find(({ track }) => initialTrackIds?.includes(track.id))?.album.id ??
-      library.albums[0]?.id ??
-      0,
-  )
+  const [trackIds, setTrackIds] = useState<number[]>([])
+  const [albumId, setAlbumId] = useState(library.albums[0]?.id ?? 0)
   const [query, setQuery] = useState('')
   const terms = query
     .normalize('NFKC')
@@ -605,30 +754,16 @@ export function PlaylistAddDialog({
   for (const { album } of chosen)
     selectedCounts.set(album.id, (selectedCounts.get(album.id) ?? 0) + 1)
   const activeAlbum = albums.find((album) => album.id === albumId)
-  const fixedPlaylist =
-    initialTrackIds === undefined
-      ? library.playlists.find((item) => item.id === initialPlaylistId)
-      : undefined
-  const [playlistId, setPlaylistId] = useState(
-    initialPlaylistId ?? library.playlists[0]?.id ?? 0,
-  )
-  const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const playlist = library.playlists.find((item) => item.id === playlistId)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (saving || !chosen.length) return
-    const result = playlistDetailsSchema.safeParse({
-      name: playlist?.name ?? name,
-      entries: [
-        ...(playlist?.entries ?? []),
-        ...chosen.map(({ track }) => ({
-          id: crypto.randomUUID(),
-          trackId: track.id,
-        })),
-      ],
-    })
+    if (saving || !chosen.length || !playlist) return
+    const result = appendTracks(
+      playlist,
+      playlist.name,
+      chosen.map(({ track }) => track.id),
+    )
     if (!result.success) {
       setError(result.error.issues[0].message)
       return
@@ -636,7 +771,7 @@ export function PlaylistAddDialog({
     setSaving(true)
     setError(null)
     try {
-      await onSave(playlist?.id ?? null, result.data)
+      await onSave(playlist.id, result.data)
       onClose()
     } catch (failure) {
       setError(errorMessage(failure))
@@ -647,9 +782,7 @@ export function PlaylistAddDialog({
   return (
     <Modal
       title={
-        fixedPlaylist
-          ? `「${fixedPlaylist.name}」に曲を追加`
-          : 'プレイリストに曲を追加'
+        playlist ? `「${playlist.name}」に曲を追加` : 'プレイリストに曲を追加'
       }
       busy={saving}
       onClose={onClose}
@@ -820,42 +953,6 @@ export function PlaylistAddDialog({
               </div>
             </section>
           </div>
-          {!fixedPlaylist && (
-            <div className="playlist-target-fields">
-              <div>
-                <label htmlFor="playlist-add-target">
-                  追加先のプレイリスト
-                </label>
-                <select
-                  id="playlist-add-target"
-                  value={playlistId}
-                  onChange={(event) =>
-                    setPlaylistId(Number(event.target.value))
-                  }
-                >
-                  {library.playlists.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                  <option value={0}>新しいプレイリストを作成</option>
-                </select>
-              </div>
-              {!playlist && (
-                <div>
-                  <label htmlFor="playlist-add-name">プレイリスト名</label>
-                  <input
-                    id="playlist-add-name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    maxLength={100}
-                    required
-                    autoComplete="off"
-                  />
-                </div>
-              )}
-            </div>
-          )}
         </fieldset>
         <div className="playlist-add-footer">
           <strong role="status" aria-live="polite">
@@ -872,7 +969,7 @@ export function PlaylistAddDialog({
             </button>
             <button
               className="button primary"
-              disabled={saving || !chosen.length || (!playlist && !name.trim())}
+              disabled={saving || !chosen.length || !playlist}
             >
               {chosen.length}曲を追加
             </button>

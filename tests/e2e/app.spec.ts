@@ -532,6 +532,7 @@ test('playlists edit order and names, add tracks from menus, persist and delete 
       name: /に曲を追加$/,
       exact: true,
     })
+    await add.getByRole('radio', { name: '練習用', exact: true }).check()
     await add
       .getByRole('button', { name: /^\d+曲を追加$/, exact: true })
       .click()
@@ -864,8 +865,8 @@ test('album-style playlist pages and bulk album selection preserve playback, sel
       name: /に曲を追加$/,
       exact: true,
     })
-    await expect(picker.getByRole('checkbox').first()).toBeChecked()
-    await expect(picker.getByRole('checkbox').nth(1)).toBeChecked()
+    await expect(picker).toContainText('2曲を選択中')
+    await expect(picker.getByRole('checkbox')).toHaveCount(0)
     await picker
       .getByRole('button', { name: 'キャンセル', exact: true })
       .click()
@@ -1125,8 +1126,8 @@ test('playlist track menus share library actions and reservations while removal 
       exact: true,
     })
     await add
-      .getByRole('combobox', { name: '追加先のプレイリスト', exact: true })
-      .selectOption('0')
+      .getByRole('radio', { name: '新しいプレイリストを作成', exact: true })
+      .check()
     await add
       .getByRole('textbox', { name: 'プレイリスト名', exact: true })
       .fill('予備用')

@@ -10,6 +10,7 @@ export function RemoteTrackActions({
   reserveDisabled = false,
   onReserve,
   storage,
+  playlist,
   actions = [],
 }: {
   title: string
@@ -22,11 +23,19 @@ export function RemoteTrackActions({
     disabled: boolean
     onSelect: () => void
   }
+  playlist?: {
+    disabled: boolean
+    onSelect: (trigger: HTMLElement) => void
+  }
   actions?: RemoteLibraryAction[]
 }) {
   const details = useRemoteActionMenu()
   const menuDisabled =
-    (disabled || reserveDisabled) && !storage && !sourceLabel && !actions.length
+    (disabled || reserveDisabled) &&
+    !storage &&
+    !sourceLabel &&
+    !playlist &&
+    !actions.length
   return (
     <details ref={details} className="remote-track-actions">
       <summary
@@ -74,6 +83,21 @@ export function RemoteTrackActions({
             </button>
             <hr />
           </>
+        )}
+        {playlist && (
+          <button
+            disabled={playlist.disabled}
+            onClick={() => {
+              const menu = details.current
+              const trigger = menu?.querySelector('summary')
+              if (!menu || !trigger) return
+              menu.open = false
+              playlist.onSelect(trigger)
+            }}
+          >
+            <ListPlus size={18} />
+            プレイリストに追加
+          </button>
         )}
         <button
           disabled={disabled || reserveDisabled}

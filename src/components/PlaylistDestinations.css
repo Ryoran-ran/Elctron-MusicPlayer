@@ -1,0 +1,54 @@
+.playlist-destination-list {
+  max-height: min(38vh, 290px);
+  overflow-y: auto;
+  border: 1px solid var(--line, var(--border));
+  border-radius: 10px;
+}
+.playlist-destinations .playlist-destination-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  margin: 0;
+  padding: 9px 12px;
+  color: inherit;
+  cursor: pointer;
+}
+.playlist-destination-row + .playlist-destination-row {
+  border-top: 1px solid var(--line, var(--border));
+}
+.playlist-destination-row :is(strong, small) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.playlist-destination-row :is(svg, small),
+.playlist-destination-empty {
+  color: var(--muted);
+}
+.playlist-destination-row:has(input:checked) {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.playlist-destination-row:has(input:checked) svg {
+  color: var(--accent);
+}
+.playlist-destinations .playlist-destination-row input {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.playlist-destinations > input[type='search'] {
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, var(--border));
+  border-radius: 8px;
+  font-size: 16px;
+}
+.playlist-destination-empty {
+  padding: 8px 12px;
+}
