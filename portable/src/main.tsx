@@ -44,10 +44,23 @@ import {
   Settings2,
   ScanQrCode,
   ChevronRight,
+  ImagePlus,
+  Move,
+  ListOrdered,
+  Pencil,
+  Plus,
+  Trash2,
+  Undo2,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
 import { PortableDrawer } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
+import { PortableAudioImport } from './PortableAudioImport'
+import {
+  PortableLibraryEditors,
+  type LibraryEditor,
+} from './PortableLibraryEditors'
+import type { RemoteLibraryAction } from '../../src/remote/useRemoteActionMenu'
 import { PortableQRScanner } from './PortableQRScanner'
 import { PortableQRPhoto } from './PortableQRPhoto'
 import { PortableDiagnostics } from './PortableDiagnostics'
@@ -113,6 +126,8 @@ function App() {
     launch.connection || launch.error ? 'connection' : null,
   )
   const pageReturnFocus = useRef<HTMLElement>(null)
+  const [newAlbumImport, setNewAlbumImport] = useState(false)
+  const [libraryEditor, setLibraryEditor] = useState<LibraryEditor | null>(null)
   const connectionNoticeShown = useRef(false)
   const [toasts] = useState(() => new ToastStore())
   const [menuOpen, setMenuOpen] = useState(false)
@@ -268,9 +283,107 @@ function App() {
     setTracks(saved)
     setRegistered(registered)
     await local.reconnect()
+    client.refreshAlbumPlayback()
     const estimate = await navigator.storage?.estimate?.()
     const persistent = await navigator.storage?.persisted?.()
     setStorage({ ...estimate, persistent })
+  }
+  async function saveLibrary(edit: () => Promise<void>) {
+    if (gate.current || transfer.current)
+      throw new Error('進行中の操作が終わってからお試しください。')
+    gate.current = true
+    setBusy(true)
+    try {
+      try {
+        await edit()
+      } finally {
+        await refresh()
+      }
+    } finally {
+      gate.current = false
+      setBusy(false)
+    }
+  }
+  function albumActions(albumId: number): RemoteLibraryAction[] | undefined {
+    const selected = client.deviceAlbum(albumId)
+    if (!selected) return
+    const disabled = busy || !!download
+    const open =
+      (kind: 'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted') =>
+      () =>
+        setLibraryEditor({ kind, albumId })
+    return [
+      {
+        label: 'アルバム情報を編集',
+        icon: <Pencil size={18} />,
+        action: open('album'),
+        disabled,
+      },
+      {
+        label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
+        icon: <ImagePlus size={18} />,
+        action: open('cover'),
+        disabled,
+      },
+      ...(selected.album.coverUrl
+        ? [
+            {
+              label: '画像の位置を調整',
+              icon: <Move size={18} />,
+              action: open('adjust'),
+              disabled,
+            },
+          ]
+        : []),
+      {
+        label: '曲を追加',
+        icon: <Plus size={18} />,
+        action: open('add'),
+        disabled,
+      },
+      ...(selected.album.tracks.length > 1
+        ? [
+            {
+              label: '曲を並べ替え',
+              icon: <ListOrdered size={18} />,
+              action: open('reorder'),
+              disabled,
+            },
+          ]
+        : []),
+      ...(selected.deleted.length
+        ? [
+            {
+              label: '削除した曲',
+              icon: <Undo2 size={18} />,
+              action: open('deleted'),
+              disabled,
+            },
+          ]
+        : []),
+    ]
+  }
+  function trackActions(
+    albumId: number,
+    trackId: number,
+  ): RemoteLibraryAction[] | undefined {
+    if (!client.deviceAlbum(albumId) || !client.deviceTrack(trackId)) return
+    const disabled = busy || !!download
+    return [
+      {
+        label: '曲の情報を編集',
+        icon: <Pencil size={18} />,
+        action: () => setLibraryEditor({ kind: 'track', albumId, trackId }),
+        disabled,
+      },
+      {
+        label: '曲を削除',
+        icon: <Trash2 size={18} />,
+        action: () => setLibraryEditor({ kind: 'delete', albumId, trackId }),
+        disabled,
+        danger: true,
+      },
+    ]
   }
   async function action(fn: () => Promise<unknown>, connecting = false) {
     if (gate.current) return
@@ -750,6 +863,7 @@ function App() {
   }
   const closePage = () => {
     setScannerOpen(false)
+    setNewAlbumImport(false)
     setPage(null)
   }
   const connecting = state.phase === 'loading'
@@ -1265,7 +1379,9 @@ function App() {
               <PortablePage
                 key="import"
                 title="音源を取り込む"
-                onClose={closePage}
+                onClose={() => {
+                  if (!busy) closePage()
+                }}
                 returnFocusRef={pageReturnFocus}
               >
                 <section
@@ -1293,6 +1409,28 @@ function App() {
                       }}
                     />
                   </label>
+                </section>
+                <section
+                  className="portable-panel"
+                  aria-label="アルバムとして取り込む"
+                >
+                  {newAlbumImport ? (
+                    <>
+                      <h2>アルバムとして取り込む</h2>
+                      <PortableAudioImport
+                        disabled={busy || !initialized || !!download}
+                        run={saveLibrary}
+                        onComplete={(notice) => notify(notice, 'success')}
+                      />
+                    </>
+                  ) : (
+                    <button
+                      disabled={busy || !initialized || !!download}
+                      onClick={() => setNewAlbumImport(true)}
+                    >
+                      フォルダ・複数ファイルからアルバムを作成
+                    </button>
+                  )}
                 </section>
                 <ToastViewport store={toasts} />
               </PortablePage>
@@ -1386,21 +1524,29 @@ function App() {
                         永続保存をリクエスト
                       </button>
                       <ul>
-                        {tracks.map((track) => (
-                          <li key={track.key}>
-                            <span>
-                              {track.title}
-                              <small>{track.album}</small>
-                            </span>
-                            <button
-                              aria-label={`${track.title}を端末から削除`}
-                              disabled={busy || !!download}
-                              onClick={() => removeSavedTracks([track])}
-                            >
-                              端末から削除
-                            </button>
-                          </li>
-                        ))}
+                        {tracks.map((track) => {
+                          const id = local.savedTrackId(track.key)
+                          const displayed =
+                            (id && local.savedTrack(id)) || track
+                          return (
+                            <li key={track.key}>
+                              <span>
+                                {displayed.title}
+                                <small>
+                                  {displayed.album}
+                                  {track.deletedAt && ' · 削除した曲'}
+                                </small>
+                              </span>
+                              <button
+                                aria-label={`${displayed.title}を端末から削除`}
+                                disabled={busy || !!download}
+                                onClick={() => removeSavedTracks([track])}
+                              >
+                                端末から削除
+                              </button>
+                            </li>
+                          )
+                        })}
                       </ul>
                     </section>
                   )}
@@ -1475,6 +1621,8 @@ function App() {
         }}
         onDownload={downloadTrack}
         onDownloadAlbum={downloadAlbum}
+        albumActions={albumActions}
+        trackActions={trackActions}
         onRemoveSavedAlbum={removeSavedAlbum}
         downloadDisabled={busy || !state.connected || !!download}
         onRemoveSaved={(id) => removeSavedTracks(client.savedTracks(id))}
@@ -1485,6 +1633,19 @@ function App() {
         sharedLibrary
         libraryViewReady={initialized && !connecting}
       />
+      {libraryEditor && (
+        <PortableLibraryEditors
+          editor={libraryEditor}
+          client={client}
+          busy={busy}
+          run={saveLibrary}
+          onClose={() => setLibraryEditor(null)}
+          onComplete={(notice) => {
+            setLibraryEditor(null)
+            notify(notice, 'success')
+          }}
+        />
+      )}
       {!menuOpen && !page && <ToastViewport store={toasts} />}
       {scannerOpen && page === 'connection' && (
         <PortableQRScanner

@@ -1,4 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+
+export interface RemoteLibraryAction {
+  label: string
+  icon: ReactNode
+  action: () => void
+  disabled?: boolean
+  danger?: boolean
+}
 
 export function useRemoteActionMenu() {
   const details = useRef<HTMLDetailsElement>(null)

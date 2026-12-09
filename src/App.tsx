@@ -43,6 +43,7 @@ import type {
   Track,
   TrackDetails,
 } from '../shared/types'
+import { coverUrl } from '../shared/types'
 import { Cover } from './components/Cover'
 import { HistoryPanel } from './components/HistoryPanel'
 import { recordHistory } from './features/player/history'
@@ -1719,11 +1720,16 @@ export default function App() {
           onClose={() => setEditingAlbum(null)}
         />
       )}
-      {adjustingCover && library && (
+      {adjustingCover?.coverPath && library && (
         <CoverEditor
           key={`${adjustingCover.id}:${adjustingCover.coverPath}`}
-          album={adjustingCover}
-          token={library.token}
+          title={adjustingCover.title}
+          imageUrl={coverUrl(
+            library.token,
+            adjustingCover.id,
+            adjustingCover.coverPath,
+          )}
+          initialAdjustment={adjustingCover.coverAdjustment}
           onSave={saveCoverAdjustment}
           onClose={() => setAdjustingCover(null)}
         />

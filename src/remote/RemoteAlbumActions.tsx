@@ -1,5 +1,8 @@
 import { Download, MoreHorizontal, Trash2 } from 'lucide-react'
-import { useRemoteActionMenu } from './useRemoteActionMenu'
+import {
+  useRemoteActionMenu,
+  type RemoteLibraryAction,
+} from './useRemoteActionMenu'
 
 interface AlbumAction {
   disabled: boolean
@@ -9,10 +12,12 @@ export function RemoteAlbumActions({
   title,
   download,
   remove,
+  actions = [],
 }: {
   title: string
   download?: AlbumAction
   remove?: AlbumAction
+  actions?: RemoteLibraryAction[]
 }) {
   const details = useRemoteActionMenu()
   return (
@@ -27,6 +32,21 @@ export function RemoteAlbumActions({
         className="remote-track-menu"
         aria-label={`${title}のアルバム操作メニュー`}
       >
+        {actions.map(({ label, icon, disabled, danger, action }) => (
+          <button
+            key={label}
+            disabled={disabled}
+            className={danger ? 'remote-danger' : undefined}
+            onClick={() => {
+              details.current!.open = false
+              action()
+            }}
+          >
+            {icon}
+            {label}
+          </button>
+        ))}
+        {!!actions.length && (download || remove) && <hr />}
         {download && (
           <button
             aria-label={`${title}を端末へまとめて保存`}

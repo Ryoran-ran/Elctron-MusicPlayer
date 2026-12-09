@@ -1314,6 +1314,175 @@ test('Portable album cards keep Japanese title order after saving and reloading 
   }
 })
 
+test('Portable imports folders and manages directly imported albums offline', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-edit-album-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    const folder = path.join(root, 'Practice')
+    await mkdir(folder)
+    await writeFile(path.join(folder, 'Waltz.wav'), silence())
+    await writeFile(path.join(folder, 'Tango.wav'), silence())
+    await writeFile(path.join(folder, 'Notes.txt'), 'Test folder')
+    const jacket = await sharp({
+      create: { width: 32, height: 48, channels: 3, background: '#6d5bd0' },
+    })
+      .png()
+      .toBuffer()
+    await writeFile(path.join(folder, 'cover.png'), jacket)
+    await app.evaluate(async ({ session }) => {
+      const browser = session.fromPartition('persist:portable-proof')
+      browser.enableNetworkEmulation({ offline: true })
+      await browser.closeAllConnections()
+    })
+    const importer = await importMusic(page)
+    await importer
+      .getByRole('button', { name: 'フォルダ・複数ファイルからアルバムを作成' })
+      .click()
+    await importer.getByLabel('フォルダを選択').setInputFiles(folder)
+    await expect(importer.getByLabel('アルバム名')).toHaveValue('Practice')
+    await importer
+      .getByRole('button', { name: 'アルバムとして取り込む' })
+      .click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: 'Practice 2曲', exact: true })
+      .click()
+    await (
+      await albumMenu(page, 'Practice')
+    )
+      .getByRole('button', { name: 'アルバム情報を編集' })
+      .click()
+    const albumEditor = page.getByRole('dialog', { name: 'アルバム情報を編集' })
+    await albumEditor.getByLabel('アルバム名').fill('Lesson')
+    await albumEditor.getByLabel('アーティスト名').fill('My band')
+    await albumEditor.getByLabel('メモ').fill('レッスン用')
+    await albumEditor.getByRole('button', { name: '保存する' }).click()
+    await expect(page.getByRole('heading', { name: 'Lesson' })).toBeVisible()
+    await expect(page.getByText('レッスン用', { exact: true })).toBeVisible()
+
+    const cover = page.locator('.remote-album-heading img')
+    await expect(cover).toBeVisible()
+    const artwork = page.getByRole('dialog', { name: 'ジャケット画像を登録' })
+    await (
+      await albumMenu(page, 'Lesson')
+    )
+      .getByRole('button', { name: '画像を変更・削除' })
+      .click()
+    await artwork.getByRole('button', { name: '画像を削除' }).click()
+    await expect(cover).not.toBeVisible()
+    await (
+      await albumMenu(page, 'Lesson')
+    )
+      .getByRole('button', { name: '画像を登録' })
+      .click()
+    await artwork.getByLabel('画像ファイルを選択').setInputFiles({
+      name: 'cover.png',
+      mimeType: 'image/png',
+      buffer: jacket,
+    })
+    await expect(cover).toBeVisible()
+    await (
+      await albumMenu(page, 'Lesson')
+    )
+      .getByRole('button', { name: '画像の位置を調整' })
+      .click()
+    const adjust = page.getByRole('dialog', { name: '画像の位置を調整' })
+    await adjust
+      .getByRole('spinbutton', { name: '傾きを数値で入力' })
+      .fill('25')
+    await adjust.getByRole('button', { name: '保存する' }).click()
+    await expect(cover).toHaveCSS('transform', /.+/)
+
+    await (
+      await trackMenu(page, 'Waltz')
+    )
+      .getByRole('button', { name: '曲の情報を編集' })
+      .click()
+    const trackEditor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await trackEditor.getByLabel('曲名').fill('Waltz Edited')
+    await trackEditor.getByRole('button', { name: '保存する' }).click()
+    await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
+    await (
+      await albumMenu(page, 'Lesson')
+    )
+      .getByRole('button', { name: '曲を並べ替え' })
+      .click()
+    const reorder = page.getByRole('dialog', { name: '曲を並べ替え' })
+    await reorder
+      .getByRole('button', { name: 'Waltz Editedを移動' })
+      .press('ArrowUp')
+    await expect(reorder.locator('li span')).toHaveText([
+      'Waltz Edited',
+      'Tango',
+    ])
+    await reorder.getByRole('button', { name: '閉じる', exact: true }).click()
+
+    await (
+      await albumMenu(page, 'Lesson')
+    )
+      .getByRole('button', { name: '曲を追加' })
+      .click()
+    const add = page.getByRole('dialog', { name: '曲を追加' })
+    await add.getByLabel('追加する音源ファイル').setInputFiles({
+      name: 'Samba.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await add.getByRole('button', { name: '曲を追加する' }).click()
+    await expect(trackTitle(page, 'Samba')).toBeVisible()
+    await trackTitle(page, 'Waltz Edited').click()
+    await expect.poll(() => paused(page)).toBe(false)
+    await (
+      await trackMenu(page, 'Waltz Edited')
+    )
+      .getByRole('button', { name: '曲を削除' })
+      .click()
+    const deletion = page.getByRole('dialog', { name: '曲を削除しますか？' })
+    await deletion.getByRole('button', { name: '削除する' }).click()
+    await expect(trackTitle(page, 'Waltz Edited')).not.toBeVisible()
+    await expect.poll(() => paused(page)).toBe(true)
+    await expect.poll(() => counts(page)).toEqual({ tracks: 3, media: 1 })
+
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'Lesson' })).toBeVisible()
+    await expect(cover).toBeVisible()
+    await expect(cover).toHaveAttribute('style', /rotate\(25deg\)/)
+    const openDeleted = async () => {
+      await (
+        await albumMenu(page, 'Lesson')
+      )
+        .getByRole('button', { name: '削除した曲' })
+        .click()
+      return page.getByRole('dialog', { name: '削除した曲' })
+    }
+    let trash = await openDeleted()
+    await trash.getByRole('button', { name: 'Waltz Editedを復元' }).click()
+    await trash.getByRole('button', { name: '閉じる', exact: true }).click()
+    await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
+    await (
+      await trackMenu(page, 'Samba')
+    )
+      .getByRole('button', { name: '曲を削除' })
+      .click()
+    await deletion.getByRole('button', { name: '削除する' }).click()
+    trash = await openDeleted()
+    await trash.getByRole('button', { name: 'Sambaを完全に削除' }).click()
+    await page
+      .getByRole('dialog', { name: '曲を完全に削除しますか？' })
+      .getByRole('button', { name: '完全に削除する' })
+      .click()
+    await expect(trash.getByText('削除した曲はありません。')).toBeVisible()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable reload restores an offline album, selected song, query and scroll without starting playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-view-'))
   const host = await server()
@@ -2285,6 +2454,17 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     await page.getByRole('button', { name: 'Jackets 2曲', exact: true }).click()
     await downloadAlbum(page, 'Jackets')
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
+    await expect(
+      (await albumMenu(page, 'Jackets')).getByRole('button', {
+        name: 'アルバム情報を編集',
+      }),
+    ).toHaveCount(0)
+    await expect(
+      (await trackMenu(page, 'One')).getByRole('button', {
+        name: '曲の情報を編集',
+      }),
+    ).toHaveCount(0)
+    await page.keyboard.press('Escape')
     // Read persisted jacket information separately from the connected PC view.
     const saved = () =>
       page.evaluate(async () => {

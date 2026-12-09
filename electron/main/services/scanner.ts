@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { parseFile } from 'music-metadata'
 import { relativePath, safePath } from './paths'
+import { coverNames } from '../../../shared/import'
 
 export interface ScannedTrack {
   title: string
@@ -18,7 +19,6 @@ export interface ScannedAlbum {
   tracks: ScannedTrack[]
 }
 export const audioExtensions = new Set(['.mp3', '.wav', '.m4a'])
-export const coverNames = /^(cover|front|folder)\.(jpg|jpeg|png|webp)$/i
 const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
 
 export async function scanLibrary(

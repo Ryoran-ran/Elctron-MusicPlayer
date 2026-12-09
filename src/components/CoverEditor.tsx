@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { LoaderCircle, Minus, Plus, RotateCcw, X } from 'lucide-react'
-import type { Album } from '../../shared/types'
-import { coverUrl } from '../../shared/types'
 import {
   DEFAULT_COVER_ADJUSTMENT,
   moveCover,
@@ -59,21 +57,22 @@ function CoverNumberInput({
 }
 
 export function CoverEditor({
-  album,
-  token,
+  title,
+  imageUrl,
+  initialAdjustment,
   onSave,
   onClose,
 }: {
-  album: Album
-  token: string
+  title: string
+  imageUrl: string
+  initialAdjustment: CoverAdjustment
   onSave: (adjustment: CoverAdjustment) => Promise<void>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const drag = useRef<{ id: number; x: number; y: number } | null>(null)
-  const [adjustment, setAdjustment] = useState<CoverAdjustment>(
-    album.coverAdjustment,
-  )
+  const [adjustment, setAdjustment] =
+    useState<CoverAdjustment>(initialAdjustment)
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -188,8 +187,8 @@ export function CoverEditor({
             }}
           >
             <img
-              src={coverUrl(token, album.id, album.coverPath!)}
-              alt={`${album.title} の位置調整プレビュー`}
+              src={imageUrl}
+              alt={`${title} の位置調整プレビュー`}
               draggable={false}
               style={coverImageStyle(adjustment, imageSize)}
               onLoad={(event) =>

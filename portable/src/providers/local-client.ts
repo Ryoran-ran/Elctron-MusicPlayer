@@ -6,10 +6,16 @@ import type {
   RemoteSession,
 } from '../../../shared/remote'
 import { DEFAULT_COVER_ADJUSTMENT } from '../../../shared/cover'
-import { listTracks, setSetting, type SavedTrack } from '../storage/library'
+import {
+  getSetting,
+  listTracks,
+  savedAlbumKey,
+  setSetting,
+  type SavedTrack,
+} from '../storage/library'
+import { listAlbumEdits } from '../storage/album-edits'
 import { remoteSettingsSchema } from '../../../shared/remote'
 import { normalizeSpeed } from '../../../shared/playback'
-import { getSetting } from '../storage/library'
 import { LocalPlayback, type LocalPlaybackContext } from './local'
 
 const session: RemoteSession = {
@@ -27,6 +33,7 @@ export class LocalClient implements MusicClient {
     queue: [],
   }
   private tracks = new Map<number, SavedTrack>()
+  private albumKeys = new Map<number, string>()
   private ids = new Map<string, number>()
   private nextId = 1
   private covers: string[] = []
@@ -34,6 +41,7 @@ export class LocalClient implements MusicClient {
   private state: MusicSnapshot
   private unsubscribe: () => void
   private initialized = false
+  private reload = 0
   constructor(readonly playback: LocalPlayback) {
     this.state = this.makeSnapshot()
     this.unsubscribe = playback.subscribe(() => this.publish())
@@ -44,6 +52,9 @@ export class LocalClient implements MusicClient {
   }
   savedTrackId(key: string) {
     return this.ids.get(key)
+  }
+  albumKey(id: number) {
+    return this.albumKeys.get(id)
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -135,7 +146,9 @@ export class LocalClient implements MusicClient {
         await this.playback.command({ type: 'muted', value: preferences.muted })
       this.initialized = true
     }
-    const saved = await listTracks()
+    const reload = ++this.reload
+    const [saved, edits] = await Promise.all([listTracks(), listAlbumEdits()])
+    if (reload !== this.reload) return
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const covers: string[] = []
     const tracks = new Map<number, SavedTrack>()
@@ -145,13 +158,12 @@ export class LocalClient implements MusicClient {
         id = this.nextId++
         this.ids.set(track.key, id)
       }
-      tracks.set(id, track)
-      const key = track.metadata
-        ? `${track.metadata.hostId}:${track.metadata.album.id}`
-        : 'files'
+      const key = savedAlbumKey(track)
+      const edit = edits.get(key)
       let album = albums.get(key)
       if (!album) {
-        const coverUrl = track.cover ? URL.createObjectURL(track.cover) : null
+        const cover = edit?.cover ?? track.cover
+        const coverUrl = cover ? URL.createObjectURL(cover) : null
         if (coverUrl) covers.push(coverUrl)
         album = {
           id: albums.size + 1,
@@ -159,47 +171,73 @@ export class LocalClient implements MusicClient {
           artist: track.metadata?.album.artist ?? '',
           memo: track.metadata?.album.memo,
           tags: track.metadata?.album.tags ?? [],
+          ...edit?.details,
           coverAdjustment:
-            track.metadata?.album.coverAdjustment ?? DEFAULT_COVER_ADJUSTMENT,
+            edit?.adjustment ??
+            track.metadata?.album.coverAdjustment ??
+            DEFAULT_COVER_ADJUSTMENT,
           coverUrl,
           tracks: [],
         }
         albums.set(key, album)
       }
+      tracks.set(id, {
+        ...track,
+        title: track.edits?.title ?? track.title,
+        album: album.title,
+      })
       album.tracks.push({
         id,
         title: track.title,
         artist: track.metadata?.track.artist ?? '',
         memo: track.metadata?.track.memo,
-        trackNumber: track.metadata?.track.trackNumber,
+        trackNumber: track.metadata?.track.trackNumber ?? track.trackNumber,
         duration: track.metadata?.track.duration ?? null,
         missing: false,
         tags: track.metadata?.track.tags ?? [],
+        ...track.edits,
       })
     }
     for (const album of albums.values())
       album.tracks.sort(
         (a, b) =>
-          (tracks.get(a.id)?.metadata?.track.trackNumber ?? 0) -
-            (tracks.get(b.id)?.metadata?.track.trackNumber ?? 0) ||
+          (a.trackNumber ?? 0) - (b.trackNumber ?? 0) ||
           a.title.localeCompare(b.title, 'ja', { numeric: true }),
       )
+    for (const [key, edit] of edits) {
+      if (albums.has(key) || !edit.title) continue
+      const coverUrl = edit.cover ? URL.createObjectURL(edit.cover) : null
+      if (coverUrl) covers.push(coverUrl)
+      albums.set(key, {
+        id: albums.size + 1,
+        title: edit.title,
+        artist: '',
+        tags: [],
+        ...edit.details,
+        coverAdjustment: edit.adjustment ?? DEFAULT_COVER_ADJUSTMENT,
+        coverUrl,
+        tracks: [],
+      })
+    }
     for (const url of this.covers) URL.revokeObjectURL(url)
     this.covers = covers
     this.tracks = tracks
+    this.albumKeys = new Map([...albums].map(([key, album]) => [album.id, key]))
     this.library = {
       albums: [...albums.values()],
       groups: [],
       playlists: [],
       queue: [],
     }
-    this.playback.reconcile(saved)
+    this.playback.reconcile(
+      [...tracks.values()].filter((track) => !track.deletedAt),
+    )
     for (const album of this.library.albums)
       this.playback.updateContext({
         id: `album:${album.id}`,
         items: album.tracks.flatMap((item) => {
           const track = tracks.get(item.id)
-          return track ? [{ track, entryId: null }] : []
+          return track && !track.deletedAt ? [{ track, entryId: null }] : []
         }),
       })
     this.publish()
@@ -211,7 +249,8 @@ export class LocalClient implements MusicClient {
     autoplay = false,
   ) {
     const track = this.tracks.get(trackId)
-    if (!track) throw new Error('この曲を端末に保存してから再生してください。')
+    if (!track || track.deletedAt)
+      throw new Error('この曲を端末に保存してから再生してください。')
     const album = this.library.albums.find((album) =>
       album.tracks.some((item) => item.id === trackId),
     )!
@@ -219,7 +258,7 @@ export class LocalClient implements MusicClient {
       id: `album:${album.id}`,
       items: album.tracks.flatMap((item) => {
         const track = this.tracks.get(item.id)
-        return track ? [{ track, entryId: null }] : []
+        return track && !track.deletedAt ? [{ track, entryId: null }] : []
       }),
     }
     await this.playback.select(track, selectionContext, entryId, autoplay)
@@ -244,7 +283,7 @@ export class LocalClient implements MusicClient {
       )
     } else if (command.type === 'reserve') {
       const track = this.tracks.get(command.trackId)
-      if (!track)
+      if (!track || track.deletedAt)
         throw new Error('この曲を端末に保存してから予約してください。')
       this.playback.reserve(track, command.kind)
     } else {
@@ -270,6 +309,7 @@ export class LocalClient implements MusicClient {
     return session
   }
   dispose() {
+    this.reload++
     this.unsubscribe()
     for (const url of this.covers) URL.revokeObjectURL(url)
     this.covers = []

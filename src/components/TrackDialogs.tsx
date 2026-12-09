@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import { LoaderCircle, RotateCcw, X } from 'lucide-react'
-import type { Album, Track, TrackDetails } from '../../shared/types'
+import type { Track, TrackDetails } from '../../shared/types'
 import { trackDetailsSchema } from '../../shared/validation'
 import { errorMessage } from '../utils/errors'
 import { TagInput } from './Tags'
@@ -64,7 +64,7 @@ export function TrackEditor({
   onClose,
   tagSuggestions,
 }: {
-  track: Track
+  track: Pick<Track, 'title' | 'artist' | 'trackNumber' | 'memo' | 'tags'>
   onSave: (details: TrackDetails) => Promise<void>
   onClose: () => void
   tagSuggestions: string[]
@@ -188,7 +188,7 @@ export function TrackDeletion({
   onDelete,
   onClose,
 }: {
-  track: Track
+  track: Pick<Track, 'title'>
   playing?: boolean
   permanent?: boolean
   onDelete: () => Promise<void>
@@ -251,19 +251,21 @@ export function TrackDeletion({
   )
 }
 
+type DeletedTrack = Pick<Track, 'id' | 'title' | 'trackNumber' | 'artist'>
+
 export function DeletedTracks({
   album,
   onRestore,
   onPurge,
   onClose,
 }: {
-  album: Album
+  album: { deletedTracks: DeletedTrack[] }
   onRestore: (id: number) => Promise<void>
   onPurge: (id: number) => Promise<void>
   onClose: () => void
 }) {
   const [restoring, setRestoring] = useState<number | null>(null)
-  const [purging, setPurging] = useState<Track | null>(null)
+  const [purging, setPurging] = useState<DeletedTrack | null>(null)
   const [error, setError] = useState<string | null>(null)
   async function restore(id: number) {
     if (restoring !== null) return

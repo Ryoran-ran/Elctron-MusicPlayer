@@ -1,4 +1,7 @@
-import { useRemoteActionMenu } from './useRemoteActionMenu'
+import {
+  useRemoteActionMenu,
+  type RemoteLibraryAction,
+} from './useRemoteActionMenu'
 import { MoreHorizontal, ListPlus, Flag, Download, Trash2 } from 'lucide-react'
 export function RemoteTrackActions({
   title,
@@ -7,6 +10,7 @@ export function RemoteTrackActions({
   reserveDisabled = false,
   onReserve,
   storage,
+  actions = [],
 }: {
   title: string
   sourceLabel?: string
@@ -18,9 +22,11 @@ export function RemoteTrackActions({
     disabled: boolean
     onSelect: () => void
   }
+  actions?: RemoteLibraryAction[]
 }) {
   const details = useRemoteActionMenu()
-  const menuDisabled = (disabled || reserveDisabled) && !storage && !sourceLabel
+  const menuDisabled =
+    (disabled || reserveDisabled) && !storage && !sourceLabel && !actions.length
   return (
     <details ref={details} className="remote-track-actions">
       <summary
@@ -37,6 +43,21 @@ export function RemoteTrackActions({
         {sourceLabel && (
           <p className="remote-track-menu-source">{sourceLabel}</p>
         )}
+        {actions.map(({ label, icon, disabled, danger, action }) => (
+          <button
+            key={label}
+            disabled={disabled}
+            className={danger ? 'remote-danger' : undefined}
+            onClick={() => {
+              details.current!.open = false
+              action()
+            }}
+          >
+            {icon}
+            {label}
+          </button>
+        ))}
+        {!!actions.length && <hr />}
         {storage && (
           <>
             <button

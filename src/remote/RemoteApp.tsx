@@ -51,6 +51,7 @@ import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
 import { RemoteAlbumActions } from './RemoteAlbumActions'
+import type { RemoteLibraryAction } from './useRemoteActionMenu'
 import {
   RemoteCollectionActions,
   RemoteCollectionEditor,
@@ -141,6 +142,8 @@ export function RemoteApp({
   onDownload,
   onDownloadAlbum,
   onRemoveSavedAlbum,
+  albumActions,
+  trackActions,
   downloadDisabled = false,
   onRemoveSaved,
   removeSavedDisabled = false,
@@ -170,6 +173,11 @@ export function RemoteApp({
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
   onRemoveSavedAlbum?: (albumId: number) => void
+  albumActions?: (albumId: number) => RemoteLibraryAction[] | undefined
+  trackActions?: (
+    albumId: number,
+    trackId: number,
+  ) => RemoteLibraryAction[] | undefined
   downloadDisabled?: boolean
   onRemoveSaved?: (trackId: number) => void
   removeSavedDisabled?: boolean
@@ -573,6 +581,7 @@ export function RemoteApp({
     ({ track }) => track.id === player?.reservation?.trackId,
   )
   const album = library?.albums.find((item) => item.id === albumId)
+  const activeAlbumActions = album && albumActions?.(album.id)
   const playlist = library?.playlists.find((item) => item.id === playlistId)
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
@@ -896,6 +905,7 @@ export function RemoteApp({
     entryId?: string,
     fromPlaylist = false,
   ) {
+    const actions = trackActions?.(item.album.id, item.track.id)
     const play: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'playPlaylist', playlistId: playlist.id, entryId }
@@ -959,6 +969,16 @@ export function RemoteApp({
               {time(item.track.duration)}
             </span>
           </small>
+          {actions && item.track.memo && (
+            <small className="portable-edit-memo">{item.track.memo}</small>
+          )}
+          {actions && !!item.track.tags.length && (
+            <span className="portable-edit-tags">
+              {item.track.tags.map((tag) => (
+                <span key={tag}>{tag}</span>
+              ))}
+            </span>
+          )}
         </button>
         {indicator && (
           <span
@@ -989,27 +1009,30 @@ export function RemoteApp({
         )}
         <RemoteTrackActions
           title={item.track.title}
+          actions={actions}
           sourceLabel={indicator?.label}
           storage={
-            saved
-              ? onRemoveSaved
-                ? {
-                    saved: true,
-                    disabled: removeSavedDisabled,
-                    onSelect: () => onRemoveSaved(item.track.id),
-                  }
-                : undefined
-              : onDownload
-                ? {
-                    saved: false,
-                    disabled:
-                      downloadDisabled ||
-                      (downloadableTrackIds
-                        ? !downloadableTrackIds.has(item.track.id)
-                        : item.track.missing),
-                    onSelect: () => onDownload(item.track.id),
-                  }
-                : undefined
+            actions
+              ? undefined
+              : saved
+                ? onRemoveSaved
+                  ? {
+                      saved: true,
+                      disabled: removeSavedDisabled,
+                      onSelect: () => onRemoveSaved(item.track.id),
+                    }
+                  : undefined
+                : onDownload
+                  ? {
+                      saved: false,
+                      disabled:
+                        downloadDisabled ||
+                        (downloadableTrackIds
+                          ? !downloadableTrackIds.has(item.track.id)
+                          : item.track.missing),
+                      onSelect: () => onDownload(item.track.id),
+                    }
+                  : undefined
           }
           disabled={disabled}
           reserveDisabled={
@@ -1629,6 +1652,16 @@ export function RemoteApp({
                             {album.title}
                           </h2>
                           <p>{album.artist || 'アーティスト未登録'}</p>
+                          {activeAlbumActions && album.memo && (
+                            <p className="portable-edit-memo">{album.memo}</p>
+                          )}
+                          {activeAlbumActions && !!album.tags.length && (
+                            <span className="portable-edit-tags">
+                              {album.tags.map((tag) => (
+                                <span key={tag}>{tag}</span>
+                              ))}
+                            </span>
+                          )}
                           {client?.albumSaveStatus ? (
                             albumSaveLabel(album)
                           ) : (
@@ -1638,11 +1671,16 @@ export function RemoteApp({
                             <span>すべて保存済み</span>
                           )}
                         </div>
-                        {(onDownloadAlbum || onRemoveSavedAlbum) && (
+                        {(onDownloadAlbum ||
+                          onRemoveSavedAlbum ||
+                          activeAlbumActions) && (
                           <RemoteAlbumActions
                             title={album.title}
+                            actions={activeAlbumActions}
                             download={
-                              onDownloadAlbum && !albumFullySaved(album)
+                              onDownloadAlbum &&
+                              !activeAlbumActions &&
+                              !albumFullySaved(album)
                                 ? {
                                     disabled:
                                       downloadDisabled ||
@@ -1659,6 +1697,7 @@ export function RemoteApp({
                             }
                             remove={
                               onRemoveSavedAlbum &&
+                              !activeAlbumActions &&
                               album.tracks.some((track) =>
                                 savedTrackIds?.has(track.id),
                               )
