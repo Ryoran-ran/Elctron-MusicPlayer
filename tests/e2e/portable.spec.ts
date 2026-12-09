@@ -1061,6 +1061,12 @@ test('connection settings persist and the disconnect banner stays visible across
     await expect(notices).toHaveCount(0)
     await expect(networkStatus(page)).toContainText('PC未接続')
     await expect(
+      connectionRegion.getByRole('button', {
+        name: 'PCへ再接続',
+        exact: true,
+      }),
+    ).toBeEnabled()
+    await expect(
       page.locator('.remote-network svg.lucide-wifi-off'),
     ).toBeVisible()
     await expect(page.locator('.remote-network .portable-spin')).toHaveCount(0)
@@ -1073,6 +1079,7 @@ test('connection settings persist and the disconnect banner stays visible across
     await expect(banner).toHaveText(originalMessage!)
     await expect(notices).toHaveCount(0)
     await closeMenu(page)
+    await expect(pcMode).toBeDisabled()
     await page.getByRole('button', { name: '端末で再生', exact: true }).click()
     await importMusic(page)
     const file = page.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
@@ -1098,20 +1105,37 @@ test('connection settings persist and the disconnect banner stays visible across
     await expect.poll(() => paused(page)).toBe(false)
     await page.unroute('**/api/**')
     await expect(networkStatus(page)).toContainText('PC接続中')
+    await expect(pcMode).toBeEnabled()
+    await expect(pcMode).toHaveAttribute('aria-pressed', 'false')
     expect(await paused(page)).toBe(false)
     const recoveredMenu = await menu(page)
     await expect(
       recoveredMenu.getByRole('region', { name: '接続と端末情報' }),
     ).not.toContainText(originalMessage!)
     await closeMenu(page)
+    await pcMode.click()
+    const switcher = page.getByRole('dialog', { name: '再生先の切り替え' })
+    const stopAndSwitch = switcher.getByRole('button', {
+      name: '停止して切り替え',
+      exact: true,
+    })
+    const keepPlayingAndSwitch = switcher.getByRole('button', {
+      name: '再生を続けて切り替え',
+      exact: true,
+    })
+    await expect(stopAndSwitch).toBeEnabled()
     streamOnly = false
     await block()
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await expect(networkStatus(page)).toContainText('PC未接続')
+    await expect(stopAndSwitch).toBeDisabled()
+    await expect(keepPlayingAndSwitch).toBeDisabled()
     expect(await paused(page)).toBe(false)
     await expect(notices).toHaveCount(0)
     await page.unroute('**/api/**')
     await expect(networkStatus(page)).toContainText('PC接続中')
+    await expect(stopAndSwitch).toBeEnabled()
+    await switcher.getByRole('button', { name: 'キャンセル' }).click()
     await (
       await openPlayer(page)
     )
@@ -1466,15 +1490,23 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       const searchTop = (await search.boundingBox())!.y
       expect(tabsTop).toBeLessThan(170)
       const pcMode = page.getByRole('button', { name: 'PCで再生', exact: true })
-      await pcMode.click()
-      await expect(pcMode).toHaveAttribute('aria-pressed', 'true')
-      expect((await tabs.boundingBox())!.y).toBe(tabsTop)
-      expect((await search.boundingBox())!.y).toBe(searchTop)
+      await expect(pcMode).toBeDisabled()
+      await expect(pcMode).toHaveAttribute('aria-pressed', 'false')
       if (width === 320) {
         const network = page.getByRole('button', { name: 'PC接続・登録を開く' })
         await expect(network).toHaveAccessibleDescription('PC未接続')
         await network.click()
-        await expect(connectionScreen(page)).toBeVisible()
+        const settings = connectionScreen(page)
+        await expect(settings).toBeVisible()
+        await expect(
+          settings.getByRole('button', { name: 'PCへ再接続', exact: true }),
+        ).toBeDisabled()
+        await expect(
+          settings.getByRole('button', {
+            name: 'QRコードを読み取る',
+            exact: true,
+          }),
+        ).toBeEnabled()
         await closeMenu(page)
         await expect(network).toBeFocused()
       }
@@ -1482,11 +1514,14 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
         name: '端末で再生',
         exact: true,
       })
-      await deviceMode.click()
+      await expect(deviceMode).toBeEnabled()
       await expect(deviceMode).toHaveAttribute('aria-pressed', 'true')
       expect((await tabs.boundingBox())!.y).toBe(tabsTop)
       expect((await search.boundingBox())!.y).toBe(searchTop)
       const drawer = await menu(page)
+      await expect(
+        drawer.getByRole('button', { name: 'PCへ再接続', exact: true }),
+      ).toBeDisabled()
       await expect(drawer.getByText(/Dance Music Portable · v/)).toBeAttached()
       expect(
         await drawer.evaluate(

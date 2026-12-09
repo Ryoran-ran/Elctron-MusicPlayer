@@ -538,6 +538,7 @@ function App() {
   }, [mode, playback, local, reportError])
   async function finishSwitch(next: Target, stop: boolean) {
     await action(async () => {
+      if (next === 'remote' && !remote.snapshot().connected) return
       if (mode === 'local' && stop) playback.stop()
       if (mode === 'remote') {
         if (state.connected && state.session?.controlId) {
@@ -566,12 +567,11 @@ function App() {
       setSwitchTo(null)
       setManaging(false)
       await setSetting('mode', next)
-      if (next === 'remote' && remote.pair && !state.connected)
-        await remote.connect(remote.pair)
     })
   }
   function switchMode(next: Target) {
     if (next === mode || busy || !initialized) return
+    if (next === 'remote' && !remote.snapshot().connected) return
     if (playing || (mode === 'remote' && state.session?.controlId))
       setSwitchTo(next)
     else void finishSwitch(next, true)
@@ -767,6 +767,23 @@ function App() {
   const networkStatus = controlStatus
     ? `${connectionStatus}。 ${controlStatus}`
     : connectionStatus
+  const reconnectPair = remote.pair
+  const canReconnect =
+    initialized &&
+    registered.some(
+      (pair) =>
+        pair.base === reconnectPair?.base && pair.token === reconnectPair.token,
+    )
+  const reconnectButton = (
+    <button
+      disabled={busy || !canReconnect || !!download}
+      onClick={() => void action(() => remote.reconnect(), true)}
+    >
+      <RefreshCw size={17} />
+      PCへ再接続
+    </button>
+  )
+  const switchPCUnavailable = switchTo === 'remote' && !state.connected
   const header = ({ title }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
@@ -879,7 +896,7 @@ function App() {
       <nav aria-label="再生先">
         <button
           aria-pressed={mode === 'remote'}
-          disabled={busy || !initialized}
+          disabled={busy || !initialized || !state.connected}
           onClick={() => switchMode('remote')}
         >
           PCで再生
@@ -1049,17 +1066,7 @@ function App() {
                 >
                   <h2>接続状態</h2>
                   {connectionInfo}
-                  {remote.pair && (
-                    <button
-                      disabled={busy || !!download}
-                      onClick={() =>
-                        void action(() => remote.reconnect(), true)
-                      }
-                    >
-                      <RefreshCw size={17} />
-                      PCへ再接続
-                    </button>
-                  )}
+                  {reconnectButton}
                 </section>
                 <section className="portable-panel" aria-label="端末登録">
                   <h2>端末登録</h2>
@@ -1303,13 +1310,7 @@ function App() {
                 >
                   <h3>接続・端末情報</h3>
                   {connectionInfo}
-                  <button
-                    disabled={busy || !remote.pair || !!download}
-                    onClick={() => void action(() => remote.reconnect(), true)}
-                  >
-                    <RefreshCw size={17} />
-                    PCへ再接続
-                  </button>
+                  {reconnectButton}
                 </section>
                 <section className="portable-menu-actions" aria-label="設定">
                   <h3>設定</h3>
@@ -1507,6 +1508,11 @@ function App() {
             <p>
               現在の再生を停止するか、継続するか選択してください。切り替え先では自動再生しません。
             </p>
+            {switchPCUnavailable && (
+              <p role="status">
+                PCとの接続が切れました。再接続後に切り替えられます。
+              </p>
+            )}
             {mode === 'remote' &&
               (!state.connected || !state.session?.controlId) && (
                 <p>
@@ -1517,6 +1523,7 @@ function App() {
               <button
                 disabled={
                   busy ||
+                  switchPCUnavailable ||
                   (mode === 'remote' &&
                     (!state.connected || !state.session?.controlId))
                 }
@@ -1525,7 +1532,7 @@ function App() {
                 停止して切り替え
               </button>
               <button
-                disabled={busy}
+                disabled={busy || switchPCUnavailable}
                 onClick={() => void finishSwitch(switchTo, false)}
               >
                 再生を続けて切り替え
