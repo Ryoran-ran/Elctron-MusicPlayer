@@ -31,6 +31,7 @@ import {
   Wifi,
   WifiOff,
   LockKeyhole,
+  LockKeyholeOpen,
   LoaderCircle,
   RotateCw,
   SlidersHorizontal,
@@ -870,12 +871,15 @@ function App() {
     : state.connected
       ? 'PC接続中'
       : 'PC未接続'
-  const controlStatus =
-    mode === 'remote' && state.connected && !state.session?.controlId
-      ? state.session?.controller
+  const showControl = mode === 'remote' && state.connected
+  const hasControl = !!state.session?.controlId
+  const controlStatus = showControl
+    ? hasControl
+      ? 'この端末で操作中'
+      : state.session?.controller
         ? `${state.session.controller.name}が操作中`
         : 'PCの操作権が必要です'
-      : null
+    : null
   const networkStatus = controlStatus
     ? `${connectionStatus}。 ${controlStatus}`
     : connectionStatus
@@ -896,7 +900,7 @@ function App() {
     </button>
   )
   const switchPCUnavailable = switchTo === 'remote' && !state.connected
-  const header = ({ title }: RemoteHeaderContext) => (
+  const header = ({ title, openOwnership }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
         className="remote-icon portable-menu-trigger"
@@ -973,12 +977,15 @@ function App() {
       )}
       <button
         type="button"
-        className={`remote-icon remote-network ${state.connected && !controlStatus ? 'online' : ''}`}
-        aria-label="PC接続・登録を開く"
+        className={`remote-icon remote-network ${state.connected && (!showControl || hasControl) ? 'online' : ''}`}
+        aria-label={showControl ? 'PCの操作権を開く' : 'PC接続・登録を開く'}
         aria-describedby="portable-network-status"
         aria-haspopup="dialog"
         title={networkStatus}
-        onClick={(event) => openPage('connection', event.currentTarget)}
+        onClick={(event) => {
+          if (showControl) openOwnership(event.currentTarget)
+          else openPage('connection', event.currentTarget)
+        }}
       >
         {connecting ? (
           <LoaderCircle
@@ -986,8 +993,12 @@ function App() {
             size={21}
             aria-hidden="true"
           />
-        ) : controlStatus ? (
-          <LockKeyhole size={21} aria-hidden="true" />
+        ) : showControl ? (
+          hasControl ? (
+            <LockKeyholeOpen size={21} aria-hidden="true" />
+          ) : (
+            <LockKeyhole size={21} aria-hidden="true" />
+          )
         ) : state.connected ? (
           <Wifi size={21} aria-hidden="true" />
         ) : (

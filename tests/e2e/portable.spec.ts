@@ -1034,16 +1034,81 @@ test('connection settings persist and the disconnect banner stays visible across
     await pcMode.click()
     await expect(pcMode).toHaveAttribute('aria-pressed', 'true')
     await expect(pcMode).toBeEnabled()
-    const network = page.getByRole('button', { name: 'PC接続・登録を開く' })
+    const network = page.getByRole('button', { name: 'PCの操作権を開く' })
     await expect(network).toHaveAccessibleDescription(/PCの操作権が必要です/)
+    const libraryURL = page.url()
+    const ownership = page.getByRole('dialog', {
+      name: 'PCの操作権',
+      exact: true,
+    })
     await network.click()
-    await expect(
-      connectionScreen(page).getByRole('button', {
-        name: '操作する',
-        exact: true,
-      }),
-    ).toBeEnabled()
-    await closeMenu(page)
+    await expect(ownership).toBeVisible()
+    await expect(connectionScreen(page)).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(ownership).toHaveCount(0)
+    await expect(network).toBeFocused()
+    await network.click()
+    await ownership
+      .getByRole('button', { name: '操作する', exact: true })
+      .click()
+    await expect(ownership).toHaveCount(0)
+    await expect(network).toHaveAccessibleDescription(/この端末で操作中/)
+    expect(page.url()).toBe(libraryURL)
+
+    const invitation = new URL(
+      await pc.evaluate(
+        async () => (await window.libraryApi.startRemote()).connections[0].url,
+      ),
+    )
+    invitation.hostname = '127.0.0.1'
+    const second = await portable(
+      app,
+      false,
+      `${PORTABLE}${new URL(portableLaunchUrl(invitation.href)).hash}`,
+      'persist:portable-ownership-popup',
+    )
+    await second.getByLabel('端末名', { exact: true }).fill('別の操作端末')
+    await second
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(networkStatus(second)).toContainText('PC接続中')
+    await closeMenu(second)
+    await second.setViewportSize({ width: 1280, height: 800 })
+    await second.getByRole('button', { name: 'PCで再生', exact: true }).click()
+    const secondLock = second.getByRole('button', { name: 'PCの操作権を開く' })
+    const takeover = second.getByRole('dialog', {
+      name: '操作を引き継ぎますか？',
+    })
+    await secondLock.click()
+    const firstOwner = (
+      await pc.evaluate(() => window.libraryApi.getRemoteStatus())
+    ).controllerName
+    expect(firstOwner).toBeTruthy()
+    await expect(takeover).toContainText(firstOwner!)
+    await expect(connectionScreen(second)).toHaveCount(0)
+    await takeover
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(network).toHaveAccessibleDescription(/この端末で操作中/)
+    await secondLock.click()
+    await takeover
+      .getByRole('button', { name: '引き継ぐ', exact: true })
+      .click()
+    await expect(takeover).toHaveCount(0)
+    await expect(network).toHaveAccessibleDescription(/別の操作端末が操作中/)
+    await secondLock.click()
+    const release = second.getByRole('dialog', { name: '操作を解除しますか？' })
+    await release
+      .getByRole('button', { name: '操作を解除', exact: true })
+      .click()
+    await expect(release).toHaveCount(0)
+    await expect(network).toHaveAccessibleDescription(/PCの操作権が必要です/)
+    await second.close()
+    await pc.evaluate(async () => {
+      const { devices } = await window.libraryApi.getRemoteStatus()
+      const secondDevice = devices.find(({ name }) => name === '別の操作端末')!
+      await window.libraryApi.forgetRemoteDevice(secondDevice.id)
+    })
     let retries = 0
     let streamOnly = false
     const block = async () =>
