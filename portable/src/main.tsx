@@ -49,6 +49,7 @@ import {
   Plus,
   Trash2,
   Undo2,
+  Activity,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
 import { PortableDrawer } from './PortableDrawer'
@@ -77,7 +78,7 @@ import { usePlaybackShortcuts } from '../../src/features/player/usePlaybackShort
 import './portable.css'
 
 type Target = 'local' | 'remote'
-type ManagementPage = 'connection' | 'import' | 'storage'
+type ManagementPage = 'connection' | 'import' | 'storage' | 'diagnostics'
 const message = (error: unknown) =>
   error instanceof DOMException && error.name === 'QuotaExceededError'
     ? '保存容量が不足しています。既存の音源は変更していません。'
@@ -1396,6 +1397,23 @@ function App() {
               </PortableStoragePage>
             )
           }
+          if (page === 'diagnostics') {
+            return (
+              <PortablePage
+                key="diagnostics"
+                title="再生の診断"
+                onClose={closePage}
+                returnFocusRef={pageReturnFocus}
+              >
+                <PortableDiagnostics
+                  journal={diagnostics}
+                  playback={playback}
+                  notify={notify}
+                />
+                <ToastViewport store={toasts} />
+              </PortablePage>
+            )
+          }
           if (page === 'import') {
             const inbox = localState.library?.albums.find(
               (album) => local.albumKey(album.id) === 'files',
@@ -1485,11 +1503,15 @@ function App() {
                     <RotateCw size={18} />
                     ページを再読み込み
                   </button>
-                  <PortableDiagnostics
-                    journal={diagnostics}
-                    playback={playback}
-                    notify={notify}
-                  />
+                  <button
+                    onClick={(event) =>
+                      openPage('diagnostics', event.currentTarget)
+                    }
+                  >
+                    <Activity size={18} />
+                    再生の診断
+                    <ChevronRight className="portable-menu-arrow" size={17} />
+                  </button>
                 </section>
                 <footer className="portable-menu-footer">
                   <p role="status">

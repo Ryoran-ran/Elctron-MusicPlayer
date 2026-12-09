@@ -4912,6 +4912,22 @@ test('local diagnostics mark incidents without interrupting playback and export 
   let app = await launch(path.join(root, 'profile'))
   try {
     let page = await portable(app)
+    const openDiagnostics = async () => {
+      const drawer = await menu(page)
+      await drawer
+        .getByRole('button', { name: '再生の診断', exact: true })
+        .click()
+      const screen = page.getByRole('dialog', {
+        name: '再生の診断',
+        exact: true,
+      })
+      await expect(screen).toBeVisible()
+      await expect(drawer).not.toBeVisible()
+      await expect(
+        screen.getByRole('button', { name: 'ライブラリに戻る', exact: true }),
+      ).toBeFocused()
+      return screen
+    }
     await importMusic(page)
     await importAudioFiles(page, {
       name: 'Private Song.wav',
@@ -4929,13 +4945,15 @@ test('local diagnostics mark incidents without interrupting playback and export 
     const position = await audio.evaluate(
       (a) => (a as HTMLAudioElement).currentTime,
     )
-    await menu(page)
-    await page.locator('.portable-diagnostics summary').click()
-    await page
+    let diagnosticsPage = await openDiagnostics()
+    await diagnosticsPage
       .getByRole('button', { name: '音が出ない状態を記録', exact: true })
       .click()
     await expect(
-      page.getByRole('button', { name: '音が出ない状態を記録', exact: true }),
+      diagnosticsPage.getByRole('button', {
+        name: '音が出ない状態を記録',
+        exact: true,
+      }),
     ).toBeEnabled()
     await expect(
       page.locator('.portable-diagnostics [role=status]'),
@@ -4982,11 +5000,11 @@ test('local diagnostics mark incidents without interrupting playback and export 
     })
     // The test file is deliberately silent; the observation is not an error
     // and does not trigger a recovery or stop. Audibility labels are manual.
-    await page
+    await diagnosticsPage
       .getByRole('button', { name: '正常に聞こえる状態を記録', exact: true })
       .click()
     await expect(
-      page.getByRole('button', {
+      diagnosticsPage.getByRole('button', {
         name: '正常に聞こえる状態を記録',
         exact: true,
       }),
@@ -5003,7 +5021,7 @@ test('local diagnostics mark incidents without interrupting playback and export 
         .fromPartition('persist:portable-proof')
         .on('will-download', (_event, item) => item.setSavePath(target))
     }, exported)
-    await page
+    await diagnosticsPage
       .getByRole('button', { name: '診断ログを出力', exact: true })
       .click()
     await expect
@@ -5022,6 +5040,12 @@ test('local diagnostics mark incidents without interrupting playback and export 
     expect(JSON.stringify(report)).not.toContain('Private Song')
     expect(JSON.stringify(report)).not.toContain('blob:')
     expect(report.storageError).toBeNull()
+    await page.keyboard.press('Escape')
+    await expect(diagnosticsPage).not.toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'メニューを開く' }),
+    ).toBeFocused()
+    expect(await paused(page)).toBe(false)
     await app.close()
     app = await launch(path.join(root, 'profile'))
     page = await portable(app)
@@ -5032,8 +5056,7 @@ test('local diagnostics mark incidents without interrupting playback and export 
     })
     await page.reload()
     expect(await paused(page)).toBe(true)
-    await menu(page)
-    await page.locator('.portable-diagnostics summary').click()
+    diagnosticsPage = await openDiagnostics()
     await app.evaluate(
       ({ session }, target) => {
         session
@@ -5042,7 +5065,7 @@ test('local diagnostics mark incidents without interrupting playback and export 
       },
       path.join(root, 'after-restart.json'),
     )
-    await page
+    await diagnosticsPage
       .getByRole('button', { name: '診断ログを出力', exact: true })
       .click()
     await expect
@@ -5071,6 +5094,20 @@ test('local diagnostics mark incidents without interrupting playback and export 
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true)
+    await diagnosticsPage
+      .getByRole('button', { name: 'ライブラリに戻る' })
+      .click()
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const desktopMenu = page.locator('.remote-header').getByRole('button', {
+      name: '接続・管理',
+      exact: true,
+    })
+    await expect(desktopMenu).toBeVisible()
+    diagnosticsPage = await openDiagnostics()
+    await diagnosticsPage
+      .getByRole('button', { name: 'ライブラリに戻る' })
+      .click()
+    await expect(desktopMenu).toBeFocused()
   } finally {
     await app.close()
     await stopServer(host)
