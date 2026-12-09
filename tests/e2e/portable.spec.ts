@@ -5165,9 +5165,16 @@ test('local diagnostics mark incidents without interrupting playback and export 
             }
           }),
       )
-    const marker = (await readRecords()).findLast(
-      (record) => record.event === 'user-report',
-    )!
+    const records = await readRecords()
+    const load = records.findLast((record) => record.event === 'load-ready')
+    expect(load?.detail).toMatchObject({
+      origin: 'device',
+      blobType: 'audio/wav',
+      mediaReadMs: expect.any(Number),
+      leadInMs: expect.any(Number),
+      prefetched: false,
+    })
+    const marker = records.findLast((record) => record.event === 'user-report')!
     expect(marker).toBeTruthy()
     expect(marker.state).toMatchObject({
       audio: { paused: false, muted: false },
