@@ -59,6 +59,7 @@ import {
 import type { CollectionKind } from './collections'
 import { ScrollingTrackTitle } from './ScrollingTrackTitle'
 import { useRemoteActionMenu } from './useRemoteActionMenu'
+import { useSwipe } from './useSwipe'
 import './remote.css'
 
 import { ApiError, type ConnectionPhase, type MusicClient } from './client'
@@ -657,6 +658,30 @@ export function RemoteApp({
     albumList.current = null
     setAlbumId(null)
   }
+  function backFromGroup() {
+    setSelectedGroupId(null)
+    setQuery('')
+    scrollToTop()
+  }
+  function backFromPlaylist() {
+    setPlaylistId(null)
+    setQuery('')
+    scrollToTop()
+  }
+  const backAction = desktopLayout
+    ? undefined
+    : tab === 'playlists'
+      ? playlist
+        ? backFromPlaylist
+        : undefined
+      : album
+        ? backFromAlbum
+        : tab === 'groups' && group
+          ? backFromGroup
+          : undefined
+  const librarySwipe = useSwipe('right', backAction)
+  const miniPlayerSwipe = useSwipe('up', () => setPlayerExpanded(true))
+
   function openAlbum(id: number, inGroup = false) {
     setSavedView(null)
     if (tab === (inGroup ? 'groups' : 'albums')) {
@@ -1501,7 +1526,12 @@ export function RemoteApp({
             <div className="remote-workspace">
               <main
                 className="remote-library"
-                onClickCapture={() => savedView && setSavedView(null)}
+                data-swipe-back={backAction ? '' : undefined}
+                {...librarySwipe}
+                onClickCapture={(event) => {
+                  librarySwipe.onClickCapture(event)
+                  if (!event.defaultPrevented && savedView) setSavedView(null)
+                }}
                 onInputCapture={() => savedView && setSavedView(null)}
               >
                 {!renderSidebar && navigation}
@@ -1664,10 +1694,7 @@ export function RemoteApp({
                         <>
                           <button
                             className="remote-back"
-                            onClick={() => {
-                              setSelectedGroupId(null)
-                              setQuery('')
-                            }}
+                            onClick={backFromGroup}
                           >
                             <ArrowLeft size={18} />
                             グループ一覧
@@ -1811,10 +1838,7 @@ export function RemoteApp({
                     <>
                       <button
                         className="remote-back"
-                        onClick={() => {
-                          setPlaylistId(null)
-                          setQuery('')
-                        }}
+                        onClick={backFromPlaylist}
                       >
                         <ArrowLeft size={18} />
                         プレイリスト一覧
@@ -1956,6 +1980,7 @@ export function RemoteApp({
                 </section>
                 <footer
                   ref={playerPanel}
+                  {...(compactPlayer ? miniPlayerSwipe : {})}
                   className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
                   role="contentinfo"
                   aria-label="再生操作"
@@ -2285,6 +2310,7 @@ function PlayerDetails({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const actions = useRemoteActionMenu()
+  const detailsSwipe = useSwipe('down', onClose)
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
@@ -2305,7 +2331,7 @@ function PlayerDetails({
         onClose()
       }}
     >
-      <header>
+      <header {...detailsSwipe}>
         <button
           className="remote-icon"
           aria-label="再生詳細を閉じる"

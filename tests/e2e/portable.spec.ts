@@ -1307,6 +1307,91 @@ test('Portable phone text inputs keep 16px type and leave pinch zoom enabled', a
   }
 })
 
+test('phone swipes navigate the library and player without changing playback', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-swipe-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 430, height: 760 })
+    const importer = await importMusic(page)
+    await importer.locator('input[type=file]').setInputFiles({
+      name: 'Practice.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await expect.poll(async () => (await counts(page)).tracks).toBe(1)
+    await closeMenu(page)
+    const album = page.getByRole('button', {
+      name: '端末から取り込み 1曲',
+      exact: true,
+    })
+    await album.click()
+    const song = page.getByRole('button', {
+      name: 'Practice 端末から取り込み',
+      exact: true,
+    })
+    await expect(song).toBeVisible()
+
+    const touch = await page.context().newCDPSession(page)
+    await touch.send('Emulation.setTouchEmulationEnabled', {
+      enabled: true,
+      maxTouchPoints: 2,
+    })
+    async function swipe(x: number, y: number, dx: number, dy: number) {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x, y }],
+      })
+      for (const step of [0.25, 0.5, 0.75, 1]) {
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: x + step * dx, y: y + step * dy }],
+        })
+      }
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      })
+    }
+    const row = (await song.boundingBox())!
+    await swipe(row.x + 32, row.y + row.height / 2, 32, -108)
+    await expect(song).toBeVisible()
+    const visibleRow = (await song.boundingBox())!
+    await swipe(18, visibleRow.y + visibleRow.height / 2, 105, 1)
+    await expect(song).toBeVisible()
+    await swipe(visibleRow.x + 35, visibleRow.y + visibleRow.height / 2, 112, 3)
+    await expect(album).toBeVisible()
+    expect(await paused(page)).toBe(true)
+
+    await album.click()
+    await song.click()
+    await expect.poll(() => paused(page)).toBe(false)
+    const mini = (await page
+      .getByRole('progressbar', { name: '再生位置' })
+      .boundingBox())!
+    await swipe(mini.x + mini.width / 2, mini.y + mini.height / 2, 0, -115)
+    const details = page.getByRole('dialog', { name: '再生コントロール' })
+    await expect(details).toBeVisible()
+    const seek = details.getByRole('slider', { name: '再生位置' })
+    await seek.scrollIntoViewIfNeeded()
+    const slider = (await seek.boundingBox())!
+    await swipe(slider.x + 30, slider.y + slider.height / 2, 100, 0)
+    await expect(details).toBeVisible()
+    const title = (await details
+      .getByRole('heading', { name: '再生コントロール' })
+      .boundingBox())!
+    await swipe(title.x + title.width / 2, title.y + title.height / 2, 2, 110)
+    await expect(details).toHaveCount(0)
+    await expect(song).toBeVisible()
+    expect(await paused(page)).toBe(false)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('portable drawer keeps the library compact, supports backdrop and keyboard closing, and preserves local playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-drawer-'))
   const host = await server()
