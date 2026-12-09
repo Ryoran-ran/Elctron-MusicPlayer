@@ -34,6 +34,16 @@ interface Selection extends LocalPlaybackItem {
     resume: Selection
   }
 }
+type PreparedLeadIn = PlaybackLeadIn & { hash: string }
+interface PreparedSource {
+  blob: Blob
+  leadIn: PreparedLeadIn | null
+}
+interface NextSource {
+  hash: string
+  controller: AbortController
+  source: Promise<PreparedSource | null>
+}
 interface PendingSeek {
   seconds: number
   duration: number
@@ -75,9 +85,18 @@ export class LocalPlayback {
   reservation: { track: SavedTrack; kind: 'next' | 'final' } | null = null
   error: string | null = null
   private selection: Selection | null = null
+  private pendingLoad: {
+    selection: Selection
+    nextSource: NextSource | null
+    controller: AbortController
+  } | null = null
   private url: string | null = null
-  private leadIn: (PlaybackLeadIn & { hash: string }) | null = null
-  private leadInPreparation: AbortController | null = null
+  private leadIn: PreparedLeadIn | null = null
+  private nextSource: NextSource | null = null
+  private readonly leadInPreparation: {
+    selection: Promise<PlaybackLeadIn | null> | null
+    next: Promise<PlaybackLeadIn | null> | null
+  } = { selection: null, next: null }
   private fadeLeadTimer: ReturnType<typeof setTimeout> | undefined
   private revision = 0
   private restart = true
@@ -332,6 +351,7 @@ export class LocalPlayback {
   private canMonitorOutput() {
     return (
       !this.disposed &&
+      !this.loadingTrack &&
       !this.recovery &&
       !!this.track &&
       this.output?.state === 'running' &&
@@ -400,11 +420,15 @@ export class LocalPlayback {
   }
   private signalVisibility = () => {
     if (document.visibilityState === 'hidden') this.signalPageHidden()
-    else this.syncSignalSampling()
+    else {
+      this.syncSignalSampling()
+      this.prepareNextSource()
+    }
   }
   private signalPageHidden = () => {
     this.stopSignalSampling()
     this.pauseRecovery('page-hidden')
+    this.cancelNextSource()
   }
   private audioSessionChanged = () => {
     this.diagnostic('audio-session-state')
@@ -414,10 +438,13 @@ export class LocalPlayback {
     this.syncSignalSampling()
   }
   get track() {
-    return this.selection?.track ?? null
+    return (this.pendingLoad?.selection ?? this.selection)?.track ?? null
   }
   get queueEntryId() {
-    return this.selection?.entryId ?? null
+    return (this.pendingLoad?.selection ?? this.selection)?.entryId ?? null
+  }
+  get loadingTrack() {
+    return this.pendingLoad !== null
   }
   get speed() {
     return Math.round(this.audio.defaultPlaybackRate * 100)
@@ -432,11 +459,13 @@ export class LocalPlayback {
     return seconds > 0 ? seconds + (this.leadIn?.seconds ?? 0) : 0
   }
   get position() {
+    if (this.loadingTrack) return 0
     return (
       this.recovery?.position ?? this.pendingSeek?.seconds ?? this.mediaPosition
     )
   }
   get duration() {
+    if (this.loadingTrack) return 0
     return (
       this.recovery?.duration ??
       this.pendingSeek?.duration ??
@@ -446,6 +475,7 @@ export class LocalPlayback {
     )
   }
   get playing() {
+    if (this.loadingTrack) return false
     if (this.recovery) return !!this.recovery.controller
     return this.pendingSeek?.resume ?? !this.audio.paused
   }
@@ -534,16 +564,17 @@ export class LocalPlayback {
     return done
   }
   get canNext() {
-    return !!(this.reservation || this.adjacent(1))
+    return !this.loadingTrack && !!(this.reservation || this.adjacent(1))
   }
   get nextPlayback() {
+    if (this.loadingTrack) return null
     const next = this.nextSelection()
     return next
       ? { track: next.track, final: next.reserved?.kind === 'final' }
       : null
   }
   get canPrevious() {
-    return !!this.adjacent(-1)
+    return !this.loadingTrack && !!this.adjacent(-1)
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -569,7 +600,10 @@ export class LocalPlayback {
           this.audible,
           Math.max(10, (remaining * 1000) / this.audio.playbackRate),
         )
-      else this.fade.resume()
+      else {
+        this.fade.resume()
+        this.prepareNextSource()
+      }
     }
     this.syncSignalSampling()
     this.notify()
@@ -584,7 +618,8 @@ export class LocalPlayback {
     this.notify()
   }
   private failed = () => {
-    if (this.recovery || !this.track || !this.audio.error) return
+    if (this.recovery || this.loadingTrack || !this.track || !this.audio.error)
+      return
     this.stop(false)
     this.error =
       '音源を再生できません。保存し直すか、別の音源を選択してください。'
@@ -592,10 +627,6 @@ export class LocalPlayback {
   }
   // Create/resume during the original button gesture, before reading IndexedDB.
   // Web Audio also supplies volume/fade on iOS, where audio.volume is ignored.
-  prepareSelectionOutput() {
-    if (this.recovery) this.stop(false)
-    return this.prepareOutput()
-  }
   prepareOutput() {
     this.diagnostic('output-prepare')
     // Web Audio defaults to ambient audio. Declare music playback where the
@@ -678,7 +709,13 @@ export class LocalPlayback {
   }
 
   private async recover(trigger: 'automatic' | 'manual') {
-    if (!this.track || !this.url || this.recovery?.controller || this.disposed)
+    if (
+      this.loadingTrack ||
+      !this.track ||
+      !this.url ||
+      this.recovery?.controller ||
+      this.disposed
+    )
       return
     const recovery = this.recovery ?? {
       position: this.position,
@@ -887,24 +924,42 @@ export class LocalPlayback {
     if (this.revision !== 0) return
     await this.select(track, context, entryId, false)
   }
-  private async prepareSource(blob: Blob, hash: string) {
+  private async prepareSource(
+    blob: Blob,
+    hash: string,
+    owner: AbortSignal,
+    purpose: 'selection' | 'next',
+  ) {
     if (this.leadIn?.hash === hash) return this.leadIn
     if (
       !this.reloadOnSeek ||
       typeof AudioContext === 'undefined' ||
-      this.leadInPreparation
+      owner.aborted
     )
       return null
     const controller = new AbortController()
-    this.leadInPreparation = controller
-    const operation = preparePlaybackLeadIn(blob, controller.signal).finally(
-      () => {
-        this.leadInPreparation = null
-      },
-    )
+    const abort = () => controller.abort()
+    owner.addEventListener('abort', abort, { once: true })
+    const prepare = async () => {
+      // A superseded native decode can still be finishing. Give the new track
+      // the remaining deadline to prepare its own lead-in.
+      while (this.leadInPreparation[purpose]) {
+        await this.leadInPreparation[purpose]
+        controller.signal.throwIfAborted()
+      }
+      const operation = preparePlaybackLeadIn(blob, controller.signal)
+      this.leadInPreparation[purpose] = operation
+      try {
+        return await operation
+      } finally {
+        this.leadInPreparation[purpose] = null
+        if (purpose === 'next' && this.nextSource?.controller.signal !== owner)
+          this.prepareNextSource()
+      }
+    }
     try {
       const result = await withOutputDeadline(
-        operation,
+        prepare(),
         2500,
         controller.signal,
       )
@@ -912,33 +967,105 @@ export class LocalPlayback {
     } catch {
       controller.abort()
       return null
+    } finally {
+      owner.removeEventListener('abort', abort)
     }
+  }
+  private cancelNextSource() {
+    this.nextSource?.controller.abort()
+    this.nextSource = null
+  }
+  private prepareNextSource() {
+    if (!this.reloadOnSeek || typeof AudioContext === 'undefined') return
+    const hash =
+      this.settings.mode === 'continuous'
+        ? this.nextSelection()?.track.hash
+        : undefined
+    if (this.nextSource?.hash !== hash) this.cancelNextSource()
+    if (
+      !hash ||
+      hash === this.selection?.track.hash ||
+      this.nextSource ||
+      this.leadInPreparation.next ||
+      this.disposed ||
+      this.loadingTrack ||
+      this.recovery ||
+      this.audio.paused ||
+      this.audio.ended ||
+      this.audio.seeking ||
+      this.audio.readyState < 2 ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    )
+      return
+    const controller = new AbortController()
+    const source = Promise.resolve()
+      .then(() => (controller.signal.aborted ? null : this.readMedia(hash)))
+      .then(async (blob) => {
+        if (!blob || controller.signal.aborted) return null
+        const leadIn = await this.prepareSource(
+          blob,
+          hash,
+          controller.signal,
+          'next',
+        )
+        if (controller.signal.aborted) return null
+        this.diagnostic('next-source-ready', { hash, padded: !!leadIn })
+        return { blob, leadIn }
+      })
+      .catch(() => null)
+    this.nextSource = { hash, controller, source }
   }
   private async load(selection: Selection, autoplay: boolean, delay: number) {
     // Stop invalidates pending blob reads, countdowns and old play promises.
+    const nextSource =
+      this.nextSource?.hash === selection.track.hash ? this.nextSource : null
+    if (nextSource) this.nextSource = null
     this.stop(false)
     const revision = this.revision
+    const controller = new AbortController()
+    this.pendingLoad = { selection, nextSource, controller }
+    this.error = null
     this.diagnostic('load-request', {
       hash: selection.track.hash,
       autoplay,
       delay,
       revision,
     })
-    this.error = null
-    const [blob] = await Promise.all([
-      this.readMedia(selection.track.hash),
-      autoplay ? this.prepareOutput() : Promise.resolve(),
-    ]).catch((error: unknown) => {
+    this.notify()
+    let blob: Blob
+    let leadIn: PreparedLeadIn | null
+    let prefetched: boolean
+    try {
+      const output = autoplay ? this.prepareOutput() : Promise.resolve()
+      const hash = selection.track.hash
+      const media = async () => {
+        const prepared = await nextSource?.source
+        if (revision !== this.revision) return null
+        return {
+          blob: prepared?.blob ?? (await this.readMedia(hash)),
+          prepared,
+        }
+      }
+      const [loaded] = await Promise.all([media(), output])
+      if (loaded === null || revision !== this.revision) return
+      blob = loaded.blob
+      prefetched = !!loaded.prepared
+      leadIn = loaded.prepared
+        ? loaded.prepared.leadIn
+        : await this.prepareSource(blob, hash, controller.signal, 'selection')
+    } catch (error) {
+      if (revision !== this.revision) return
+      nextSource?.controller.abort()
+      this.pendingLoad = null
       this.diagnostic('load-failed', {
         revision,
         name: error instanceof Error ? error.name : 'unknown',
       })
+      this.error =
+        error instanceof Error ? error.message : '音源を読み込めません。'
+      this.notify()
       throw error
-    })
-    const leadIn =
-      revision === this.revision
-        ? await this.prepareSource(blob, selection.track.hash)
-        : null
+    }
     if (revision !== this.revision) {
       this.diagnostic('load-stale', { revision })
       return
@@ -947,6 +1074,7 @@ export class LocalPlayback {
     this.leadIn = leadIn
     this.url = URL.createObjectURL(leadIn?.blob ?? blob)
     this.selection = selection
+    this.pendingLoad = null
     this.audio.src = this.url
     ++this.sourceRevision
     this.audio.playbackRate = this.audio.defaultPlaybackRate
@@ -956,6 +1084,7 @@ export class LocalPlayback {
       revision,
       blobBytes: blob.size,
       blobType: blob.type,
+      prefetched,
     })
     this.notify()
     if ('mediaSession' in navigator)
@@ -966,7 +1095,7 @@ export class LocalPlayback {
     if (autoplay) await this.begin(delay)
   }
   private async begin(delay: number) {
-    if (!this.track) return
+    if (!this.selection || this.loadingTrack) return
     if (this.fade.settling) this.stop()
     const revision = ++this.revision
     this.countdown.cancel()
@@ -1048,17 +1177,13 @@ export class LocalPlayback {
     if (!this.selection) return
     const next = this.nextSelection()
     this.reservation = null
-    this.stop()
     if (next)
       void this.load(
         next,
         true,
         this.settings.trackGapEnabled ? this.settings.trackGap : 0,
-      ).catch((error) => {
-        this.error =
-          error instanceof Error ? error.message : '次の曲を再生できません。'
-        this.notify()
-      })
+      ).catch(() => {})
+    else this.stop()
   }
   stop(resetSource = true) {
     this.diagnostic('stop-request', { resetSource })
@@ -1066,7 +1191,10 @@ export class LocalPlayback {
     this.completion.cancel()
     this.stopSignalSampling()
     clearTimeout(this.fadeLeadTimer)
-    this.leadInPreparation?.abort()
+    this.pendingLoad?.controller.abort()
+    this.pendingLoad?.nextSource?.controller.abort()
+    this.pendingLoad = null
+    this.cancelNextSource()
     ++this.revision
     this.countdown.cancel()
     this.pendingSeek?.cancel()
@@ -1093,17 +1221,25 @@ export class LocalPlayback {
     this.notify()
   }
   updateContext(context: LocalPlaybackContext) {
-    const current = this.selection
-    const anchor = current?.reserved?.resume ?? current
-    if (anchor?.context.id !== context.id) return
-    if (
-      anchor.entryId &&
-      !context.items.some((item) => item.entryId === anchor.entryId)
-    ) {
-      this.clear()
-      return
+    const pending = this.pendingLoad?.selection
+    let updated = false
+    for (const current of [pending, this.selection]) {
+      const anchor = current?.reserved?.resume ?? current
+      if (anchor?.context.id !== context.id) continue
+      updated = true
+      if (
+        anchor.entryId &&
+        !context.items.some((item) => item.entryId === anchor.entryId)
+      ) {
+        if (current === pending || !pending) {
+          this.clear()
+          return
+        }
+        this.selection = null
+      } else anchor.context = context
     }
-    anchor.context = context
+    if (!updated) return
+    this.prepareNextSource()
     this.notify()
   }
   reconcile(tracks: readonly SavedTrack[]) {
@@ -1111,6 +1247,8 @@ export class LocalPlayback {
     const previousAlbum = this.track?.album
     const available = new Map(tracks.map((track) => [track.key, track]))
     if (this.track && !available.has(this.track.key)) this.clear()
+    if (this.selection && !available.has(this.selection.track.key))
+      this.selection = null
     if (this.reservation && !available.has(this.reservation.track.key)) {
       this.reservation = null
       this.error = '予約した曲が端末から削除されたため、予約を解除しました。'
@@ -1132,7 +1270,9 @@ export class LocalPlayback {
       if (selection.reserved) refresh(selection.reserved.resume)
     }
     if (this.selection) refresh(this.selection)
+    if (this.pendingLoad) refresh(this.pendingLoad.selection)
     if (
+      !this.loadingTrack &&
       this.track &&
       (this.track.title !== previousTitle ||
         this.track.album !== previousAlbum) &&
@@ -1148,6 +1288,7 @@ export class LocalPlayback {
         /* Optional lock-screen metadata must not affect playback. */
       }
     }
+    this.prepareNextSource()
     this.notify()
   }
   async command(command: RemoteCommand) {
@@ -1179,6 +1320,7 @@ export class LocalPlayback {
     } else if (command.type === 'cancelReservation') this.reservation = null
     else {
       if (!this.track) throw new Error('保存済みの曲を選択してください。')
+      if (this.loadingTrack && command.type !== 'stop') return
       if (command.type === 'toggle') {
         if (this.recovery) {
           if (this.recovery.controller) this.pauseRecovery('pause')
@@ -1251,11 +1393,18 @@ export class LocalPlayback {
         }
       } else throw new Error('この操作は端末で再生では利用できません。')
     }
+    if (
+      command.type === 'settings' ||
+      command.type === 'mode' ||
+      command.type === 'cancelReservation'
+    )
+      this.prepareNextSource()
     this.notify()
   }
   reserve(track: SavedTrack, kind: 'next' | 'final') {
     if (!this.track) throw new Error('曲を選択してから予約してください。')
     this.reservation = { track, kind }
+    this.prepareNextSource()
     this.notify()
   }
   dispose() {

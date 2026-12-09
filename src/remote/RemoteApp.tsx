@@ -244,6 +244,7 @@ export function RemoteApp({
   const [phase, setPhase] = useState<ConnectionPhase>('loading')
   const [library, setLibrary] = useState<RemoteLibrary | null>(null)
   const [player, setPlayer] = useState<RemotePlayback | null>(null)
+  const [loadingTrack, setLoadingTrack] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [session, setSession] = useState<RemoteSession | null>(null)
@@ -302,6 +303,7 @@ export function RemoteApp({
         setPhase(snapshot.phase)
         setLibrary(snapshot.library)
         setPlayer(snapshot.player)
+        setLoadingTrack(!!snapshot.loadingTrack)
         setSession(snapshot.session)
         const snapshotError =
           connectionManaged && !snapshot.connected ? null : snapshot.error
@@ -508,8 +510,16 @@ export function RemoteApp({
       !session.controlId
     )
       return false
-    pendingRef.current = true
-    setPending(true)
+    const localSelection =
+      local &&
+      (command.type === 'selectTrack' ||
+        command.type === 'playTrack' ||
+        command.type === 'selectPlaylist' ||
+        command.type === 'playPlaylist')
+    if (!localSelection) {
+      pendingRef.current = true
+      setPending(true)
+    }
     setError(null)
     try {
       await api('/api/command', command, session.controlId)
@@ -537,8 +547,10 @@ export function RemoteApp({
       )
       return false
     } finally {
-      pendingRef.current = false
-      setPending(false)
+      if (!localSelection) {
+        pendingRef.current = false
+        setPending(false)
+      }
     }
   }
   useEffect(() => {
@@ -792,8 +804,9 @@ export function RemoteApp({
         ? `フェード中・あと${player.fadeRemaining}秒`
         : `フェードまで ${time(player.fadeRemaining)}`
       : null
-  const statusText =
-    player?.waiting != null
+  const statusText = loadingTrack
+    ? '読み込み中'
+    : player?.waiting != null
       ? `開始まであと ${player.waiting} 秒`
       : fadeText
         ? `${fadeText}${player?.playing ? '' : '（一時停止）'}`
@@ -1121,7 +1134,7 @@ export function RemoteApp({
                       ? '一時停止'
                       : '再生'
                 }
-                disabled={disabled || !player?.trackId}
+                disabled={disabled || loadingTrack || !player?.trackId}
                 onClick={() => void command({ type: 'toggle' })}
               >
                 {player?.playing ? (
@@ -1187,7 +1200,12 @@ export function RemoteApp({
               value={player?.position ?? 0}
               max={player?.duration || 1}
               step={0.1}
-              disabled={disabled || !player?.trackId || player.waiting !== null}
+              disabled={
+                disabled ||
+                loadingTrack ||
+                !player?.trackId ||
+                player.waiting !== null
+              }
               onCommit={(seconds) => command({ type: 'seek', seconds })}
             />
             <span>{time(player?.duration ?? 0)}</span>
@@ -2088,7 +2106,8 @@ export function RemoteApp({
                                   : undefined
                               }
                             >
-                              {(!sharedLibrary && player?.waiting != null) ||
+                              {loadingTrack ||
+                              (!sharedLibrary && player?.waiting != null) ||
                               player?.fading ||
                               fadeText
                                 ? statusText
@@ -2126,7 +2145,9 @@ export function RemoteApp({
                                 ? '今すぐ再生'
                                 : undefined
                             }
-                            disabled={disabled || !player?.trackId}
+                            disabled={
+                              disabled || loadingTrack || !player?.trackId
+                            }
                             onClick={() =>
                               void command({
                                 type:

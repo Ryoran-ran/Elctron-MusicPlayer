@@ -262,7 +262,9 @@ function App() {
   const gate = useRef(false)
   const playing =
     mode === 'local'
-      ? localState.player?.playing || localState.player?.waiting != null
+      ? localState.loadingTrack ||
+        localState.player?.playing ||
+        localState.player?.waiting != null
       : state.player?.playing || state.player?.waiting != null
   const toggleLocal = useCallback(() => {
     void local
@@ -1529,6 +1531,7 @@ function App() {
                       disabled={busy}
                       onClick={() => {
                         if (
+                          playback.loadingTrack ||
                           playback.playing ||
                           playback.waiting !== null ||
                           (mode === 'remote' &&

@@ -54,12 +54,10 @@ export class PortableClient implements MusicClient {
   private sourceHost: string | undefined
   private sourceConnected = false
   private sourceTarget: Target | null = null
-  private targetRevision = 0
   private collectionSource: CollectionSource = 'pc'
   private deviceCollections = emptyDeviceCollections()
   private collectionError: string | null = null
   private collectionWriting = false
-  private collectionRevision = 0
   private collectionsReady = false
   private collectionView: CollectionSnapshot = {
     ready: false,
@@ -336,7 +334,6 @@ export class PortableClient implements MusicClient {
     for (const listener of this.listeners) listener()
   }
   setTarget(target: Target) {
-    ++this.targetRevision
     this.target = target
     this.publish()
   }
@@ -454,24 +451,23 @@ export class PortableClient implements MusicClient {
       const autoplay =
         command.type === 'playPlaylist' ||
         !this.local.playback.settings.selectOnly
-      const revision = this.targetRevision
-      const collectionRevision = this.collectionRevision
-      const unchanged = () =>
-        revision === this.targetRevision &&
-        (playlistSource !== 'device' ||
-          collectionRevision === this.collectionRevision)
-      // Unlock output before the settings write yields out of the tap gesture.
-      if (autoplay) await this.local.playback.prepareSelectionOutput()
-      if (!unchanged()) return
       // Lists play in their displayed order, skipping tracks not saved locally.
-      await this.local.command({ type: 'mode', value: 'continuous' })
-      if (!unchanged()) return
-      return this.local.select(
-        id,
-        this.context(`playlist:${playlistSource}:${playlist.id}`, entries),
-        entry.id,
-        autoplay,
-      )
+      // Apply the mode synchronously and load the track in the tap gesture.
+      // Persistence can finish while the source is being prepared.
+      const mode =
+        this.local.playback.settings.mode === 'continuous'
+          ? undefined
+          : this.local.command({ type: 'mode', value: 'continuous' })
+      await Promise.all([
+        mode,
+        this.local.select(
+          id,
+          this.context(`playlist:${playlistSource}:${playlist.id}`, entries),
+          entry.id,
+          autoplay,
+        ),
+      ])
+      return
     }
     if (selected.type === 'selectTrack' || selected.type === 'playTrack') {
       const id = this.localIds.get(selected.trackId)
@@ -635,7 +631,6 @@ export class PortableClient implements MusicClient {
   }
   private applyDeviceCollections(collections: DeviceCollections) {
     this.deviceCollections = collections
-    this.collectionRevision++
     this.sourceTarget = null
     this.publish()
     for (const playlist of this.collectionView.playlists)

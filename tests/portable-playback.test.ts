@@ -1031,21 +1031,31 @@ test('local playback invalidates older media loads and does not start a cancelle
     hash === 'A' ? pending : new Blob(['B']),
   )
   const older = player.select(tracks[0], context, null, true)
-  await player.select(tracks[1], context)
+  assert.equal(player.track?.key, 'A')
+  assert.equal(player.loadingTrack, true)
+  assert.equal(player.playing, false)
+  assert.equal(player.position, 0)
+  const newer = player.select(tracks[1], context, null, true)
+  assert.equal(player.track?.key, 'B')
+  assert.equal(player.loadingTrack, true)
+  await newer
   resolveA(new Blob(['A']))
   await older
   assert.equal(player.track?.key, 'B')
-  assert.equal(audio.plays, 0)
+  assert.equal(player.loadingTrack, false)
+  assert.equal(audio.plays, 1)
   let resolveC!: (blob: Blob) => void
   const pendingC = new Promise<Blob>((resolve) => {
     resolveC = resolve
   })
   const cancelled = new LocalPlayback(async () => pendingC)
   const selection = cancelled.select(tracks[2], context, null, true)
-  cancelled.stop()
+  assert.equal(cancelled.track?.key, 'C')
+  await cancelled.command({ type: 'stop' })
   resolveC(new Blob(['C']))
   await selection
   assert.equal(cancelled.track, null)
+  assert.equal(cancelled.loadingTrack, false)
   assert.equal((cancelled.audio as unknown as TestAudio).plays, 0)
   cancelled.dispose()
 })

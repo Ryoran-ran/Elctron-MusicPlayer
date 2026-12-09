@@ -2353,6 +2353,73 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
   }
 })
 
+test('Portable shows a pending selection immediately and plays only the latest tap', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-selection-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    const second = silence()
+    second[second.length - 1] = 1
+    await importAudioFiles(page, [
+      { name: 'Alpha.wav', mimeType: 'audio/wav', buffer: silence() },
+      { name: 'Beta.wav', mimeType: 'audio/wav', buffer: second },
+    ])
+    await closeMenu(page)
+    await page.getByRole('button', { name: '端末から取り込み 2曲' }).click()
+    await page.evaluate(() => {
+      const prototype = IDBObjectStore.prototype
+      const get = prototype.get
+      prototype.get = function (key) {
+        const request = get.call(this, key)
+        if (this.name !== 'media') return request
+        prototype.get = get
+        Object.defineProperty(request, 'onsuccess', {
+          set(listener: (event: Event) => void) {
+            request.addEventListener('success', (event) => {
+              Object.assign(window, {
+                releaseMedia: () => listener.call(request, event),
+              })
+            })
+          },
+        })
+        return request
+      }
+    })
+    const alpha = page.getByRole('button', {
+      name: 'Alpha 端末から取り込み',
+      exact: true,
+    })
+    const beta = page.getByRole('button', {
+      name: 'Beta 端末から取り込み',
+      exact: true,
+    })
+    const controller = page.getByRole('contentinfo', { name: '再生操作' })
+    await alpha.click()
+    await expect(alpha.locator('..')).toHaveAttribute('aria-current', 'true')
+    await expect(controller).toContainText('Alpha')
+    await expect(controller).toContainText('読み込み中')
+    await expect(
+      controller.getByRole('button', { name: '停止', exact: true }),
+    ).toBeEnabled()
+    await expect.poll(() => paused(page)).toBe(true)
+    await beta.click()
+    await expect(beta.locator('..')).toHaveAttribute('aria-current', 'true')
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.waitForFunction(() => 'releaseMedia' in window)
+    await page.evaluate(() =>
+      (window as Window & { releaseMedia?: () => void }).releaseMedia!(),
+    )
+    await expect(controller).toContainText('Beta')
+    await expect(controller).not.toContainText('読み込み中')
+    await expect.poll(() => paused(page)).toBe(false)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('portable song rows use source icons and player titles scroll automatically only when overflowing', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-titles-'))
   const host = await server()
