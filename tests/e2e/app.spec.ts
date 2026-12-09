@@ -61,6 +61,61 @@ async function chooseImport(
   )
 }
 
+test('the album return bar stays above the scrollable track list', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-album-scroll-'))
+  const source = path.join(workspace, 'source')
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  const folder = path.join(source, '01 Waltz Practice')
+  const audio = await readFile(path.join(folder, '01 Original tone.wav'))
+  await Promise.all(
+    Array.from({ length: 12 }, (_, index) =>
+      writeFile(path.join(folder, `${index + 3} Practice.wav`), audio),
+    ),
+  )
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${path.join(workspace, 'profile')}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await expect(
+      page.getByRole('heading', { name: 'CD棚を、ここから。' }),
+    ).toBeVisible()
+    await chooseImport(app, page, [folder])
+    const card = page.getByRole('button', { name: '01 Waltz Practice' })
+    await card.click()
+    await expect(page.locator('.track-table tbody tr')).toHaveCount(14)
+    const main = page.locator('.main-content')
+    const backBar = page.locator('.album-back-bar')
+    for (const width of [920, 1540]) {
+      await page.setViewportSize({ width, height: 640 })
+      const before = (await backBar.boundingBox())!
+      await main.evaluate((element) => {
+        element.scrollTop = 380
+      })
+      expect(
+        await main.evaluate((element) => element.scrollTop),
+      ).toBeGreaterThan(200)
+      expect(await backBar.boundingBox()).toEqual(before)
+      expect((await main.boundingBox())!.y).toBeCloseTo(
+        before.y + before.height,
+      )
+      await main.evaluate((element) => {
+        element.scrollTop = 0
+      })
+    }
+    await main.evaluate((element) => {
+      element.scrollTop = 380
+    })
+    await backBar.getByRole('button', { name: 'CD棚に戻る' }).click()
+    await expect(card).toBeVisible()
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('Electron shelf, playback, pitch, seek, persistence and missing files', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-e2e-'))
   const library = path.join(workspace, 'library')

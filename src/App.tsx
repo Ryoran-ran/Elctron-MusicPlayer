@@ -938,6 +938,19 @@ export default function App() {
           busy={busy || !ready}
           onChange={setReservingTrackId}
         />
+        {selected && !showGroups && !showPlaylists && (
+          <div className="album-back-bar">
+            <button
+              className="back-link"
+              onClick={() =>
+                selectedGroup ? openGroup(selectedGroup.id) : openShelf()
+              }
+            >
+              <ArrowLeft size={16} />
+              {selectedGroup ? 'グループに戻る' : 'CD棚に戻る'}
+            </button>
+          </div>
+        )}
         <main ref={scrollRef} className="main-content" aria-busy={busy}>
           {importProgress && (
             <ImportProgressPanel
@@ -1041,17 +1054,6 @@ export default function App() {
             />
           ) : selected && library ? (
             <>
-              <div className="album-back-bar">
-                <button
-                  className="back-link"
-                  onClick={() =>
-                    selectedGroup ? openGroup(selectedGroup.id) : openShelf()
-                  }
-                >
-                  <ArrowLeft size={16} />{' '}
-                  {selectedGroup ? 'グループに戻る' : 'CD棚に戻る'}
-                </button>
-              </div>
               <section className="album-detail">
                 <div
                   className={`cover-drop ${dragging ? 'dragging' : ''}`}
