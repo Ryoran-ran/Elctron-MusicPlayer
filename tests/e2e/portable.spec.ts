@@ -1279,6 +1279,34 @@ test('Portable reload restores an offline album, query and scroll without starti
   }
 })
 
+test('Portable phone text inputs keep 16px type and leave pinch zoom enabled', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-input-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 320, height: 640 })
+    await expect(page.getByRole('searchbox')).toHaveCSS('font-size', '16px')
+    const connection = await connectionPage(page)
+    for (const name of ['初回登録用URL・接続用URL', '端末名']) {
+      const input = connection.getByLabel(name, { exact: true })
+      await input.focus()
+      await expect(input).toHaveCSS('font-size', '16px')
+    }
+    expect(
+      await connection.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true)
+    const viewport = await page
+      .locator('meta[name=viewport]')
+      .getAttribute('content')
+    expect(viewport).not.toMatch(/user-scalable\s*=\s*(no|0)|maximum-scale\s*=/)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('portable drawer keeps the library compact, supports backdrop and keyboard closing, and preserves local playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-drawer-'))
   const host = await server()

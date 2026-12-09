@@ -2046,6 +2046,15 @@ input[type='range'] {
 .remote-transport .remote-transport-options svg {
   display: block;
 }
+/* Keep text fields above Safari's focus-zoom threshold on touch screens. */
+@media (any-pointer: coarse), (max-width: 699px) {
+  .remote-registration input,
+  .remote-collection-name input,
+  .remote-collection-search input,
+  .remote-search select {
+    font-size: 16px;
+  }
+}
 @media (max-width: 360px) {
   .remote-player-detail-controls .remote-transport {
     margin-inline: -18px;
