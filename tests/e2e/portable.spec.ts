@@ -1242,6 +1242,78 @@ test('a waiting Portable update marks the management button in both layouts', as
   }
 })
 
+test('Portable album cards keep Japanese title order after saving and reloading offline', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-album-order-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const pc = await app.firstWindow()
+    const folders = []
+    const titles = ['ひまわり', 'バラ', 'アルバム10', 'アルバム2']
+    for (const [index, title] of titles.entries()) {
+      const folder = path.join(root, title)
+      await mkdir(folder)
+      await writeFile(path.join(folder, `Track ${index + 1}.wav`), silence())
+      folders.push(folder)
+    }
+    await app.evaluate(({ dialog }, filePaths) => {
+      dialog.showOpenDialog = (async () => ({
+        canceled: false,
+        filePaths,
+      })) as typeof dialog.showOpenDialog
+    }, folders)
+    await pc.getByRole('button', { name: '音源を追加', exact: true }).click()
+    await pc
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect(pc.locator('.album-card')).toHaveCount(titles.length)
+    const registration = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      const status = await window.libraryApi.setPortableRemoteEnabled(true)
+      return status.connections[0].url
+    })
+    const link = new URL(registration)
+    link.hostname = '127.0.0.1'
+    const page = await portable(app)
+    await connectionPage(page)
+    await page.getByLabel('初回登録用URL・接続用URL').fill(link.href)
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(networkStatus(page)).toContainText('PC接続中')
+    await closeMenu(page)
+
+    const albumTitles = page.locator('.remote-albums .remote-card-text strong')
+    const expected = ['アルバム2', 'アルバム10', 'バラ', 'ひまわり']
+    await expect(albumTitles).toHaveText(expected)
+    for (const [index, title] of titles.entries()) {
+      await page
+        .getByRole('button', { name: `${title} 1曲`, exact: true })
+        .click()
+      await downloadTrack(page, `Track ${index + 1}`)
+      await expect.poll(async () => (await counts(page)).tracks).toBe(index + 1)
+      await page
+        .getByRole('button', { name: 'アルバム一覧', exact: true })
+        .click()
+    }
+    await expect(albumTitles).toHaveText(expected)
+    await page.route('**/api/**', (route) =>
+      route.abort('internetdisconnected'),
+    )
+    await page.reload()
+    await expect(networkStatus(page)).toContainText('PC未接続')
+    await expect(albumTitles).toHaveText(expected)
+    await page.unroute('**/api/**')
+    await expect(networkStatus(page)).toContainText('PC接続中')
+    await expect(albumTitles).toHaveText(expected)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable reload restores an offline album, selected song, query and scroll without starting playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-view-'))
   const host = await server()

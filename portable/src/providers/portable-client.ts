@@ -31,6 +31,8 @@ import {
 
 type Target = MusicClient['target']
 
+const albumTitleSort = new Intl.Collator('ja', { numeric: true })
+
 // Browsing and PC connectivity do not depend on the playback destination.
 // View IDs are stable across mode switches and separate tracks from different PCs.
 export class PortableClient implements MusicClient {
@@ -211,8 +213,15 @@ export class PortableClient implements MusicClient {
         if (!destination.tracks.some((item) => item.id === id))
           destination.tracks.push({ ...track, id })
       }
+    const sortedAlbums = [...albums]
+      .sort(
+        ([keyA, albumA], [keyB, albumB]) =>
+          albumTitleSort.compare(albumA.title, albumB.title) ||
+          keyA.localeCompare(keyB, 'ja'),
+      )
+      .map(([, album]) => album)
     this.albumSaveStatuses = new Map(
-      [...albums.values()].map((album) => {
+      sortedAlbums.map((album) => {
         const source = albumSources.get(album.id) ?? 'device'
         const total =
           remoteTotals.get(album.id) ??
@@ -229,9 +238,9 @@ export class PortableClient implements MusicClient {
         ]
       }),
     )
-    this.projectCollections([...albums.values()])
+    this.projectCollections(sortedAlbums)
     this.library = {
-      albums: [...albums.values()],
+      albums: sortedAlbums,
       groups:
         this.collectionSource === 'device'
           ? this.collectionView.groups.map((group) => ({
