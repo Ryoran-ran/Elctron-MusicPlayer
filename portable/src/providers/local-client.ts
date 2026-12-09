@@ -4,6 +4,7 @@ import type {
   RemoteLibrary,
   RemotePlayback,
   RemoteSession,
+  RemoteSettings,
 } from '../../../shared/remote'
 import { DEFAULT_COVER_ADJUSTMENT } from '../../../shared/cover'
 import {
@@ -102,6 +103,7 @@ export class LocalClient implements MusicClient {
       library: this.library,
       player,
       loadingTrack: this.playback.loadingTrack,
+      leadInEnabled: this.playback.leadInEnabled,
       session,
       error:
         this.playback.error ??
@@ -125,7 +127,10 @@ export class LocalClient implements MusicClient {
         speed?: number
         volume?: number
         muted?: boolean
+        leadInEnabled?: boolean
       }>('localPlayback')
+      if (typeof preferences?.leadInEnabled === 'boolean')
+        this.playback.setLeadInEnabled(preferences.leadInEnabled)
       const settings = remoteSettingsSchema.safeParse(preferences?.settings)
       if (settings.success)
         await this.playback.command({ type: 'settings', value: settings.data })
@@ -265,14 +270,25 @@ export class LocalClient implements MusicClient {
     await this.playback.select(track, selectionContext, entryId, autoplay)
     this.publish()
   }
-  private async savePreferences() {
-    await setSetting('localPlayback', {
-      settings: this.playback.settings,
+  private savePreferences(
+    settings = this.playback.settings,
+    leadInEnabled = this.playback.leadInEnabled,
+  ) {
+    return setSetting('localPlayback', {
+      settings,
       speed: this.playback.speed,
       volume: this.playback.volume,
       muted: this.playback.muted,
+      leadInEnabled,
     })
-    await setSetting('speed', this.playback.speed)
+  }
+  async saveLocalPlaybackSettings(
+    settings: RemoteSettings,
+    leadInEnabled: boolean,
+  ) {
+    await this.savePreferences(settings, leadInEnabled)
+    this.playback.setLeadInEnabled(leadInEnabled)
+    await this.playback.command({ type: 'settings', value: settings })
   }
   async command(command: RemoteCommand) {
     if (command.type === 'selectTrack' || command.type === 'playTrack') {
@@ -298,8 +314,10 @@ export class LocalClient implements MusicClient {
           'volume',
           'muted',
         ].includes(command.type)
-      )
+      ) {
         await this.savePreferences()
+        await setSetting('speed', this.playback.speed)
+      }
     }
     this.publish()
   }

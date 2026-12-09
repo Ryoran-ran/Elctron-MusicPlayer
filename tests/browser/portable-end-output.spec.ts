@@ -199,6 +199,37 @@ test('WebKit preserves the opening tone and omits the lead-in from the track tim
   }
 })
 
+test('WebKit can skip and restore lead-in preparation on the next track load', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 10)
+    const playback = () =>
+      page.evaluate(() => window.endOutput.player.diagnosticSnapshot())
+    await page.locator('#A').click()
+    await expect.poll(playback).toMatchObject({
+      audio: { paused: false, leadInSeconds: 0.1, leadInEnabled: true },
+    })
+
+    await page.evaluate(() => window.endOutput.player.setLeadInEnabled(false))
+    expect(await playback()).toMatchObject({
+      audio: { paused: false, leadInSeconds: 0.1, leadInEnabled: false },
+    })
+    await page.locator('#A').click()
+    await expect.poll(playback).toMatchObject({
+      audio: { paused: false, leadInSeconds: 0, leadInEnabled: false },
+    })
+
+    await page.evaluate(() => window.endOutput.player.setLeadInEnabled(true))
+    await page.locator('#A').click()
+    await expect.poll(playback).toMatchObject({
+      audio: { paused: false, leadInSeconds: 0.1, leadInEnabled: true },
+    })
+  } finally {
+    await browser.close()
+  }
+})
+
 test('a rapid WebKit selection prepares the latest track without dropping its lead-in', async () => {
   const browser = await webkit.launch()
   try {

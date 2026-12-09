@@ -96,6 +96,7 @@ export class LocalPlayback {
   } | null = null
   private url: string | null = null
   private leadIn: PreparedLeadIn | null = null
+  private protectTrackStart = true
   private nextSource: NextSource | null = null
   private readonly leadInPreparation: {
     selection: Promise<PlaybackLeadIn | null> | null
@@ -281,6 +282,7 @@ export class LocalPlayback {
         currentTime: audio.currentTime,
         duration: audio.duration,
         leadInSeconds: this.leadIn?.seconds ?? 0,
+        leadInEnabled: this.leadInEnabled,
         hasSource: !!audio.src,
         currentSourceMatches: audio.currentSrc === audio.src,
         buffered: ranges(audio.buffered),
@@ -928,19 +930,29 @@ export class LocalPlayback {
     if (this.revision !== 0) return
     await this.select(track, context, entryId, false)
   }
+  get leadInEnabled() {
+    return this.protectTrackStart
+  }
+  setLeadInEnabled(enabled: boolean) {
+    if (this.protectTrackStart === enabled) return
+    this.protectTrackStart = enabled
+    if (!enabled) this.cancelNextSource()
+    this.notify()
+  }
   private async prepareSource(
     blob: Blob,
     hash: string,
     owner: AbortSignal,
     purpose: 'selection' | 'next',
   ) {
-    if (this.leadIn?.hash === hash) return this.leadIn
     if (
+      !this.leadInEnabled ||
       !this.reloadOnSeek ||
       typeof AudioContext === 'undefined' ||
       owner.aborted
     )
       return null
+    if (this.leadIn?.hash === hash) return this.leadIn
     const controller = new AbortController()
     const abort = () => controller.abort()
     owner.addEventListener('abort', abort, { once: true })
@@ -980,7 +992,12 @@ export class LocalPlayback {
     this.nextSource = null
   }
   private prepareNextSource() {
-    if (!this.reloadOnSeek || typeof AudioContext === 'undefined') return
+    if (
+      !this.leadInEnabled ||
+      !this.reloadOnSeek ||
+      typeof AudioContext === 'undefined'
+    )
+      return
     const hash =
       this.settings.mode === 'continuous'
         ? this.nextSelection()?.track.hash

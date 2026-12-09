@@ -3,6 +3,7 @@ import type {
   RemoteLibrary,
   RemotePlayback,
   RemoteSession,
+  RemoteSettings,
 } from '../../shared/remote'
 import type { CollectionManager } from './collections'
 import type { LibraryViewEntity } from '../features/library/view-state'
@@ -21,6 +22,7 @@ export interface MusicSnapshot {
   library: RemoteLibrary | null
   player: RemotePlayback | null
   loadingTrack?: boolean
+  leadInEnabled?: boolean
   session: RemoteSession | null
   error: string | null
 }
@@ -39,6 +41,10 @@ export interface MusicClient {
     command: RemoteCommand,
     expectedControlId?: string | null,
   ): Promise<void>
+  saveLocalPlaybackSettings?: (
+    settings: RemoteSettings,
+    leadInEnabled: boolean,
+  ) => Promise<void>
   claim(takeOverFrom?: string): Promise<RemoteSession>
   release(expectedControlId?: string | null): Promise<RemoteSession>
   reconnect(): Promise<void>
