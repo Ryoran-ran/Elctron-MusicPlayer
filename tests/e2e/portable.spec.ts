@@ -1034,16 +1034,81 @@ test('connection settings persist and the disconnect banner stays visible across
     await pcMode.click()
     await expect(pcMode).toHaveAttribute('aria-pressed', 'true')
     await expect(pcMode).toBeEnabled()
-    const network = page.getByRole('button', { name: 'PC接続・登録を開く' })
+    const network = page.getByRole('button', { name: 'PCの操作権を開く' })
     await expect(network).toHaveAccessibleDescription(/PCの操作権が必要です/)
+    const libraryURL = page.url()
+    const ownership = page.getByRole('dialog', {
+      name: 'PCの操作権',
+      exact: true,
+    })
     await network.click()
-    await expect(
-      connectionScreen(page).getByRole('button', {
-        name: '操作する',
-        exact: true,
-      }),
-    ).toBeEnabled()
-    await closeMenu(page)
+    await expect(ownership).toBeVisible()
+    await expect(connectionScreen(page)).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(ownership).toHaveCount(0)
+    await expect(network).toBeFocused()
+    await network.click()
+    await ownership
+      .getByRole('button', { name: '操作する', exact: true })
+      .click()
+    await expect(ownership).toHaveCount(0)
+    await expect(network).toHaveAccessibleDescription(/この端末で操作中/)
+    expect(page.url()).toBe(libraryURL)
+
+    const invitation = new URL(
+      await pc.evaluate(
+        async () => (await window.libraryApi.startRemote()).connections[0].url,
+      ),
+    )
+    invitation.hostname = '127.0.0.1'
+    const second = await portable(
+      app,
+      false,
+      `${PORTABLE}${new URL(portableLaunchUrl(invitation.href)).hash}`,
+      'persist:portable-ownership-popup',
+    )
+    await second.getByLabel('端末名', { exact: true }).fill('別の操作端末')
+    await second
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(networkStatus(second)).toContainText('PC接続中')
+    await closeMenu(second)
+    await second.setViewportSize({ width: 1280, height: 800 })
+    await second.getByRole('button', { name: 'PCで再生', exact: true }).click()
+    const secondLock = second.getByRole('button', { name: 'PCの操作権を開く' })
+    const takeover = second.getByRole('dialog', {
+      name: '操作を引き継ぎますか？',
+    })
+    await secondLock.click()
+    const firstOwner = (
+      await pc.evaluate(() => window.libraryApi.getRemoteStatus())
+    ).controllerName
+    expect(firstOwner).toBeTruthy()
+    await expect(takeover).toContainText(firstOwner!)
+    await expect(connectionScreen(second)).toHaveCount(0)
+    await takeover
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(network).toHaveAccessibleDescription(/この端末で操作中/)
+    await secondLock.click()
+    await takeover
+      .getByRole('button', { name: '引き継ぐ', exact: true })
+      .click()
+    await expect(takeover).toHaveCount(0)
+    await expect(network).toHaveAccessibleDescription(/別の操作端末が操作中/)
+    await secondLock.click()
+    const release = second.getByRole('dialog', { name: '操作を解除しますか？' })
+    await release
+      .getByRole('button', { name: '操作を解除', exact: true })
+      .click()
+    await expect(release).toHaveCount(0)
+    await expect(network).toHaveAccessibleDescription(/PCの操作権が必要です/)
+    await second.close()
+    await pc.evaluate(async () => {
+      const { devices } = await window.libraryApi.getRemoteStatus()
+      const secondDevice = devices.find(({ name }) => name === '別の操作端末')!
+      await window.libraryApi.forgetRemoteDevice(secondDevice.id)
+    })
     let retries = 0
     let streamOnly = false
     const block = async () =>
@@ -2345,6 +2410,73 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     await page
       .getByRole('button', { name: 'Lesson 端末から取り込み', exact: true })
       .click()
+    await expect.poll(() => paused(page)).toBe(false)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Portable shows a pending selection immediately and plays only the latest tap', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-selection-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    const second = silence()
+    second[second.length - 1] = 1
+    await importAudioFiles(page, [
+      { name: 'Alpha.wav', mimeType: 'audio/wav', buffer: silence() },
+      { name: 'Beta.wav', mimeType: 'audio/wav', buffer: second },
+    ])
+    await closeMenu(page)
+    await page.getByRole('button', { name: '端末から取り込み 2曲' }).click()
+    await page.evaluate(() => {
+      const prototype = IDBObjectStore.prototype
+      const get = prototype.get
+      prototype.get = function (key) {
+        const request = get.call(this, key)
+        if (this.name !== 'media') return request
+        prototype.get = get
+        Object.defineProperty(request, 'onsuccess', {
+          set(listener: (event: Event) => void) {
+            request.addEventListener('success', (event) => {
+              Object.assign(window, {
+                releaseMedia: () => listener.call(request, event),
+              })
+            })
+          },
+        })
+        return request
+      }
+    })
+    const alpha = page.getByRole('button', {
+      name: 'Alpha 端末から取り込み',
+      exact: true,
+    })
+    const beta = page.getByRole('button', {
+      name: 'Beta 端末から取り込み',
+      exact: true,
+    })
+    const controller = page.getByRole('contentinfo', { name: '再生操作' })
+    await alpha.click()
+    await expect(alpha.locator('..')).toHaveAttribute('aria-current', 'true')
+    await expect(controller).toContainText('Alpha')
+    await expect(controller).toContainText('読み込み中')
+    await expect(
+      controller.getByRole('button', { name: '停止', exact: true }),
+    ).toBeEnabled()
+    await expect.poll(() => paused(page)).toBe(true)
+    await beta.click()
+    await expect(beta.locator('..')).toHaveAttribute('aria-current', 'true')
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.waitForFunction(() => 'releaseMedia' in window)
+    await page.evaluate(() =>
+      (window as Window & { releaseMedia?: () => void }).releaseMedia!(),
+    )
+    await expect(controller).toContainText('Beta')
+    await expect(controller).not.toContainText('読み込み中')
     await expect.poll(() => paused(page)).toBe(false)
   } finally {
     await app.close()
@@ -4440,6 +4572,27 @@ test('device playlists and album groups edit offline, persist per browser, prese
     await expect(activeTitle).toHaveText('A')
     await closePlayer(page)
     await (
+      await trackMenu(page, 'B')
+    )
+      .getByRole('button', { name: 'プレイリストに追加', exact: true })
+      .click()
+    const append = page.getByRole('dialog', {
+      name: '端末のプレイリストに追加',
+      exact: true,
+    })
+    await append
+      .getByRole('radio', { name: 'Lesson renamed', exact: true })
+      .check()
+    await append.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(append).toHaveCount(0)
+    await expect(page.locator('.remote-track-title strong')).toHaveText([
+      'B',
+      'A',
+      'B',
+    ])
+    await expect(activeTitle).toHaveText('A')
+    expect(await paused(page)).toBe(false)
+    await (
       await collectionMenu(page, 'Lesson renamed')
     )
       .getByRole('button', { name: 'プレイリストを削除', exact: true })
@@ -4594,23 +4747,55 @@ test('device lists stay independent of PC lists, retain unavailable references a
     await page
       .getByRole('button', { name: 'PC Album 2曲', exact: true })
       .click()
+    const [waltz, tango] = baseline.albums[0].tracks.map((track) => track.title)
+    const shortcut = { name: 'プレイリストに追加', exact: true }
+    await expect(
+      (await trackMenu(page, waltz)).getByRole('button', shortcut),
+    ).toHaveCount(0)
+    await page.keyboard.press('Escape')
     await downloadAlbum(page, 'PC Album')
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
-    await deviceLists(page, 'プレイリスト')
-    await page
-      .getByRole('button', { name: 'プレイリストを作成', exact: true })
-      .click()
+    await (await trackMenu(page, waltz)).getByRole('button', shortcut).click()
     const create = page.getByRole('dialog', {
-      name: '端末のプレイリストを作成',
+      name: '端末のプレイリストに追加',
       exact: true,
     })
     await create
       .getByLabel('プレイリスト名', { exact: true })
       .fill('My playlist')
-    await addEditorSong(create, 'Waltz')
-    await addEditorSong(create, 'Tango')
-    await create.getByRole('button', { name: '保存する', exact: true }).click()
-    await expect(create).not.toBeVisible()
+    await create.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(create).toHaveCount(0)
+    await expect(
+      page.getByRole('heading', { name: 'PC Album', exact: true }),
+    ).toBeVisible()
+    await (await trackMenu(page, tango)).getByRole('button', shortcut).click()
+    const destination = create.getByRole('radiogroup', {
+      name: '追加先のプレイリスト',
+      exact: true,
+    })
+    await expect(
+      destination.getByRole('radio', { name: 'PC playlist', exact: true }),
+    ).toHaveCount(0)
+    await create
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', { name: `${tango}の操作`, exact: true }),
+    ).toBeFocused()
+    await (await trackMenu(page, tango)).getByRole('button', shortcut).click()
+    await destination
+      .getByRole('radio', { name: 'My playlist', exact: true })
+      .check()
+    await create.getByRole('button', { name: '追加する', exact: true }).click()
+    await expect(create).toHaveCount(0)
+    await deviceLists(page, 'プレイリスト')
+    await page
+      .getByRole('button', { name: 'My playlist 2曲', exact: true })
+      .click()
+    await expect(page.locator('.remote-track-title strong')).toHaveText([
+      waltz,
+      tango,
+    ])
     await deviceLists(page, 'グループ')
     await page
       .getByRole('button', { name: 'グループを作成', exact: true })

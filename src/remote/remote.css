@@ -339,6 +339,10 @@ select {
 .remote-collection-editor::backdrop {
   background: #25293980;
 }
+.remote-playlist-add-dialog {
+  width: min(440px, calc(100vw - 24px));
+  overflow-wrap: anywhere;
+}
 .remote-collection-editor form {
   display: flex;
   flex-direction: column;

@@ -11,8 +11,10 @@ declare global {
       context?: AudioContext
       ends: number
       records: string[]
+      prefetchedLoads: boolean[]
       error: string | null
       onsetSeconds?: number
+      releaseLeadInRead?: () => void
     }
   }
 }
@@ -122,14 +124,19 @@ async function preparePage(
       }
       const player = new window.EndOutputModule.LocalPlayback(
         async (hash) => blobs.get(hash)!,
-        (event) => {
+        (event, _state, detail) => {
           window.endOutput.records.push(event)
+          if (event === 'load-ready')
+            window.endOutput.prefetchedLoads.push(
+              (detail as { prefetched: boolean }).prefetched,
+            )
         },
       )
       window.endOutput = {
         player,
         ends: 0,
         records: [],
+        prefetchedLoads: [],
         error: null,
       }
       player.audio.addEventListener('ended', () => window.endOutput.ends++)
@@ -187,6 +194,49 @@ test('WebKit preserves the opening tone and omits the lead-in from the track tim
     expect(position.logical).toBeCloseTo(1, 2)
     expect(position.raw).toBeCloseTo(1.1, 2)
     expect(position.duration).toBeCloseTo(2.1, 2)
+  } finally {
+    await browser.close()
+  }
+})
+
+test('a rapid WebKit selection prepares the latest track without dropping its lead-in', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 2)
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer
+      Blob.prototype.arrayBuffer = function () {
+        Blob.prototype.arrayBuffer = read
+        return new Promise((resolve) => {
+          window.endOutput.releaseLeadInRead = () => resolve(read.call(this))
+        })
+      }
+    })
+    await page.locator('#A').click()
+    await page.waitForFunction(() => !!window.endOutput.releaseLeadInRead)
+    await page.locator('#B').click()
+    expect(
+      await page.evaluate(() => {
+        const { player } = window.endOutput
+        return [player.track?.key, player.loadingTrack, player.playing]
+      }),
+    ).toEqual(['B', true, false])
+    await page.evaluate(() => window.endOutput.releaseLeadInRead!())
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.audio.paused))
+      .toBe(false)
+    const playback = await page.evaluate(() => ({
+      state: window.endOutput.player.diagnosticSnapshot(),
+      plays: window.endOutput.records.filter(
+        (event) => event === 'play-request',
+      ),
+    }))
+    expect(playback.state).toMatchObject({
+      track: { hash: 'B' },
+      audio: { leadInSeconds: 0.1 },
+    })
+    expect(playback.plays).toHaveLength(1)
   } finally {
     await browser.close()
   }
@@ -463,6 +513,9 @@ for (const mode of [
         expect(
           await page.evaluate(() => window.endOutput.player.track?.key),
         ).toBe(mode === 'continuous' ? 'B' : 'A')
+        expect(
+          await page.evaluate(() => window.endOutput.prefetchedLoads),
+        ).toEqual([false, mode === 'continuous'])
         // play() unpauses the element before its first decoded samples reach
         // the analyser. Wait for a real signal, not just paused=false.
         await expect
@@ -485,6 +538,7 @@ for (const mode of [
           audioId: identity[0],
           audio: {
             paused: false,
+            leadInSeconds: 0.1,
             preservesPitch: true,
             defaultPlaybackRate: 1.05,
           },

@@ -20,6 +20,7 @@ export interface MusicSnapshot {
   connected: boolean
   library: RemoteLibrary | null
   player: RemotePlayback | null
+  loadingTrack?: boolean
   session: RemoteSession | null
   error: string | null
 }

@@ -101,10 +101,11 @@ export class LocalClient implements MusicClient {
       connected: true,
       library: this.library,
       player,
+      loadingTrack: this.playback.loadingTrack,
       session,
       error:
         this.playback.error ??
-        (audio.error
+        (!this.playback.loadingTrack && audio.error
           ? '音源を再生できません。保存し直すか、別の音源を選択してください。'
           : null),
     }

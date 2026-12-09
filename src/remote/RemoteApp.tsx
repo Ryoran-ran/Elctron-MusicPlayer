@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import {
   Play,
@@ -55,6 +56,7 @@ import type { RemoteLibraryAction } from './useRemoteActionMenu'
 import {
   RemoteCollectionActions,
   RemoteCollectionEditor,
+  RemotePlaylistAdd,
   type CollectionDraft,
 } from './RemoteCollections'
 import type { CollectionKind } from './collections'
@@ -125,7 +127,12 @@ function time(seconds: number | null) {
 
 export interface RemoteHeaderContext {
   title: string
+  openOwnership: (trigger: HTMLButtonElement) => void
 }
+
+type OwnershipAction =
+  | { type: 'claim'; controller: RemoteSession['controller'] }
+  | { type: 'release'; controlId: string }
 
 export function RemoteApp({
   client,
@@ -196,6 +203,11 @@ export function RemoteApp({
   const [collectionEditor, setCollectionEditor] =
     useState<CollectionDraft | null>(null)
   const [collectionBusy, setCollectionBusy] = useState(false)
+  const [playlistTrack, setPlaylistTrack] = useState<{
+    id: number
+    title: string
+    trigger: HTMLElement
+  } | null>(null)
   const coverVersion = client?.coverVersion
   const coverLoader = useMemo(() => {
     if (!client?.loadCover || coverVersion === undefined)
@@ -244,10 +256,13 @@ export function RemoteApp({
   const [phase, setPhase] = useState<ConnectionPhase>('loading')
   const [library, setLibrary] = useState<RemoteLibrary | null>(null)
   const [player, setPlayer] = useState<RemotePlayback | null>(null)
+  const [loadingTrack, setLoadingTrack] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [session, setSession] = useState<RemoteSession | null>(null)
-  const [takeover, setTakeover] = useState<RemoteSession['controller']>(null)
+  const [ownershipAction, setOwnershipAction] =
+    useState<OwnershipAction | null>(null)
+  const ownershipTrigger = useRef<HTMLButtonElement>(null)
   const [deviceName, setDeviceName] = useState('')
   const [settingsFor, setSettingsFor] = useState<string | null>(null)
   const [phone, setPhone] = useState(
@@ -302,7 +317,10 @@ export function RemoteApp({
         setPhase(snapshot.phase)
         setLibrary(snapshot.library)
         setPlayer(snapshot.player)
+        setLoadingTrack(!!snapshot.loadingTrack)
         setSession(snapshot.session)
+        if (!snapshot.connected || client.target === 'local')
+          setOwnershipAction(null)
         const snapshotError =
           connectionManaged && !snapshot.connected ? null : snapshot.error
         if (lastError !== snapshotError) {
@@ -327,7 +345,7 @@ export function RemoteApp({
     window.addEventListener('offline', offline)
     window.addEventListener('online', online)
     setPhase('loading')
-    setTakeover(null)
+    setOwnershipAction(null)
     setPlayerExpanded(false)
     setError(null)
     function revoked(message: string) {
@@ -471,17 +489,28 @@ export function RemoteApp({
       setPending(false)
     }
   }
-  async function ownership(action: 'claim' | 'release', takeOverFrom?: string) {
+  function openOwnership(trigger: HTMLButtonElement) {
+    if (local || phase !== 'connected' || !session) return
+    ownershipTrigger.current = trigger
+    setOwnershipAction(
+      session.controlId
+        ? { type: 'release', controlId: session.controlId }
+        : { type: 'claim', controller: session.controller },
+    )
+  }
+  async function ownership(action: OwnershipAction) {
     if (pendingRef.current || phase !== 'connected') return
     pendingRef.current = true
     setPending(true)
     setError(null)
     try {
+      const takeOverFrom =
+        action.type === 'claim' ? action.controller?.id : null
       setSession(
         await api<RemoteSession>(
-          `/api/${action}`,
+          `/api/${action.type}`,
           takeOverFrom ? { takeOverFrom } : {},
-          session?.controlId,
+          action.type === 'release' ? action.controlId : session?.controlId,
         ),
       )
     } catch (failure) {
@@ -494,7 +523,7 @@ export function RemoteApp({
         .then(setSession)
         .catch(() => {})
     } finally {
-      setTakeover(null)
+      setOwnershipAction(null)
       pendingRef.current = false
       setPending(false)
     }
@@ -508,8 +537,16 @@ export function RemoteApp({
       !session.controlId
     )
       return false
-    pendingRef.current = true
-    setPending(true)
+    const localSelection =
+      local &&
+      (command.type === 'selectTrack' ||
+        command.type === 'playTrack' ||
+        command.type === 'selectPlaylist' ||
+        command.type === 'playPlaylist')
+    if (!localSelection) {
+      pendingRef.current = true
+      setPending(true)
+    }
     setError(null)
     try {
       await api('/api/command', command, session.controlId)
@@ -537,8 +574,10 @@ export function RemoteApp({
       )
       return false
     } finally {
-      pendingRef.current = false
-      setPending(false)
+      if (!localSelection) {
+        pendingRef.current = false
+        setPending(false)
+      }
     }
   }
   useEffect(() => {
@@ -792,8 +831,9 @@ export function RemoteApp({
         ? `フェード中・あと${player.fadeRemaining}秒`
         : `フェードまで ${time(player.fadeRemaining)}`
       : null
-  const statusText =
-    player?.waiting != null
+  const statusText = loadingTrack
+    ? '読み込み中'
+    : player?.waiting != null
       ? `開始まであと ${player.waiting} 秒`
       : fadeText
         ? `${fadeText}${player?.playing ? '' : '（一時停止）'}`
@@ -1011,6 +1051,20 @@ export function RemoteApp({
           title={item.track.title}
           actions={actions}
           sourceLabel={indicator?.label}
+          playlist={
+            saved && collections
+              ? {
+                  disabled:
+                    !collections.ready || !!collections.error || collectionBusy,
+                  onSelect: (trigger) =>
+                    setPlaylistTrack({
+                      id: item.track.id,
+                      title: item.track.title,
+                      trigger,
+                    }),
+                }
+              : undefined
+          }
           storage={
             actions
               ? undefined
@@ -1121,7 +1175,7 @@ export function RemoteApp({
                       ? '一時停止'
                       : '再生'
                 }
-                disabled={disabled || !player?.trackId}
+                disabled={disabled || loadingTrack || !player?.trackId}
                 onClick={() => void command({ type: 'toggle' })}
               >
                 {player?.playing ? (
@@ -1187,7 +1241,12 @@ export function RemoteApp({
               value={player?.position ?? 0}
               max={player?.duration || 1}
               step={0.1}
-              disabled={disabled || !player?.trackId || player.waiting !== null}
+              disabled={
+                disabled ||
+                loadingTrack ||
+                !player?.trackId ||
+                player.waiting !== null
+              }
               onCommit={(seconds) => command({ type: 'seek', seconds })}
             />
             <span>{time(player?.duration ?? 0)}</span>
@@ -1369,7 +1428,10 @@ export function RemoteApp({
       {session.controlId ? (
         <button
           disabled={pending || phase !== 'connected'}
-          onClick={() => void ownership('release')}
+          onClick={() => {
+            if (session.controlId)
+              void ownership({ type: 'release', controlId: session.controlId })
+          }}
         >
           操作を解除
         </button>
@@ -1382,9 +1444,15 @@ export function RemoteApp({
             !session.enabled ||
             !player?.ready
           }
-          onClick={() => {
-            if (session.controller) setTakeover(session.controller)
-            else void ownership('claim')
+          onClick={(event) => {
+            const action = {
+              type: 'claim',
+              controller: session.controller,
+            } as const
+            if (action.controller) {
+              ownershipTrigger.current = event.currentTarget
+              setOwnershipAction(action)
+            } else void ownership(action)
           }}
         >
           {session.controller ? '操作を引き継ぐ' : '操作する'}
@@ -1402,7 +1470,7 @@ export function RemoteApp({
         {renderSidebar?.(navigation)}
         <div className="remote-topbar">
           {(typeof header === 'function'
-            ? header({ title: pageTitle })
+            ? header({ title: pageTitle, openOwnership })
             : header) ?? (
             <header className="remote-header">
               <h1>
@@ -2088,7 +2156,8 @@ export function RemoteApp({
                                   : undefined
                               }
                             >
-                              {(!sharedLibrary && player?.waiting != null) ||
+                              {loadingTrack ||
+                              (!sharedLibrary && player?.waiting != null) ||
                               player?.fading ||
                               fadeText
                                 ? statusText
@@ -2126,7 +2195,9 @@ export function RemoteApp({
                                 ? '今すぐ再生'
                                 : undefined
                             }
-                            disabled={disabled || !player?.trackId}
+                            disabled={
+                              disabled || loadingTrack || !player?.trackId
+                            }
                             onClick={() =>
                               void command({
                                 type:
@@ -2293,12 +2364,17 @@ export function RemoteApp({
               onClose={() => setSettingsFor(null)}
             />
           )}
-        {takeover && phase === 'connected' && (
-          <TakeoverConfirmation
-            owner={takeover.name}
+        {ownershipAction && phase === 'connected' && (
+          <OwnershipConfirmation
+            action={ownershipAction}
+            returnFocusRef={ownershipTrigger}
             busy={pending}
-            onCancel={() => setTakeover(null)}
-            onConfirm={() => void ownership('claim', takeover.id)}
+            disabled={
+              ownershipAction.type === 'claim' &&
+              (!session?.enabled || !player?.ready)
+            }
+            onCancel={() => setOwnershipAction(null)}
+            onConfirm={() => void ownership(ownershipAction)}
           />
         )}
         {collectionEditor && collections && client?.collections && (
@@ -2324,6 +2400,20 @@ export function RemoteApp({
               else setSelectedGroupId(id)
               setQuery('')
               setCollectionEditor(null)
+            }}
+          />
+        )}
+        {playlistTrack && client?.collections && (
+          <RemotePlaylistAdd
+            track={playlistTrack}
+            manager={client.collections}
+            onClose={() => setPlaylistTrack(null)}
+            onAdded={() => {
+              setPlaylistTrack(null)
+              onNotice?.(
+                'success',
+                `「${playlistTrack.title}」をプレイリストに追加しました。`,
+              )
             }}
           />
         )}
@@ -2436,42 +2526,70 @@ function AudioIndicator() {
   )
 }
 
-function TakeoverConfirmation({
-  owner,
+function OwnershipConfirmation({
+  action,
+  returnFocusRef,
   busy,
+  disabled,
   onCancel,
   onConfirm,
 }: {
-  owner: string
+  action: OwnershipAction
+  returnFocusRef: RefObject<HTMLButtonElement | null>
   busy: boolean
+  disabled: boolean
   onCancel: () => void
   onConfirm: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const owner = action.type === 'claim' ? action.controller?.name : null
+  const releasing = action.type === 'release'
   useEffect(() => {
     const element = dialog.current
+    const trigger = returnFocusRef.current
     element?.showModal()
-    return () => element?.close()
-  }, [])
+    return () => {
+      element?.close()
+      trigger?.focus({ preventScroll: true })
+    }
+  }, [returnFocusRef])
   return (
     <dialog
       ref={dialog}
       className="remote-takeover"
-      aria-labelledby="takeover-title"
+      aria-labelledby="remote-ownership-title"
       onCancel={(event) => {
         event.preventDefault()
         if (!busy) onCancel()
       }}
     >
-      <h2 id="takeover-title">操作を引き継ぎますか？</h2>
-      <p>現在は「{owner}」が操作中です。この端末に切り替えます。</p>
-      <p>音楽はそのまま流れ、元の端末は操作待ちに戻ります。</p>
+      <h2 id="remote-ownership-title">
+        {releasing
+          ? '操作を解除しますか？'
+          : owner
+            ? '操作を引き継ぎますか？'
+            : 'PCの操作権'}
+      </h2>
+      {releasing ? (
+        <p>この端末の操作権を解除します。PCでの再生は続きます。</p>
+      ) : owner ? (
+        <>
+          <p>現在は「{owner}」が操作中です。この端末に切り替えます。</p>
+          <p>音楽はそのまま流れ、元の端末は操作待ちに戻ります。</p>
+        </>
+      ) : (
+        <p>現在、操作中の端末はありません。</p>
+      )}
       <div>
         <button disabled={busy} autoFocus onClick={onCancel}>
           キャンセル
         </button>
-        <button className="remote-primary" disabled={busy} onClick={onConfirm}>
-          引き継ぐ
+        <button
+          className="remote-primary"
+          disabled={busy || disabled}
+          onClick={onConfirm}
+        >
+          {releasing ? '操作を解除' : owner ? '引き継ぐ' : '操作する'}
         </button>
       </div>
     </dialog>
