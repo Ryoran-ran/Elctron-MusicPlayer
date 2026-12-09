@@ -201,6 +201,43 @@ const position = (pc: Page) =>
     .locator('audio')
     .evaluate((audio) => (audio as HTMLAudioElement).currentTime)
 
+test('desktop and LAN remote reload restore library navigation without playing a song', async () => {
+  const { root, app, pc } = await setup()
+  try {
+    await pc.getByRole('button', { name: 'Waltz' }).click()
+    await expect(pc.locator('.album-detail')).toBeVisible()
+    await pc.reload()
+    await expect(
+      pc.getByRole('heading', { name: 'Waltz', exact: true }),
+    ).toBeVisible()
+    expect(await paused(pc)).toBe(true)
+
+    const remote = await tablet(app, await showQR(pc))
+    await remote.getByRole('button', { name: 'グループ', exact: true }).click()
+    await remote
+      .getByRole('button', { name: '教室用 2枚', exact: true })
+      .click()
+    await remote.getByRole('button', { name: 'Waltz 2曲', exact: true }).click()
+    const search = remote.getByRole('searchbox', { name: '曲・アルバムを検索' })
+    await search.fill('First')
+    await remote.reload()
+    await expect(
+      remote.getByRole('button', { name: 'グループに戻る' }),
+    ).toBeVisible()
+    await expect(search).toHaveValue('First')
+    await expect(
+      remote.getByRole('button', { name: '01 First Waltz', exact: true }),
+    ).toBeVisible()
+    await expect(
+      remote.getByRole('button', { name: '02 Second Waltz', exact: true }),
+    ).toHaveCount(0)
+    expect(await paused(pc)).toBe(true)
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('copied registration URL pairs a desktop browser and saved URL reconnects without interrupting PC audio', async () => {
   const { root, app, pc } = await setup()
   const previousClipboard = await app.evaluate(({ clipboard }) =>

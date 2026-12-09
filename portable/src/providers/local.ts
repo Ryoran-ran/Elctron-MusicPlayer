@@ -878,6 +878,15 @@ export class LocalPlayback {
       this.settings.startDelayEnabled ? this.settings.startDelay : 0,
     )
   }
+  async restoreSelection(
+    track: SavedTrack,
+    context?: LocalPlaybackContext,
+    entryId: string | null = null,
+  ) {
+    // A selection or stop requested during startup takes priority.
+    if (this.revision !== 0) return
+    await this.select(track, context, entryId, false)
+  }
   private async prepareSource(blob: Blob, hash: string) {
     if (this.leadIn?.hash === hash) return this.leadIn
     if (

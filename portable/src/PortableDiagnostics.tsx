@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Activity, Download, Flag, CheckCircle2 } from 'lucide-react'
+import { Download, Flag, CheckCircle2 } from 'lucide-react'
 import type { DiagnosticJournal } from './diagnostics/journal'
 import type { LocalPlayback } from './providers/local'
 
@@ -76,11 +76,10 @@ export function PortableDiagnostics({
     }
   }
   return (
-    <details className="portable-panel portable-diagnostics">
-      <summary>
-        <Activity size={18} />
-        再生の診断
-      </summary>
+    <section
+      className="portable-panel portable-diagnostics"
+      aria-label="診断操作"
+    >
       <p>
         音が出なくなったら、再起動する前に状態を記録してください。再生は止まりません。
       </p>
@@ -111,6 +110,6 @@ export function PortableDiagnostics({
           {status.error}
         </p>
       )}
-    </details>
+    </section>
   )
 }

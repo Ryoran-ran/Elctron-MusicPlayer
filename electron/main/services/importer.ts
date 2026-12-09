@@ -22,7 +22,8 @@ import type {
   LibraryRepository,
   ImportTarget,
 } from '../repositories/library'
-import { audioExtensions, coverNames } from './scanner'
+import { audioExtensions } from './scanner'
+import { coverNames } from '../../../shared/import'
 import { relativePath, safePath } from './paths'
 import type { ImportTask } from './import-task'
 

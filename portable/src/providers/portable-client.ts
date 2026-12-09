@@ -1,3 +1,4 @@
+import type { LibraryViewEntity } from '../../../src/features/library/view-state'
 import type { RemoteCommand, RemoteLibrary } from '../../../shared/remote'
 import type {
   AlbumSaveStatus,
@@ -10,9 +11,11 @@ import { SavedLibrarySync } from './saved-library'
 import {
   getSetting,
   PREVIEW_SAMPLE_KEY_PREFIX,
+  purgeDeviceTrack,
   setSetting,
 } from '../storage/library'
 import type { LocalPlaybackContext } from './local'
+import type { StoredPlaybackSelection } from '../storage/playback-selection'
 import type {
   CollectionManager,
   CollectionSnapshot,
@@ -28,6 +31,9 @@ import {
 } from '../storage/collections'
 
 type Target = MusicClient['target']
+type LibraryAlbum = RemoteLibrary['albums'][number]
+
+const albumTitleSort = new Intl.Collator('ja', { numeric: true })
 
 // Browsing and PC connectivity do not depend on the playback destination.
 // View IDs are stable across mode switches and separate tracks from different PCs.
@@ -42,6 +48,7 @@ export class PortableClient implements MusicClient {
   private localViewIds = new Map<number, number>()
   private availableRemoteIds = new Set<number>()
   private albumSaveStatuses = new Map<number, AlbumSaveStatus>()
+  private deletedTracks = new Map<number, LibraryAlbum['tracks']>()
   private sourceLibrary: RemoteLibrary | null = null
   private savedLibrary: RemoteLibrary | null = null
   private sourceHost: string | undefined
@@ -94,6 +101,12 @@ export class PortableClient implements MusicClient {
   get coverVersion() {
     return this.remote.coverVersion
   }
+  libraryViewKey(type: LibraryViewEntity, id: number) {
+    if (type === 'album' || this.collectionSource === 'device')
+      return this.viewKeys.get(id)
+    const host = this.remote.pair?.hostId
+    return host ? `${host}:${id}` : undefined
+  }
   snapshot = () => this.state
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -133,6 +146,7 @@ export class PortableClient implements MusicClient {
     this.remoteViewIds.clear()
     this.localViewIds.clear()
     this.availableRemoteIds.clear()
+    this.deletedTracks.clear()
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const albumIds = new Map<number, number>()
     const remoteTotals = new Map<number, number>()
@@ -156,29 +170,36 @@ export class PortableClient implements MusicClient {
           }),
         })
       }
-    for (const album of saved?.albums ?? [])
+    for (const album of saved?.albums ?? []) {
+      const key = this.local.albumKey(album.id)
+      if (!key) continue
+      let destination = albums.get(key)
+      if (!destination) {
+        destination = { ...album, id: this.id(`album:${key}`), tracks: [] }
+        albums.set(key, destination)
+      }
+      if (album.coverUrl && (!connected || !destination.coverUrl))
+        destination.coverUrl = album.coverUrl
       for (const track of album.tracks) {
         const record = this.local.savedTrack(track.id)
         if (!record) continue
         const metadata = record.metadata
-        const key = metadata
-          ? `${metadata.hostId}:${metadata.album.id}`
-          : 'files'
         const id = this.id(
           metadata
             ? `track:${metadata.hostId}:${metadata.track.id}`
             : `track:${record.key}`,
         )
         this.localViewIds.set(track.id, id)
+        if (record.deletedAt) {
+          const deleted = this.deletedTracks.get(destination.id) ?? []
+          deleted.push({ ...track, id })
+          this.deletedTracks.set(destination.id, deleted)
+          continue
+        }
         const previousId = this.localIds.get(id)
         const previous = previousId ? this.local.savedTrack(previousId) : null
         if (!previous || previous.savedAt <= record.savedAt)
           this.localIds.set(id, track.id)
-        let destination = albums.get(key)
-        if (!destination) {
-          destination = { ...album, id: this.id(`album:${key}`), tracks: [] }
-          albums.set(key, destination)
-        }
         if (metadata) {
           albumSources.set(
             destination.id,
@@ -194,17 +215,19 @@ export class PortableClient implements MusicClient {
           )
             savedTotals.set(destination.id, { total, savedAt: record.savedAt })
         }
-        // Keep a saved jacket available when the PC is disconnected.
-        if (
-          record.cover &&
-          (!this.remote.snapshot().connected || !destination.coverUrl)
-        )
-          destination.coverUrl = album.coverUrl
         if (!destination.tracks.some((item) => item.id === id))
           destination.tracks.push({ ...track, id })
       }
+    }
+    const sortedAlbums = [...albums]
+      .sort(
+        ([keyA, albumA], [keyB, albumB]) =>
+          albumTitleSort.compare(albumA.title, albumB.title) ||
+          keyA.localeCompare(keyB, 'ja'),
+      )
+      .map(([, album]) => album)
     this.albumSaveStatuses = new Map(
-      [...albums.values()].map((album) => {
+      sortedAlbums.map((album) => {
         const source = albumSources.get(album.id) ?? 'device'
         const total =
           remoteTotals.get(album.id) ??
@@ -221,9 +244,9 @@ export class PortableClient implements MusicClient {
         ]
       }),
     )
-    this.projectCollections([...albums.values()])
+    this.projectCollections(sortedAlbums)
     this.library = {
-      albums: [...albums.values()],
+      albums: sortedAlbums,
       groups:
         this.collectionSource === 'device'
           ? this.collectionView.groups.map((group) => ({
@@ -321,11 +344,57 @@ export class PortableClient implements MusicClient {
     if (this.target === 'local') return this.localIds.has(id)
     return this.availableRemoteIds.has(id)
   }
+  async restoreLocalSelection({ trackKey, entryId }: StoredPlaybackSelection) {
+    const id = this.local.savedTrackId(trackKey)
+    if (id === undefined) return
+    const track = this.local.savedTrack(id)
+    const viewId = this.localViewIds.get(id)
+    if (!track || track.deletedAt || viewId === undefined) return
+    if (entryId) {
+      const playlist = this.collectionView.playlists.find((playlist) =>
+        playlist.entries.some(
+          (entry) => entry.id === entryId && entry.trackId === viewId,
+        ),
+      )
+      if (playlist) {
+        await this.local.playback.restoreSelection(
+          track,
+          this.context(`playlist:device:${playlist.id}`, playlist.entries),
+          entryId,
+        )
+        return
+      }
+    }
+    await this.local.playback.restoreSelection(track, this.albumContext(viewId))
+  }
   get savedTrackIds() {
     return new Set(this.localIds.keys())
   }
   albumSaveStatus(id: number) {
     return this.albumSaveStatuses.get(id)
+  }
+  deviceAlbum(id: number) {
+    const key = this.viewKeys.get(id)?.slice('album:'.length)
+    if (key !== 'files' && !key?.startsWith('device:')) return
+    const album = this.library.albums.find((item) => item.id === id)
+    if (album) return { key, album, deleted: this.deletedTracks.get(id) ?? [] }
+  }
+  deviceTrack(id: number) {
+    const track = this.savedTracks(id)[0]
+    return track && !track.metadata ? track : undefined
+  }
+  async purgeDeletedDeviceTrack(id: number) {
+    const track = this.deviceTrack(id)
+    if (!track?.deletedAt) throw new Error('削除した曲が見つかりません。')
+    if (this.collectionWriting)
+      throw new Error('リストの保存が終わるまでお待ちください。')
+    this.collectionWriting = true
+    try {
+      const collections = await purgeDeviceTrack(track.key)
+      if (collections) this.applyDeviceCollections(collections)
+    } finally {
+      this.collectionWriting = false
+    }
   }
   savedTracks(id: number) {
     return [...this.localViewIds].flatMap(([localId, viewId]) => {
@@ -407,21 +476,9 @@ export class PortableClient implements MusicClient {
     if (selected.type === 'selectTrack' || selected.type === 'playTrack') {
       const id = this.localIds.get(selected.trackId)
       if (!id) throw new Error('この曲を端末に保存してから再生してください。')
-      const trackId = selected.trackId
-      const album = this.library.albums.find((album) =>
-        album.tracks.some((track) => track.id === trackId),
-      )!
-      const context = this.context(
-        `album:${album.id}`,
-        album.tracks.map((track) => ({
-          id: String(track.id),
-          trackId: track.id,
-        })),
-        false,
-      )
       return this.local.select(
         id,
-        context,
+        this.albumContext(selected.trackId),
         null,
         selected.type === 'playTrack' ||
           !this.local.playback.settings.selectOnly,
@@ -433,6 +490,28 @@ export class PortableClient implements MusicClient {
       selected = { ...selected, trackId: id }
     }
     return this.local.command(selected)
+  }
+  private albumContext(trackId: number) {
+    const album = this.library.albums.find((album) =>
+      album.tracks.some((track) => track.id === trackId),
+    )
+    if (album)
+      return this.context(
+        `portable-album:${album.id}`,
+        album.tracks.map((track) => ({
+          id: String(track.id),
+          trackId: track.id,
+        })),
+        false,
+      )
+  }
+  refreshAlbumPlayback() {
+    const track = this.local.playback.track
+    const localId = track && this.local.savedTrackId(track.key)
+    if (!localId) return
+    const viewId = this.localViewIds.get(localId)
+    const context = viewId && this.albumContext(viewId)
+    if (context) this.local.playback.updateContext(context)
   }
   private context(
     id: string,
@@ -549,17 +628,20 @@ export class PortableClient implements MusicClient {
     this.collectionWriting = true
     try {
       await setSetting('deviceCollections', parsed.data)
-      this.deviceCollections = parsed.data
-      this.collectionRevision++
-      this.sourceTarget = null
-      this.publish()
-      for (const playlist of this.collectionView.playlists)
-        this.local.playback.updateContext(
-          this.context(`playlist:device:${playlist.id}`, playlist.entries),
-        )
+      this.applyDeviceCollections(parsed.data)
     } finally {
       this.collectionWriting = false
     }
+  }
+  private applyDeviceCollections(collections: DeviceCollections) {
+    this.deviceCollections = collections
+    this.collectionRevision++
+    this.sourceTarget = null
+    this.publish()
+    for (const playlist of this.collectionView.playlists)
+      this.local.playback.updateContext(
+        this.context(`playlist:device:${playlist.id}`, playlist.entries),
+      )
   }
   private async saveDevicePlaylist(
     id: number | null,

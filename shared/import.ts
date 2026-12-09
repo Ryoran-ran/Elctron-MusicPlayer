@@ -1,6 +1,8 @@
 export type ImportPhase =
   'discovering' | 'copying' | 'analyzing' | 'committing' | 'cancelling'
 
+export const coverNames = /^(cover|front|folder)\.(jpg|jpeg|png|webp)$/i
+
 export interface ImportProgress {
   id: string
   phase: ImportPhase

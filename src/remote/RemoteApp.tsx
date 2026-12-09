@@ -3,6 +3,7 @@ import {
   useMemo,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -50,6 +51,7 @@ import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
 import { RemoteAlbumActions } from './RemoteAlbumActions'
+import type { RemoteLibraryAction } from './useRemoteActionMenu'
 import {
   RemoteCollectionActions,
   RemoteCollectionEditor,
@@ -58,11 +60,21 @@ import {
 import type { CollectionKind } from './collections'
 import { ScrollingTrackTitle } from './ScrollingTrackTitle'
 import { useRemoteActionMenu } from './useRemoteActionMenu'
+import { useSwipe } from './useSwipe'
 import './remote.css'
 
 import { ApiError, type ConnectionPhase, type MusicClient } from './client'
 import { CoverLoaderContext } from './RemoteCover'
 import type { ToastKind } from '../components/toast-store'
+import {
+  readViewState,
+  libraryScrollTop,
+  scrollLibraryTo,
+  remoteViewSchema,
+  useRestoreViewScroll,
+  useSaveViewState,
+  type LibraryViewEntity,
+} from '../features/library/view-state'
 
 const ALBUM_SOURCE_LABELS = {
   pc: 'PCのアルバム',
@@ -130,6 +142,8 @@ export function RemoteApp({
   onDownload,
   onDownloadAlbum,
   onRemoveSavedAlbum,
+  albumActions,
+  trackActions,
   downloadDisabled = false,
   onRemoveSaved,
   removeSavedDisabled = false,
@@ -139,6 +153,7 @@ export function RemoteApp({
   downloadableTrackIds,
   canPlayTrack,
   sharedLibrary = false,
+  libraryViewReady = true,
 }: {
   client?: MusicClient
   toolbar?: ReactNode
@@ -158,6 +173,11 @@ export function RemoteApp({
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
   onRemoveSavedAlbum?: (albumId: number) => void
+  albumActions?: (albumId: number) => RemoteLibraryAction[] | undefined
+  trackActions?: (
+    albumId: number,
+    trackId: number,
+  ) => RemoteLibraryAction[] | undefined
   downloadDisabled?: boolean
   onRemoveSaved?: (trackId: number) => void
   removeSavedDisabled?: boolean
@@ -167,6 +187,7 @@ export function RemoteApp({
   downloadableTrackIds?: ReadonlySet<number>
   canPlayTrack?: (id: number) => boolean
   sharedLibrary?: boolean
+  libraryViewReady?: boolean
 }) {
   const local = client?.target === 'local'
   const connectionManaged = !!renderManagement
@@ -240,6 +261,8 @@ export function RemoteApp({
   const compactPlayer = compactPlayerOverride ?? phone
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
+  const albumList = useRef<{ top: number; query: string } | null>(null)
+  const albumReturnTop = useRef<number | null>(null)
   const pendingRef = useRef(false)
   const [retry, setRetry] = useState(0)
   const [tab, setTab] = useState<'albums' | 'groups' | 'playlists'>('albums')
@@ -248,6 +271,14 @@ export function RemoteApp({
   const [query, setQuery] = useState('')
   const [groupId, setGroupId] = useState(0)
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
+  const storageKey = sharedLibrary
+    ? 'dance-portable-library-view-v1'
+    : 'dance-remote-library-view-v1'
+  const [savedView, setSavedView] = useState(() =>
+    readViewState(storageKey, remoteViewSchema),
+  )
+  const [restoredScroll, setRestoredScroll] = useState<number | null>(null)
+  useRestoreViewScroll(scrollPanel, restoredScroll)
   const invite = useRef(new URLSearchParams(location.hash.slice(1)).get('pair'))
 
   useEffect(() => {
@@ -550,18 +581,125 @@ export function RemoteApp({
     ({ track }) => track.id === player?.reservation?.trackId,
   )
   const album = library?.albums.find((item) => item.id === albumId)
+  const activeAlbumActions = album && albumActions?.(album.id)
   const playlist = library?.playlists.find((item) => item.id === playlistId)
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
     library?.albums.filter((item) => group?.albumIds.includes(item.id)) ?? []
+  const entityKey = useCallback(
+    (type: LibraryViewEntity, id: number) =>
+      (client?.libraryViewKey ? client.libraryViewKey(type, id) : String(id)) ??
+      null,
+    [client],
+  )
+  const canRestoreView =
+    libraryViewReady &&
+    (connectionManaged || phase === 'connected' || phase === 'offline')
+  useEffect(() => {
+    if (!savedView || !library || !canRestoreView) return
+    const findGroup = (key: string | null) =>
+      library.groups.find(
+        (item) => entityKey('group', item.id) === key && key !== null,
+      )
+    const selectedGroup = findGroup(savedView.group)
+    const selectedPlaylist = library.playlists.find(
+      (item) =>
+        savedView.playlist !== null &&
+        entityKey('playlist', item.id) === savedView.playlist,
+    )
+    const selectedAlbum = library.albums.find(
+      (item) =>
+        savedView.album !== null &&
+        entityKey('album', item.id) === savedView.album &&
+        (savedView.tab !== 'groups' ||
+          selectedGroup?.albumIds.includes(item.id)),
+    )
+    setTab(savedView.tab)
+    setAlbumId(selectedAlbum?.id ?? null)
+    setPlaylistId(selectedPlaylist?.id ?? null)
+    setSelectedGroupId(selectedGroup?.id ?? null)
+    setGroupId(findGroup(savedView.groupFilter)?.id ?? 0)
+    const hasView =
+      (!savedView.album || !!selectedAlbum) &&
+      (!savedView.group || !!selectedGroup) &&
+      (!savedView.playlist || !!selectedPlaylist)
+    setQuery(hasView ? savedView.query : '')
+    albumList.current = selectedAlbum ? (savedView.albumList ?? null) : null
+    setRestoredScroll(hasView ? savedView.scroll : 0)
+    setSavedView(null)
+  }, [canRestoreView, entityKey, library, savedView])
+  const groupFilter = library?.groups.find((item) => item.id === groupId)
+  useSaveViewState(
+    storageKey,
+    library && canRestoreView && !savedView
+      ? {
+          tab,
+          album:
+            album && tab !== 'playlists' ? entityKey('album', album.id) : null,
+          group:
+            group && tab === 'groups' ? entityKey('group', group.id) : null,
+          groupFilter: groupFilter ? entityKey('group', groupFilter.id) : null,
+          playlist:
+            playlist && tab === 'playlists'
+              ? entityKey('playlist', playlist.id)
+              : null,
+          query,
+          albumList: album ? albumList.current : null,
+        }
+      : null,
+    scrollPanel,
+  )
   const normalized = query.normalize('NFKC').toLowerCase().trim()
   const matches = (value: string) =>
     value.normalize('NFKC').toLowerCase().includes(normalized)
   function scrollToTop() {
-    scrollPanel.current?.scrollTo({ top: 0 })
-    window.scrollTo({ top: 0 })
+    scrollLibraryTo(scrollPanel.current, 0)
   }
+  useLayoutEffect(() => {
+    if (albumId === null && albumReturnTop.current !== null) {
+      scrollLibraryTo(scrollPanel.current, albumReturnTop.current)
+      albumReturnTop.current = null
+    }
+  }, [albumId])
+  function backFromAlbum() {
+    albumReturnTop.current = albumList.current?.top ?? 0
+    setQuery(albumList.current?.query ?? '')
+    albumList.current = null
+    setAlbumId(null)
+  }
+  function backFromGroup() {
+    setSelectedGroupId(null)
+    setQuery('')
+    scrollToTop()
+  }
+  function backFromPlaylist() {
+    setPlaylistId(null)
+    setQuery('')
+    scrollToTop()
+  }
+  const backAction = desktopLayout
+    ? undefined
+    : tab === 'playlists'
+      ? playlist
+        ? backFromPlaylist
+        : undefined
+      : album
+        ? backFromAlbum
+        : tab === 'groups' && group
+          ? backFromGroup
+          : undefined
+  const librarySwipe = useSwipe('right', backAction)
+  const miniPlayerSwipe = useSwipe('up', () => setPlayerExpanded(true))
+
   function openAlbum(id: number, inGroup = false) {
+    setSavedView(null)
+    if (tab === (inGroup ? 'groups' : 'albums')) {
+      if (!album)
+        albumList.current = {
+          top: libraryScrollTop(scrollPanel.current),
+          query,
+        }
+    } else albumList.current = null
     if (!inGroup) setTab('albums')
     setAlbumId(id)
     setPlaylistId(null)
@@ -767,6 +905,7 @@ export function RemoteApp({
     entryId?: string,
     fromPlaylist = false,
   ) {
+    const actions = trackActions?.(item.album.id, item.track.id)
     const play: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'playPlaylist', playlistId: playlist.id, entryId }
@@ -830,6 +969,16 @@ export function RemoteApp({
               {time(item.track.duration)}
             </span>
           </small>
+          {actions && item.track.memo && (
+            <small className="portable-edit-memo">{item.track.memo}</small>
+          )}
+          {actions && !!item.track.tags.length && (
+            <span className="portable-edit-tags">
+              {item.track.tags.map((tag) => (
+                <span key={tag}>{tag}</span>
+              ))}
+            </span>
+          )}
         </button>
         {indicator && (
           <span
@@ -860,27 +1009,30 @@ export function RemoteApp({
         )}
         <RemoteTrackActions
           title={item.track.title}
+          actions={actions}
           sourceLabel={indicator?.label}
           storage={
-            saved
-              ? onRemoveSaved
-                ? {
-                    saved: true,
-                    disabled: removeSavedDisabled,
-                    onSelect: () => onRemoveSaved(item.track.id),
-                  }
-                : undefined
-              : onDownload
-                ? {
-                    saved: false,
-                    disabled:
-                      downloadDisabled ||
-                      (downloadableTrackIds
-                        ? !downloadableTrackIds.has(item.track.id)
-                        : item.track.missing),
-                    onSelect: () => onDownload(item.track.id),
-                  }
-                : undefined
+            actions
+              ? undefined
+              : saved
+                ? onRemoveSaved
+                  ? {
+                      saved: true,
+                      disabled: removeSavedDisabled,
+                      onSelect: () => onRemoveSaved(item.track.id),
+                    }
+                  : undefined
+                : onDownload
+                  ? {
+                      saved: false,
+                      disabled:
+                        downloadDisabled ||
+                        (downloadableTrackIds
+                          ? !downloadableTrackIds.has(item.track.id)
+                          : item.track.missing),
+                      onSelect: () => onDownload(item.track.id),
+                    }
+                  : undefined
           }
           disabled={disabled}
           reserveDisabled={
@@ -1157,6 +1309,7 @@ export function RemoteApp({
             }
             aria-pressed={tab === item}
             onClick={() => {
+              setSavedView(null)
               setTab(item)
               setAlbumId(null)
               setPlaylistId(null)
@@ -1247,57 +1400,71 @@ export function RemoteApp({
         aria-busy={pending}
       >
         {renderSidebar?.(navigation)}
-        {(typeof header === 'function'
-          ? header({ title: pageTitle })
-          : header) ?? (
-          <header className="remote-header">
-            <h1>
-              <AppIcon size={28} />
-              Dance Music{' '}
-              <span>{client ? (local ? '端末' : 'PC') : 'リモコン'}</span>
-            </h1>
-            <div className="remote-header-tools">
-              <span
-                className={`remote-network ${phase === 'connected' ? 'online' : ''}`}
-              >
-                {local ? (
-                  <Library size={17} />
-                ) : phase === 'connected' ? (
-                  <Wifi size={17} />
-                ) : (
-                  <WifiOff size={17} />
-                )}
-                <span className="remote-network-label">
-                  {phase === 'connected'
-                    ? local
-                      ? '端末内'
-                      : '接続中'
-                    : phase === 'offline'
-                      ? '再接続中'
-                      : phase === 'revoked'
-                        ? '接続解除'
-                        : '接続待ち'}
+        <div className="remote-topbar">
+          {(typeof header === 'function'
+            ? header({ title: pageTitle })
+            : header) ?? (
+            <header className="remote-header">
+              <h1>
+                <AppIcon size={28} />
+                Dance Music{' '}
+                <span>{client ? (local ? '端末' : 'PC') : 'リモコン'}</span>
+              </h1>
+              <div className="remote-header-tools">
+                <span
+                  className={`remote-network ${phase === 'connected' ? 'online' : ''}`}
+                >
+                  {local ? (
+                    <Library size={17} />
+                  ) : phase === 'connected' ? (
+                    <Wifi size={17} />
+                  ) : (
+                    <WifiOff size={17} />
+                  )}
+                  <span className="remote-network-label">
+                    {phase === 'connected'
+                      ? local
+                        ? '端末内'
+                        : '接続中'
+                      : phase === 'offline'
+                        ? '再接続中'
+                        : phase === 'revoked'
+                          ? '接続解除'
+                          : '接続待ち'}
+                  </span>
                 </span>
-              </span>
-              <button
-                className="remote-icon"
-                aria-label="ページを再読み込み"
-                title="ページを再読み込み"
-                onClick={() => window.location.reload()}
-              >
-                <RotateCw size={20} />
-              </button>
-              <button
-                className={`remote-icon ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
-                aria-label="再生設定"
-                disabled={disabled}
-                onClick={openSettings}
-              >
-                <SlidersHorizontal size={20} />
-              </button>
-            </div>
-          </header>
-        )}
+                <button
+                  className="remote-icon"
+                  aria-label="ページを再読み込み"
+                  title="ページを再読み込み"
+                  onClick={() => window.location.reload()}
+                >
+                  <RotateCw size={20} />
+                </button>
+                <button
+                  className={`remote-icon ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
+                  aria-label="再生設定"
+                  disabled={disabled}
+                  onClick={openSettings}
+                >
+                  <SlidersHorizontal size={20} />
+                </button>
+              </div>
+            </header>
+          )}
+          {album &&
+            (tab === 'albums' || (tab === 'groups' && group)) &&
+            (connectionManaged ||
+              phase === 'connected' ||
+              phase === 'offline') && (
+              <div className="remote-album-back">
+                <button className="remote-back" onClick={backFromAlbum}>
+                  <ArrowLeft size={18} />
+                  {tab === 'groups' ? 'グループに戻る' : 'アルバム一覧'}
+                </button>
+              </div>
+            )}
+        </div>
         {renderManagement?.({
           ownership: ownershipPanel,
           openSettings,
@@ -1380,7 +1547,16 @@ export function RemoteApp({
             )}
             {!renderManagement && ownershipPanel}
             <div className="remote-workspace">
-              <main className="remote-library">
+              <main
+                className="remote-library"
+                data-swipe-back={backAction ? '' : undefined}
+                {...librarySwipe}
+                onClickCapture={(event) => {
+                  librarySwipe.onClickCapture(event)
+                  if (!event.defaultPrevented && savedView) setSavedView(null)
+                }}
+                onInputCapture={() => savedView && setSavedView(null)}
+              >
                 {!renderSidebar && navigation}
                 {collections && (tab === 'groups' || tab === 'playlists') && (
                   <>
@@ -1460,16 +1636,6 @@ export function RemoteApp({
                 {(tab === 'albums' || (tab === 'groups' && group)) &&
                   (album ? (
                     <>
-                      <button
-                        className="remote-back"
-                        onClick={() => {
-                          setAlbumId(null)
-                          setQuery('')
-                        }}
-                      >
-                        <ArrowLeft size={18} />
-                        {tab === 'groups' ? 'グループに戻る' : 'アルバム一覧'}
-                      </button>
                       <div className="remote-album-heading">
                         <RemoteCover album={album} />
                         <div className="remote-album-description">
@@ -1486,6 +1652,16 @@ export function RemoteApp({
                             {album.title}
                           </h2>
                           <p>{album.artist || 'アーティスト未登録'}</p>
+                          {activeAlbumActions && album.memo && (
+                            <p className="portable-edit-memo">{album.memo}</p>
+                          )}
+                          {activeAlbumActions && !!album.tags.length && (
+                            <span className="portable-edit-tags">
+                              {album.tags.map((tag) => (
+                                <span key={tag}>{tag}</span>
+                              ))}
+                            </span>
+                          )}
                           {client?.albumSaveStatus ? (
                             albumSaveLabel(album)
                           ) : (
@@ -1495,11 +1671,16 @@ export function RemoteApp({
                             <span>すべて保存済み</span>
                           )}
                         </div>
-                        {(onDownloadAlbum || onRemoveSavedAlbum) && (
+                        {(onDownloadAlbum ||
+                          onRemoveSavedAlbum ||
+                          activeAlbumActions) && (
                           <RemoteAlbumActions
                             title={album.title}
+                            actions={activeAlbumActions}
                             download={
-                              onDownloadAlbum && !albumFullySaved(album)
+                              onDownloadAlbum &&
+                              !activeAlbumActions &&
+                              !albumFullySaved(album)
                                 ? {
                                     disabled:
                                       downloadDisabled ||
@@ -1516,6 +1697,7 @@ export function RemoteApp({
                             }
                             remove={
                               onRemoveSavedAlbum &&
+                              !activeAlbumActions &&
                               album.tracks.some((track) =>
                                 savedTrackIds?.has(track.id),
                               )
@@ -1551,10 +1733,7 @@ export function RemoteApp({
                         <>
                           <button
                             className="remote-back"
-                            onClick={() => {
-                              setSelectedGroupId(null)
-                              setQuery('')
-                            }}
+                            onClick={backFromGroup}
                           >
                             <ArrowLeft size={18} />
                             グループ一覧
@@ -1698,10 +1877,7 @@ export function RemoteApp({
                     <>
                       <button
                         className="remote-back"
-                        onClick={() => {
-                          setPlaylistId(null)
-                          setQuery('')
-                        }}
+                        onClick={backFromPlaylist}
                       >
                         <ArrowLeft size={18} />
                         プレイリスト一覧
@@ -1843,6 +2019,7 @@ export function RemoteApp({
                 </section>
                 <footer
                   ref={playerPanel}
+                  {...(compactPlayer ? miniPlayerSwipe : {})}
                   className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
                   role="contentinfo"
                   aria-label="再生操作"
@@ -2172,6 +2349,7 @@ function PlayerDetails({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const actions = useRemoteActionMenu()
+  const detailsSwipe = useSwipe('down', onClose)
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
@@ -2192,7 +2370,7 @@ function PlayerDetails({
         onClose()
       }}
     >
-      <header>
+      <header {...detailsSwipe}>
         <button
           className="remote-icon"
           aria-label="再生詳細を閉じる"

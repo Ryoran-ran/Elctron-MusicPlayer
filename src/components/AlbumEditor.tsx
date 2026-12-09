@@ -7,7 +7,7 @@ import { TagInput } from './Tags'
 import { splitTags } from '../../shared/tags'
 
 interface AlbumEditorProps {
-  album: Album
+  album: Pick<Album, 'title' | 'artist' | 'memo' | 'tags'>
   onSave: (details: AlbumDetails) => Promise<void>
   onClose: () => void
   tagSuggestions: string[]

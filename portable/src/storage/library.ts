@@ -4,7 +4,9 @@ import {
 } from '../../../shared/portable'
 import type { CoverAdjustment } from '../../../shared/cover'
 import type { RemoteLibrary } from '../../../shared/remote'
+import type { TrackDetails } from '../../../shared/types'
 import { savedMetadata } from './saved-metadata'
+import { deviceCollectionsSchema, type DeviceCollections } from './collections'
 
 export const PREVIEW_SAMPLE_KEY_PREFIX = 'preview-sample-v1:'
 
@@ -20,6 +22,15 @@ export interface SavedTrack {
   albumTrackCount?: number
   cover?: Blob
   coverSource?: string | null
+  localAlbumKey?: string
+  trackNumber?: number
+  edits?: Partial<TrackDetails>
+  deletedAt?: string | null
+}
+export function savedAlbumKey(track: SavedTrack) {
+  return track.metadata
+    ? `${track.metadata.hostId}:${track.metadata.album.id}`
+    : (track.localAlbumKey ?? 'files')
 }
 export interface SavedPair {
   base: string
@@ -224,11 +235,14 @@ export async function audioType(blob: Blob, filename: string) {
     return 'audio/mpeg'
   throw new Error('MP3・M4A・WAVの音源ファイルを選択してください。')
 }
+type AudioDetails = Omit<SavedTrack, 'hash' | 'bytes' | 'savedAt'>
+
 export async function storeAudio(
   blob: Blob,
-  details: Omit<SavedTrack, 'hash' | 'bytes' | 'savedAt'>,
+  details: AudioDetails | ((hash: string) => AudioDetails),
   expectedHash?: string,
   signal?: AbortSignal,
+  keepExisting = false,
 ) {
   signal?.throwIfAborted()
   if (!blob.size || blob.size > PORTABLE_MAX_BYTES)
@@ -251,52 +265,127 @@ export async function storeAudio(
   const abort = () => tx.abort()
   signal?.addEventListener('abort', abort, { once: true })
   const saved: SavedTrack = {
-    ...details,
+    ...(typeof details === 'function' ? details(hash) : details),
     hash,
     bytes: blob.size,
     savedAt: new Date().toISOString(),
   }
-  tx.objectStore('media').put({
-    hash,
-    blob: new Blob([blob], { type: details.mime }),
-  })
-  tx.objectStore('tracks').put(saved)
   try {
+    const tracks = tx.objectStore('tracks')
+    let existing: SavedTrack | undefined
+    const put = () => {
+      tx.objectStore('media').put({
+        hash,
+        blob: new Blob([blob], { type: saved.mime }),
+      })
+      tracks.put(saved)
+    }
+    if (keepExisting) {
+      const lookup = tracks.get(saved.key)
+      lookup.onsuccess = () => {
+        existing = lookup.result
+        if (!existing) put()
+      }
+    } else put()
     await done
-    return saved
+    return existing ?? saved
+  } catch (error) {
+    await done.catch(() => {})
+    throw error
   } finally {
     signal?.removeEventListener('abort', abort)
   }
 }
-export async function importFile(file: File) {
+export async function importFile(
+  file: File,
+  album?: { key: string; title: string; trackNumber: number },
+  signal?: AbortSignal,
+) {
   if (!file.size || file.size > PORTABLE_MAX_BYTES)
     throw new Error('技術検証では1曲128MiB以下を使用してください。')
   const mime = await audioType(file, file.name)
-  const hash = await digest(file)
+  const title = file.name
+    .replace(/\.[^.]+$/, '')
+    .trim()
+    .slice(0, 200)
   return storeAudio(
     file,
-    {
-      key: `file:${hash}`,
-      title: file.name.replace(/\.[^.]+$/, '').slice(0, 200),
-      album: '端末から取り込み',
+    (hash) => ({
+      key: album ? `file:${album.key}:${hash}:${file.name}` : `file:${hash}`,
+      title: title || file.name.slice(0, 200),
+      album: album?.title ?? '端末から取り込み',
       mime,
-    },
-    hash,
+      ...(album && {
+        localAlbumKey: album.key,
+        trackNumber: album.trackNumber,
+      }),
+    }),
+    undefined,
+    signal,
+    true,
   )
+}
+export async function editTracks(
+  keys: readonly string[],
+  edit: (track: SavedTrack) => SavedTrack,
+) {
+  if (!keys.length) throw new Error('端末に保存した曲が見つかりません。')
+  const db = await openLibrary()
+  const tx = db.transaction('tracks', 'readwrite')
+  const done = complete(tx)
+  const tracks = tx.objectStore('tracks')
+  let missing = false
+  for (const key of new Set(keys)) {
+    const entry = tracks.get(key)
+    entry.onsuccess = () => {
+      if (!entry.result || entry.result.metadata) {
+        missing = true
+        tx.abort()
+        return
+      }
+      tracks.put(edit(entry.result as SavedTrack))
+    }
+  }
+  try {
+    await done
+  } catch (error) {
+    if (missing) throw new Error('端末で取り込んだ曲が見つかりません。')
+    throw error
+  }
 }
 export async function deleteTrack(key: string) {
   return deleteTracks([key])
 }
+export async function purgeDeviceTrack(key: string) {
+  return removeTracks([key], true)
+}
 export async function deleteTracks(keys: readonly string[]) {
+  return removeTracks(keys)
+}
+async function removeTracks(keys: readonly string[], purge = false) {
   const selected = new Set(keys)
   if (!selected.size) return
   const db = await openLibrary()
-  const tx = db.transaction(['tracks', 'media'], 'readwrite')
+  const stores = purge ? ['tracks', 'media', 'settings'] : ['tracks', 'media']
+  const tx = db.transaction(stores, 'readwrite')
   const done = complete(tx)
   const tracks = tx.objectStore('tracks')
   const all = tracks.getAll()
+  let nextCollections: DeviceCollections | undefined
+  let rejection: string | undefined
   all.onsuccess = () => {
     const saved = all.result as SavedTrack[]
+    if (
+      purge &&
+      !saved.some(
+        (track) =>
+          selected.has(track.key) && !track.metadata && track.deletedAt,
+      )
+    ) {
+      rejection = '削除した曲が見つかりません。'
+      tx.abort()
+      return
+    }
     const retainedHashes = new Set(
       saved
         .filter((track) => !selected.has(track.key))
@@ -310,6 +399,33 @@ export async function deleteTracks(keys: readonly string[]) {
     for (const key of selected) tracks.delete(key)
     for (const hash of removedHashes)
       if (!retainedHashes.has(hash)) tx.objectStore('media').delete(hash)
+    if (!purge) return
+    const settings = tx.objectStore('settings')
+    const collectionKey = 'deviceCollections'
+    const setting = settings.get(collectionKey)
+    const trackKey = `track:${keys[0]}`
+    setting.onsuccess = () => {
+      if (!setting.result) return
+      const parsed = deviceCollectionsSchema.safeParse(setting.result.value)
+      if (!parsed.success) {
+        rejection =
+          'プレイリストを読み込めなかったため、曲の削除を中止しました。'
+        tx.abort()
+        return
+      }
+      const playlists = parsed.data.playlists.map((playlist) => ({
+        ...playlist,
+        entries: playlist.entries.filter((entry) => entry.key !== trackKey),
+      }))
+      nextCollections = { ...parsed.data, playlists }
+      settings.put({ key: collectionKey, value: nextCollections })
+    }
   }
-  await done
+  try {
+    await done
+    return nextCollections
+  } catch (error) {
+    if (rejection) throw new Error(rejection)
+    throw error
+  }
 }

@@ -151,6 +151,39 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
           api.updateSavedMetadata('A', library, new AbortController().signal),
         ])
         step = 'read retained media'
+        const retained = (await api.listTracks()).map((track) => track.key)
+        step = 'edit, duplicate and purge a device import'
+        const file = new File(['RIFF0000WAVE'], 'Lesson.wav', {
+          type: 'audio/wav',
+        })
+        const album = { key: 'device:folder', title: 'Lessons', trackNumber: 1 }
+        const imported = await api.importFile(file, album)
+        await api.editTracks([imported.key], (track) => ({
+          ...track,
+          edits: { title: 'Edited lesson' },
+          deletedAt: new Date().toISOString(),
+        }))
+        const duplicate = await api.importFile(file, album)
+        const entries = [
+          {
+            id: crypto.randomUUID(),
+            key: `track:${imported.key}`,
+            title: 'Edited lesson',
+            album: 'Lessons',
+          },
+          {
+            id: crypto.randomUUID(),
+            key: 'track:B',
+            title: 'Other PC',
+            album: 'Old album',
+          },
+        ]
+        await api.setSetting('deviceCollections', {
+          version: 1,
+          groups: [],
+          playlists: [{ id: crypto.randomUUID(), name: 'Playlist', entries }],
+        })
+        const afterPurge = await api.purgeDeviceTrack(imported.key)
         return {
           changed,
           unchanged,
@@ -168,7 +201,14 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
             hash: track.hash,
             savedAt: track.savedAt,
           })),
-          retained: (await api.listTracks()).map((track) => track.key),
+          retained,
+          duplicateEdit: duplicate.edits?.title,
+          purged: !(await api.listTracks()).some(
+            (track) => track.key === imported.key,
+          ),
+          remainingPlaylistKeys: afterPurge?.playlists[0].entries.map(
+            (entry) => entry.key,
+          ),
           mediaHash: await api.digest(await api.mediaBlob(hash)),
           hash,
         }
@@ -200,6 +240,9 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
       result.saved.map(({ key, hash, savedAt }) => ({ key, hash, savedAt })),
     ).toEqual(result.original)
     expect(result.retained).toEqual(['B', 'file'])
+    expect(result.duplicateEdit).toBe('Edited lesson')
+    expect(result.purged).toBe(true)
+    expect(result.remainingPlaylistKeys).toEqual(['track:B'])
     expect(result.mediaHash).toBe(result.hash)
   } finally {
     await browser.close()

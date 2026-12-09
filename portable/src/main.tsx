@@ -12,13 +12,15 @@ import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
+import {
+  readPlaybackSelection,
+  savePlaybackSelection,
+} from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
 import {
   deleteTracks,
   forgetPair,
   getSetting,
-  importFile,
-  listTracks,
   pairs,
   setSetting,
   type SavedPair,
@@ -28,6 +30,7 @@ import {
   Menu,
   Wifi,
   WifiOff,
+  LockKeyhole,
   LoaderCircle,
   RotateCw,
   SlidersHorizontal,
@@ -39,10 +42,25 @@ import {
   Settings2,
   ScanQrCode,
   ChevronRight,
+  ImagePlus,
+  Move,
+  ListOrdered,
+  Pencil,
+  Plus,
+  Trash2,
+  Undo2,
+  Activity,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
 import { PortableDrawer } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
+import { PortableStoragePage } from './PortableStoragePage'
+import { PortableAudioImport } from './PortableAudioImport'
+import {
+  PortableLibraryEditors,
+  type LibraryEditor,
+} from './PortableLibraryEditors'
+import type { RemoteLibraryAction } from '../../src/remote/useRemoteActionMenu'
 import { PortableQRScanner } from './PortableQRScanner'
 import { PortableQRPhoto } from './PortableQRPhoto'
 import { PortableDiagnostics } from './PortableDiagnostics'
@@ -60,7 +78,7 @@ import { usePlaybackShortcuts } from '../../src/features/player/usePlaybackShort
 import './portable.css'
 
 type Target = 'local' | 'remote'
-type ManagementPage = 'connection' | 'import'
+type ManagementPage = 'connection' | 'import' | 'storage' | 'diagnostics'
 const message = (error: unknown) =>
   error instanceof DOMException && error.name === 'QuotaExceededError'
     ? '保存容量が不足しています。既存の音源は変更していません。'
@@ -93,7 +111,6 @@ function App() {
   )
   const [mode, setMode] = useState<Target>('local')
   const [switchTo, setSwitchTo] = useState<Target | null>(null)
-  const [tracks, setTracks] = useState<SavedTrack[]>([])
   const [registered, setRegistered] = useState<SavedPair[]>([])
   const [storedConnection] = useState(() => readConnectionPreferences())
   const [connection, setConnection] = useState(
@@ -108,6 +125,7 @@ function App() {
     launch.connection || launch.error ? 'connection' : null,
   )
   const pageReturnFocus = useRef<HTMLElement>(null)
+  const [libraryEditor, setLibraryEditor] = useState<LibraryEditor | null>(null)
   const connectionNoticeShown = useRef(false)
   const [toasts] = useState(() => new ToastStore())
   const [menuOpen, setMenuOpen] = useState(false)
@@ -231,7 +249,6 @@ function App() {
   )
   const [busy, setBusy] = useState(false)
   const [initialized, setInitialized] = useState(false)
-  const [managing, setManaging] = useState(false)
   const [download, setDownload] = useState<string | null>(null)
   const transfer = useRef<AbortController | null>(null)
   const [offlineReady, setOfflineReady] = useState(false)
@@ -259,13 +276,109 @@ function App() {
     stopLocal,
   )
   async function refresh() {
-    const [saved, registered] = await Promise.all([listTracks(), pairs()])
-    setTracks(saved)
-    setRegistered(registered)
+    setRegistered(await pairs())
     await local.reconnect()
+    client.refreshAlbumPlayback()
     const estimate = await navigator.storage?.estimate?.()
     const persistent = await navigator.storage?.persisted?.()
     setStorage({ ...estimate, persistent })
+  }
+  async function saveLibrary(edit: () => Promise<void>) {
+    if (gate.current || transfer.current)
+      throw new Error('進行中の操作が終わってからお試しください。')
+    gate.current = true
+    setBusy(true)
+    try {
+      try {
+        await edit()
+      } finally {
+        await refresh()
+      }
+    } finally {
+      gate.current = false
+      setBusy(false)
+    }
+  }
+  function albumActions(albumId: number): RemoteLibraryAction[] | undefined {
+    const selected = client.deviceAlbum(albumId)
+    if (!selected) return
+    const disabled = busy || !!download
+    const open =
+      (kind: 'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted') =>
+      () =>
+        setLibraryEditor({ kind, albumId })
+    return [
+      {
+        label: 'アルバム情報を編集',
+        icon: <Pencil size={18} />,
+        action: open('album'),
+        disabled,
+      },
+      {
+        label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
+        icon: <ImagePlus size={18} />,
+        action: open('cover'),
+        disabled,
+      },
+      ...(selected.album.coverUrl
+        ? [
+            {
+              label: '画像の位置を調整',
+              icon: <Move size={18} />,
+              action: open('adjust'),
+              disabled,
+            },
+          ]
+        : []),
+      {
+        label: '曲を追加',
+        icon: <Plus size={18} />,
+        action: open('add'),
+        disabled,
+      },
+      ...(selected.album.tracks.length > 1
+        ? [
+            {
+              label: '曲を並べ替え',
+              icon: <ListOrdered size={18} />,
+              action: open('reorder'),
+              disabled,
+            },
+          ]
+        : []),
+      ...(selected.deleted.length
+        ? [
+            {
+              label: '削除した曲',
+              icon: <Undo2 size={18} />,
+              action: open('deleted'),
+              disabled,
+            },
+          ]
+        : []),
+    ]
+  }
+  function trackActions(
+    albumId: number,
+    trackId: number,
+  ): RemoteLibraryAction[] | undefined {
+    if (!client.deviceAlbum(albumId) || !client.deviceTrack(trackId)) return
+    const disabled = busy || !!download
+    return [
+      {
+        label: '曲の情報を編集',
+        icon: <Pencil size={18} />,
+        action: () => setLibraryEditor({ kind: 'track', albumId, trackId }),
+        disabled,
+      },
+      {
+        label: '曲を削除',
+        icon: <Trash2 size={18} />,
+        action: () => setLibraryEditor({ kind: 'delete', albumId, trackId }),
+        disabled,
+        danger: true,
+      },
+    ]
   }
   async function action(fn: () => Promise<unknown>, connecting = false) {
     if (gate.current) return
@@ -320,6 +433,17 @@ function App() {
     playback.audio.hidden = true
     document.body.append(playback.audio)
     let active = true
+    const selection = readPlaybackSelection()
+    let restoringSelection = !!selection
+    const saveSelection = () => {
+      if (restoringSelection && !playback.track) return
+      savePlaybackSelection(
+        playback.track
+          ? { trackKey: playback.track.key, entryId: playback.queueEntryId }
+          : null,
+      )
+    }
+    window.addEventListener('pagehide', saveSelection)
     void (async () => {
       if (document.documentElement.dataset.portablePreview === 'true') {
         try {
@@ -361,7 +485,21 @@ function App() {
         if (base !== pair.base) await setSetting('pc', pair.base)
         if (active) void remote.connect(pair)
       }
-      if (active) setInitialized(true)
+      if (active) {
+        if (selection)
+          void client
+            .restoreLocalSelection(selection)
+            .catch((error) => {
+              if (active)
+                reportError(
+                  `選んでいた曲を読み込めませんでした。 ${message(error)}`,
+                )
+            })
+            .finally(() => {
+              restoringSelection = false
+            })
+        setInitialized(true)
+      }
     })().catch((error) => {
       if (active) {
         setInitializationError(message(error))
@@ -371,6 +509,7 @@ function App() {
     })
     return () => {
       active = false
+      window.removeEventListener('pagehide', saveSelection)
       client.dispose()
       local.dispose()
       playback.dispose()
@@ -507,6 +646,7 @@ function App() {
   }, [mode, playback, local, reportError])
   async function finishSwitch(next: Target, stop: boolean) {
     await action(async () => {
+      if (next === 'remote' && !remote.snapshot().connected) return
       if (mode === 'local' && stop) playback.stop()
       if (mode === 'remote') {
         if (state.connected && state.session?.controlId) {
@@ -533,14 +673,12 @@ function App() {
       client.setTarget(next)
       setMode(next)
       setSwitchTo(null)
-      setManaging(false)
       await setSetting('mode', next)
-      if (next === 'remote' && remote.pair && !state.connected)
-        await remote.connect(remote.pair)
     })
   }
   function switchMode(next: Target) {
     if (next === mode || busy || !initialized) return
+    if (next === 'remote' && !remote.snapshot().connected) return
     if (playing || (mode === 'remote' && state.session?.controlId))
       setSwitchTo(next)
     else void finishSwitch(next, true)
@@ -585,9 +723,12 @@ function App() {
       const subject = album
         ? `「${album.title}」の保存済み${album.count}曲`
         : `「${saved[0].title}」`
+      const original = saved.every((track) => track.metadata)
+        ? 'PCの音源は残ります。'
+        : '保存管理から削除すると復元できません。'
       if (
         !confirm(
-          `${subject}を端末内から${album ? '一括' : ''}削除しますか？PCの音源は残ります。${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
+          `${subject}を端末内から${album ? '一括' : ''}削除しますか？${original}${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
         )
       )
         return
@@ -727,10 +868,36 @@ function App() {
     : state.connected
       ? 'PC接続中'
       : 'PC未接続'
+  const controlStatus =
+    mode === 'remote' && state.connected && !state.session?.controlId
+      ? state.session?.controller
+        ? `${state.session.controller.name}が操作中`
+        : 'PCの操作権が必要です'
+      : null
+  const networkStatus = controlStatus
+    ? `${connectionStatus}。 ${controlStatus}`
+    : connectionStatus
+  const reconnectPair = remote.pair
+  const canReconnect =
+    initialized &&
+    registered.some(
+      (pair) =>
+        pair.base === reconnectPair?.base && pair.token === reconnectPair.token,
+    )
+  const reconnectButton = (
+    <button
+      disabled={busy || !canReconnect || !!download}
+      onClick={() => void action(() => remote.reconnect(), true)}
+    >
+      <RefreshCw size={17} />
+      PCへ再接続
+    </button>
+  )
+  const switchPCUnavailable = switchTo === 'remote' && !state.connected
   const header = ({ title }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
-        className="remote-icon"
+        className="remote-icon portable-menu-trigger"
         ref={menuButton}
         aria-label={
           desktop
@@ -741,6 +908,9 @@ function App() {
         }
         aria-expanded={desktop ? sidebarOpen : menuOpen}
         aria-controls={desktop ? 'portable-sidebar' : 'portable-menu'}
+        aria-describedby={
+          !desktop && waitingUpdate ? 'portable-update-available' : undefined
+        }
         onClick={() => {
           if (desktop) {
             const next = !sidebarOpen
@@ -760,6 +930,9 @@ function App() {
         ) : (
           <Menu size={23} />
         )}
+        {!desktop && waitingUpdate && (
+          <span className="portable-update-badge" aria-hidden="true" />
+        )}
       </button>
       {desktop ? (
         <div className="portable-breadcrumb">
@@ -775,26 +948,56 @@ function App() {
       )}
       {desktop && (
         <div className="portable-header-actions">
-          <button ref={managementButton} onClick={() => setMenuOpen(true)}>
+          <button
+            ref={managementButton}
+            className="portable-menu-trigger"
+            aria-describedby={
+              waitingUpdate ? 'portable-update-available' : undefined
+            }
+            onClick={() => setMenuOpen(true)}
+          >
             <Settings2 size={17} />
             接続・管理
+            {waitingUpdate && (
+              <span className="portable-update-badge" aria-hidden="true" />
+            )}
           </button>
         </div>
       )}
-      <span
-        className={`remote-network ${state.connected ? 'online' : ''}`}
-        role="status"
-        aria-label={connectionStatus}
-        title={connectionStatus}
+      {waitingUpdate && (
+        <span id="portable-update-available" className="remote-sr-only">
+          アプリの更新があります
+        </span>
+      )}
+      <button
+        type="button"
+        className={`remote-icon remote-network ${state.connected && !controlStatus ? 'online' : ''}`}
+        aria-label="PC接続・登録を開く"
+        aria-describedby="portable-network-status"
+        aria-haspopup="dialog"
+        title={networkStatus}
+        onClick={(event) => openPage('connection', event.currentTarget)}
       >
         {connecting ? (
-          <LoaderCircle className="portable-spin" size={21} />
+          <LoaderCircle
+            className="portable-spin"
+            size={21}
+            aria-hidden="true"
+          />
+        ) : controlStatus ? (
+          <LockKeyhole size={21} aria-hidden="true" />
         ) : state.connected ? (
-          <Wifi size={21} />
+          <Wifi size={21} aria-hidden="true" />
         ) : (
-          <WifiOff size={21} />
+          <WifiOff size={21} aria-hidden="true" />
         )}
-        <span className="remote-sr-only">{connectionStatus}</span>
+      </button>
+      <span
+        id="portable-network-status"
+        className="remote-sr-only"
+        role="status"
+      >
+        {networkStatus}
       </span>
     </header>
   )
@@ -803,7 +1006,7 @@ function App() {
       <nav aria-label="再生先">
         <button
           aria-pressed={mode === 'remote'}
-          disabled={busy || !initialized}
+          disabled={busy || !initialized || !state.connected}
           onClick={() => switchMode('remote')}
         >
           PCで再生
@@ -820,28 +1023,6 @@ function App() {
         <p className="remote-error" role="alert">
           {initializationError}
         </p>
-      )}
-      {mode === 'remote' && (!state.connected || !state.session?.controlId) && (
-        <div className="portable-playback-state" role="status">
-          <span>
-            {state.connected
-              ? state.session?.controller
-                ? `${state.session.controller.name}が操作中`
-                : 'PCの操作権が必要です'
-              : connecting
-                ? 'PCに接続しています'
-                : 'PC未接続'}
-          </span>
-          <button
-            onClick={(event) =>
-              state.connected
-                ? setMenuOpen(true)
-                : openPage('connection', event.currentTarget)
-            }
-          >
-            {state.connected ? '操作権を確認' : '接続する'}
-          </button>
-        </div>
       )}
       {download && (
         <aside className="portable-download" role="status">
@@ -995,17 +1176,7 @@ function App() {
                 >
                   <h2>接続状態</h2>
                   {connectionInfo}
-                  {remote.pair && (
-                    <button
-                      disabled={busy || !!download}
-                      onClick={() =>
-                        void action(() => remote.reconnect(), true)
-                      }
-                    >
-                      <RefreshCw size={17} />
-                      PCへ再接続
-                    </button>
-                  )}
+                  {reconnectButton}
                 </section>
                 <section className="portable-panel" aria-label="端末登録">
                   <h2>端末登録</h2>
@@ -1199,39 +1370,71 @@ function App() {
               </PortablePage>
             )
           }
+          if (page === 'storage') {
+            return (
+              <PortableStoragePage
+                albums={localState.library?.albums}
+                local={local}
+                storage={storage}
+                disabled={busy || !!download || !initialized}
+                onPersist={() =>
+                  void action(async () => {
+                    const allowed = await navigator.storage?.persist?.()
+                    notify(
+                      allowed
+                        ? '永続保存が許可されました。'
+                        : '永続保存は許可されませんでした。',
+                      allowed ? 'success' : 'warning',
+                    )
+                    await refresh()
+                  })
+                }
+                onRemove={removeSavedTracks}
+                onClose={closePage}
+                returnFocusRef={pageReturnFocus}
+              >
+                <ToastViewport store={toasts} />
+              </PortableStoragePage>
+            )
+          }
+          if (page === 'diagnostics') {
+            return (
+              <PortablePage
+                key="diagnostics"
+                title="再生の診断"
+                onClose={closePage}
+                returnFocusRef={pageReturnFocus}
+              >
+                <PortableDiagnostics
+                  journal={diagnostics}
+                  playback={playback}
+                  notify={notify}
+                />
+                <ToastViewport store={toasts} />
+              </PortablePage>
+            )
+          }
           if (page === 'import') {
+            const inbox = localState.library?.albums.find(
+              (album) => local.albumKey(album.id) === 'files',
+            )
             return (
               <PortablePage
                 key="import"
                 title="音源を取り込む"
-                onClose={closePage}
+                onClose={() => {
+                  if (!busy) closePage()
+                }}
                 returnFocusRef={pageReturnFocus}
               >
-                <section
-                  className="portable-panel"
-                  aria-label="音源ファイルを選択"
-                >
-                  <p>
-                    MP3・M4A・WAVに対応しています。1曲128 MiBまで取り込めます。
-                  </p>
-                  <label>
-                    音源ファイル
-                    <input
-                      type="file"
-                      accept=".mp3,.m4a,.wav"
-                      disabled={busy || !initialized}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0]
-                        event.target.value = ''
-                        if (file)
-                          void action(async () => {
-                            await importFile(file)
-                            await refresh()
-                            notify('音源を端末に保存しました。', 'success')
-                          })
-                      }}
-                    />
-                  </label>
+                <section className="portable-panel" aria-label="取り込む音源">
+                  <p>MP3・M4A・WAV · 1曲128 MiBまで</p>
+                  <PortableAudioImport
+                    inboxTitle={inbox?.title}
+                    disabled={busy || !initialized || !!download}
+                    run={saveLibrary}
+                    onComplete={(notice) => notify(notice, 'success')}
+                  />
                 </section>
                 <ToastViewport store={toasts} />
               </PortablePage>
@@ -1249,13 +1452,7 @@ function App() {
                 >
                   <h3>接続・端末情報</h3>
                   {connectionInfo}
-                  <button
-                    disabled={busy || !remote.pair || !!download}
-                    onClick={() => void action(() => remote.reconnect(), true)}
-                  >
-                    <RefreshCw size={17} />
-                    PCへ再接続
-                  </button>
+                  {reconnectButton}
                 </section>
                 <section className="portable-menu-actions" aria-label="設定">
                   <h3>設定</h3>
@@ -1276,79 +1473,14 @@ function App() {
                     <ChevronRight className="portable-menu-arrow" size={17} />
                   </button>
                   <button
-                    aria-expanded={managing}
-                    onClick={() => setManaging((value) => !value)}
+                    onClick={(event) =>
+                      openPage('storage', event.currentTarget)
+                    }
                   >
                     <HardDrive size={18} />
                     保存管理
+                    <ChevronRight className="portable-menu-arrow" size={17} />
                   </button>
-                  {managing && (
-                    <section className="portable-panel" aria-label="保存管理">
-                      <h2>保存管理</h2>
-                      <p>
-                        {tracks.length}曲を保存済み · 音源
-                        {(
-                          [
-                            ...new Map(
-                              tracks.map((track) => [track.hash, track.bytes]),
-                            ).values(),
-                          ].reduce((sum, bytes) => sum + bytes, 0) /
-                          1024 /
-                          1024
-                        ).toFixed(1)}
-                        MiB
-                      </p>
-                      <p>
-                        推定使用量：
-                        {storage.usage === undefined
-                          ? '取得不可'
-                          : `${(storage.usage / 1024 / 1024).toFixed(1)}MiB`}{' '}
-                        ／推定上限：
-                        {storage.quota === undefined
-                          ? '取得不可'
-                          : `${(storage.quota / 1024 / 1024).toFixed(0)}MiB`}
-                      </p>
-                      <p>
-                        永続保存：
-                        {storage.persistent
-                          ? '許可済み'
-                          : '未許可・ブラウザーの管理対象'}
-                      </p>
-                      <button
-                        onClick={() =>
-                          void action(async () => {
-                            const allowed = await navigator.storage?.persist?.()
-                            notify(
-                              allowed
-                                ? '永続保存が許可されました。'
-                                : '永続保存は許可されませんでした。原本はPCに残してください。',
-                              allowed ? 'success' : 'warning',
-                            )
-                            await refresh()
-                          })
-                        }
-                      >
-                        永続保存をリクエスト
-                      </button>
-                      <ul>
-                        {tracks.map((track) => (
-                          <li key={track.key}>
-                            <span>
-                              {track.title}
-                              <small>{track.album}</small>
-                            </span>
-                            <button
-                              aria-label={`${track.title}を端末から削除`}
-                              disabled={busy || !!download}
-                              onClick={() => removeSavedTracks([track])}
-                            >
-                              端末から削除
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  )}
 
                   <button
                     aria-label="再生設定"
@@ -1371,11 +1503,15 @@ function App() {
                     <RotateCw size={18} />
                     ページを再読み込み
                   </button>
-                  <PortableDiagnostics
-                    journal={diagnostics}
-                    playback={playback}
-                    notify={notify}
-                  />
+                  <button
+                    onClick={(event) =>
+                      openPage('diagnostics', event.currentTarget)
+                    }
+                  >
+                    <Activity size={18} />
+                    再生の診断
+                    <ChevronRight className="portable-menu-arrow" size={17} />
+                  </button>
                 </section>
                 <footer className="portable-menu-footer">
                   <p role="status">
@@ -1420,6 +1556,8 @@ function App() {
         }}
         onDownload={downloadTrack}
         onDownloadAlbum={downloadAlbum}
+        albumActions={albumActions}
+        trackActions={trackActions}
         onRemoveSavedAlbum={removeSavedAlbum}
         downloadDisabled={busy || !state.connected || !!download}
         onRemoveSaved={(id) => removeSavedTracks(client.savedTracks(id))}
@@ -1428,7 +1566,21 @@ function App() {
         downloadableTrackIds={client.downloadableTrackIds}
         canPlayTrack={(id) => client.canPlay(id)}
         sharedLibrary
+        libraryViewReady={initialized && !connecting}
       />
+      {libraryEditor && (
+        <PortableLibraryEditors
+          editor={libraryEditor}
+          client={client}
+          busy={busy}
+          run={saveLibrary}
+          onClose={() => setLibraryEditor(null)}
+          onComplete={(notice) => {
+            setLibraryEditor(null)
+            notify(notice, 'success')
+          }}
+        />
+      )}
       {!menuOpen && !page && <ToastViewport store={toasts} />}
       {scannerOpen && page === 'connection' && (
         <PortableQRScanner
@@ -1452,6 +1604,11 @@ function App() {
             <p>
               現在の再生を停止するか、継続するか選択してください。切り替え先では自動再生しません。
             </p>
+            {switchPCUnavailable && (
+              <p role="status">
+                PCとの接続が切れました。再接続後に切り替えられます。
+              </p>
+            )}
             {mode === 'remote' &&
               (!state.connected || !state.session?.controlId) && (
                 <p>
@@ -1462,6 +1619,7 @@ function App() {
               <button
                 disabled={
                   busy ||
+                  switchPCUnavailable ||
                   (mode === 'remote' &&
                     (!state.connected || !state.session?.controlId))
                 }
@@ -1470,7 +1628,7 @@ function App() {
                 停止して切り替え
               </button>
               <button
-                disabled={busy}
+                disabled={busy || switchPCUnavailable}
                 onClick={() => void finishSwitch(switchTo, false)}
               >
                 再生を続けて切り替え
