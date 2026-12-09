@@ -730,7 +730,7 @@ function App() {
   const header = ({ title }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
-        className="remote-icon"
+        className="remote-icon portable-menu-trigger"
         ref={menuButton}
         aria-label={
           desktop
@@ -741,6 +741,9 @@ function App() {
         }
         aria-expanded={desktop ? sidebarOpen : menuOpen}
         aria-controls={desktop ? 'portable-sidebar' : 'portable-menu'}
+        aria-describedby={
+          !desktop && waitingUpdate ? 'portable-update-available' : undefined
+        }
         onClick={() => {
           if (desktop) {
             const next = !sidebarOpen
@@ -760,6 +763,9 @@ function App() {
         ) : (
           <Menu size={23} />
         )}
+        {!desktop && waitingUpdate && (
+          <span className="portable-update-badge" aria-hidden="true" />
+        )}
       </button>
       {desktop ? (
         <div className="portable-breadcrumb">
@@ -775,11 +781,26 @@ function App() {
       )}
       {desktop && (
         <div className="portable-header-actions">
-          <button ref={managementButton} onClick={() => setMenuOpen(true)}>
+          <button
+            ref={managementButton}
+            className="portable-menu-trigger"
+            aria-describedby={
+              waitingUpdate ? 'portable-update-available' : undefined
+            }
+            onClick={() => setMenuOpen(true)}
+          >
             <Settings2 size={17} />
             接続・管理
+            {waitingUpdate && (
+              <span className="portable-update-badge" aria-hidden="true" />
+            )}
           </button>
         </div>
+      )}
+      {waitingUpdate && (
+        <span id="portable-update-available" className="remote-sr-only">
+          アプリの更新があります
+        </span>
       )}
       <span
         className={`remote-network ${state.connected ? 'online' : ''}`}

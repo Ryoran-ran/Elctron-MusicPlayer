@@ -387,6 +387,19 @@
   width: min(356px, calc(92vw - 24px));
   transform: none;
 }
+.portable-menu-trigger {
+  position: relative;
+}
+.portable-update-badge {
+  position: absolute;
+  inset: -4px -4px auto auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px #fff;
+  pointer-events: none;
+}
 .portable-spin {
   animation: portable-spin 1s linear infinite;
 }

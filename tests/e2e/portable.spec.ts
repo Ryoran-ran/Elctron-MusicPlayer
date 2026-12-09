@@ -1131,6 +1131,59 @@ test('connection settings persist and the disconnect banner stays visible across
   }
 })
 
+test('a waiting Portable update marks the management button in both layouts', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-update-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.addInitScript(() => {
+      const registration = new EventTarget()
+      const installing = new EventTarget()
+      const worker = {
+        postMessage: (message: string) =>
+          document.body.setAttribute('data-update-message', message),
+      }
+      Object.assign(registration, { installing, waiting: null })
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: Object.assign(new EventTarget(), {
+          controller: worker,
+          register: async () => registration,
+          ready: Promise.resolve(registration),
+        }),
+      })
+      window.addEventListener('test-update', () => {
+        registration.dispatchEvent(new Event('updatefound'))
+        Object.assign(registration, { waiting: worker })
+        installing.dispatchEvent(new Event('statechange'))
+      })
+    })
+    await page.reload()
+    const phone = page.getByRole('button', { name: 'メニューを開く' })
+    await expect(phone).toBeVisible()
+    await expect(page.locator('.portable-update-badge')).toHaveCount(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('test-update')))
+    await expect(phone.locator('.portable-update-badge')).toBeVisible()
+    await expect(phone).toHaveAccessibleDescription('アプリの更新があります')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const desktop = page.locator('.remote-header').getByRole('button', {
+      name: '接続・管理',
+    })
+    await expect(desktop.locator('.portable-update-badge')).toBeVisible()
+    await expect(page.locator('.portable-update-badge')).toHaveCount(1)
+    await desktop.click()
+    await page.getByRole('button', { name: 'アプリの更新を適用' }).click()
+    await expect(page.locator('body')).toHaveAttribute(
+      'data-update-message',
+      'APPLY_UPDATE',
+    )
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('portable drawer keeps the library compact, supports backdrop and keyboard closing, and preserves local playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-drawer-'))
   const host = await server()
