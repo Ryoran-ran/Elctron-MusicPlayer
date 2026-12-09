@@ -12,6 +12,10 @@ import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
+import {
+  readPlaybackSelection,
+  savePlaybackSelection,
+} from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
 import {
   deleteTracks,
@@ -28,6 +32,7 @@ import {
   Menu,
   Wifi,
   WifiOff,
+  LockKeyhole,
   LoaderCircle,
   RotateCw,
   SlidersHorizontal,
@@ -320,6 +325,17 @@ function App() {
     playback.audio.hidden = true
     document.body.append(playback.audio)
     let active = true
+    const selection = readPlaybackSelection()
+    let restoringSelection = !!selection
+    const saveSelection = () => {
+      if (restoringSelection && !playback.track) return
+      savePlaybackSelection(
+        playback.track
+          ? { trackKey: playback.track.key, entryId: playback.queueEntryId }
+          : null,
+      )
+    }
+    window.addEventListener('pagehide', saveSelection)
     void (async () => {
       if (document.documentElement.dataset.portablePreview === 'true') {
         try {
@@ -361,7 +377,21 @@ function App() {
         if (base !== pair.base) await setSetting('pc', pair.base)
         if (active) void remote.connect(pair)
       }
-      if (active) setInitialized(true)
+      if (active) {
+        if (selection)
+          void client
+            .restoreLocalSelection(selection)
+            .catch((error) => {
+              if (active)
+                reportError(
+                  `選んでいた曲を読み込めませんでした。 ${message(error)}`,
+                )
+            })
+            .finally(() => {
+              restoringSelection = false
+            })
+        setInitialized(true)
+      }
     })().catch((error) => {
       if (active) {
         setInitializationError(message(error))
@@ -371,6 +401,7 @@ function App() {
     })
     return () => {
       active = false
+      window.removeEventListener('pagehide', saveSelection)
       client.dispose()
       local.dispose()
       playback.dispose()
@@ -727,6 +758,15 @@ function App() {
     : state.connected
       ? 'PC接続中'
       : 'PC未接続'
+  const controlStatus =
+    mode === 'remote' && state.connected && !state.session?.controlId
+      ? state.session?.controller
+        ? `${state.session.controller.name}が操作中`
+        : 'PCの操作権が必要です'
+      : null
+  const networkStatus = controlStatus
+    ? `${connectionStatus}。 ${controlStatus}`
+    : connectionStatus
   const header = ({ title }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
@@ -802,20 +842,35 @@ function App() {
           アプリの更新があります
         </span>
       )}
-      <span
-        className={`remote-network ${state.connected ? 'online' : ''}`}
-        role="status"
-        aria-label={connectionStatus}
-        title={connectionStatus}
+      <button
+        type="button"
+        className={`remote-icon remote-network ${state.connected && !controlStatus ? 'online' : ''}`}
+        aria-label="PC接続・登録を開く"
+        aria-describedby="portable-network-status"
+        aria-haspopup="dialog"
+        title={networkStatus}
+        onClick={(event) => openPage('connection', event.currentTarget)}
       >
         {connecting ? (
-          <LoaderCircle className="portable-spin" size={21} />
+          <LoaderCircle
+            className="portable-spin"
+            size={21}
+            aria-hidden="true"
+          />
+        ) : controlStatus ? (
+          <LockKeyhole size={21} aria-hidden="true" />
         ) : state.connected ? (
-          <Wifi size={21} />
+          <Wifi size={21} aria-hidden="true" />
         ) : (
-          <WifiOff size={21} />
+          <WifiOff size={21} aria-hidden="true" />
         )}
-        <span className="remote-sr-only">{connectionStatus}</span>
+      </button>
+      <span
+        id="portable-network-status"
+        className="remote-sr-only"
+        role="status"
+      >
+        {networkStatus}
       </span>
     </header>
   )
@@ -841,28 +896,6 @@ function App() {
         <p className="remote-error" role="alert">
           {initializationError}
         </p>
-      )}
-      {mode === 'remote' && (!state.connected || !state.session?.controlId) && (
-        <div className="portable-playback-state" role="status">
-          <span>
-            {state.connected
-              ? state.session?.controller
-                ? `${state.session.controller.name}が操作中`
-                : 'PCの操作権が必要です'
-              : connecting
-                ? 'PCに接続しています'
-                : 'PC未接続'}
-          </span>
-          <button
-            onClick={(event) =>
-              state.connected
-                ? setMenuOpen(true)
-                : openPage('connection', event.currentTarget)
-            }
-          >
-            {state.connected ? '操作権を確認' : '接続する'}
-          </button>
-        </div>
       )}
       {download && (
         <aside className="portable-download" role="status">

@@ -131,6 +131,7 @@ export class PortablePreview {
 
   private async create(viewport: PreviewViewport, parent: BrowserWindow) {
     const generation = this.generation
+    const previewURL = `${this.origin}/`
     await this.start()
     if (generation !== this.generation || parent.isDestroyed()) {
       await this.close()
@@ -145,14 +146,14 @@ export class PortablePreview {
     previewSession.setPermissionRequestHandler(
       (contents, permission, callback) =>
         callback(
-          contents.getURL().startsWith(`${this.origin}/`) &&
+          contents.getURL().startsWith(previewURL) &&
             networkPermissions.has(permission),
         ),
     )
     previewSession.setPermissionCheckHandler(
       (contents, permission) =>
         !!contents &&
-        contents.getURL().startsWith(`${this.origin}/`) &&
+        contents.getURL().startsWith(previewURL) &&
         networkPermissions.has(permission),
     )
     const window = new BrowserWindow({
@@ -175,7 +176,9 @@ export class PortablePreview {
     this.resize(window, viewport, parent)
     window.setMenuBarVisibility(false)
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    window.webContents.on('will-navigate', (event) => event.preventDefault())
+    window.webContents.on('will-navigate', (event) => {
+      if (event.url !== previewURL) event.preventDefault()
+    })
     window.webContents.on('will-attach-webview', (event) =>
       event.preventDefault(),
     )
@@ -183,7 +186,7 @@ export class PortablePreview {
       if (this.window === window) this.window = null
     })
     try {
-      await window.loadURL(`${this.origin}/`)
+      await window.loadURL(previewURL)
       if (!window.isDestroyed()) window.show()
     } catch {
       await this.close()

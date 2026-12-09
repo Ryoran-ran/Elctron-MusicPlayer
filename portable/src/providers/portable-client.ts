@@ -14,6 +14,7 @@ import {
   setSetting,
 } from '../storage/library'
 import type { LocalPlaybackContext } from './local'
+import type { StoredPlaybackSelection } from '../storage/playback-selection'
 import type {
   CollectionManager,
   CollectionSnapshot,
@@ -328,6 +329,29 @@ export class PortableClient implements MusicClient {
     if (this.target === 'local') return this.localIds.has(id)
     return this.availableRemoteIds.has(id)
   }
+  async restoreLocalSelection({ trackKey, entryId }: StoredPlaybackSelection) {
+    const id = this.local.savedTrackId(trackKey)
+    if (id === undefined) return
+    const track = this.local.savedTrack(id)
+    const viewId = this.localViewIds.get(id)
+    if (!track || viewId === undefined) return
+    if (entryId) {
+      const playlist = this.collectionView.playlists.find((playlist) =>
+        playlist.entries.some(
+          (entry) => entry.id === entryId && entry.trackId === viewId,
+        ),
+      )
+      if (playlist) {
+        await this.local.playback.restoreSelection(
+          track,
+          this.context(`playlist:device:${playlist.id}`, playlist.entries),
+          entryId,
+        )
+        return
+      }
+    }
+    await this.local.playback.restoreSelection(track, this.albumContext(viewId))
+  }
   get savedTrackIds() {
     return new Set(this.localIds.keys())
   }
@@ -414,21 +438,9 @@ export class PortableClient implements MusicClient {
     if (selected.type === 'selectTrack' || selected.type === 'playTrack') {
       const id = this.localIds.get(selected.trackId)
       if (!id) throw new Error('この曲を端末に保存してから再生してください。')
-      const trackId = selected.trackId
-      const album = this.library.albums.find((album) =>
-        album.tracks.some((track) => track.id === trackId),
-      )!
-      const context = this.context(
-        `album:${album.id}`,
-        album.tracks.map((track) => ({
-          id: String(track.id),
-          trackId: track.id,
-        })),
-        false,
-      )
       return this.local.select(
         id,
-        context,
+        this.albumContext(selected.trackId),
         null,
         selected.type === 'playTrack' ||
           !this.local.playback.settings.selectOnly,
@@ -440,6 +452,20 @@ export class PortableClient implements MusicClient {
       selected = { ...selected, trackId: id }
     }
     return this.local.command(selected)
+  }
+  private albumContext(trackId: number) {
+    const album = this.library.albums.find((album) =>
+      album.tracks.some((track) => track.id === trackId),
+    )
+    if (album)
+      return this.context(
+        `album:${album.id}`,
+        album.tracks.map((track) => ({
+          id: String(track.id),
+          trackId: track.id,
+        })),
+        false,
+      )
   }
   private context(
     id: string,

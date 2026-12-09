@@ -1005,6 +1005,23 @@ test('WebKit rapid seeks retain only the latest target and a stopped pending pla
   assert.equal(audio.plays, 2)
 })
 
+test('restoring a local selection waits at the start and leaves a newer choice in place', async (t) => {
+  const { player } = setup(t)
+  const playlist = {
+    id: 'playlist',
+    items: tracks.map((track) => ({ track, entryId: `entry-${track.key}` })),
+  }
+  await player.restoreSelection(tracks[0], playlist, 'entry-A')
+  assert.equal(player.track?.key, 'A')
+  assert.equal(player.queueEntryId, 'entry-A')
+  assert.equal(player.position, 0)
+  assert.equal(player.playing, false)
+  await player.select(tracks[1], context)
+  await player.restoreSelection(tracks[0], context)
+  assert.equal(player.track?.key, 'B')
+  assert.equal(player.playing, false)
+})
+
 test('local playback invalidates older media loads and does not start a cancelled selection', async (t) => {
   let resolveA!: (blob: Blob) => void
   const pending = new Promise<Blob>((resolve) => {

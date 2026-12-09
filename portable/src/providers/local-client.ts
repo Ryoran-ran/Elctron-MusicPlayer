@@ -42,6 +42,9 @@ export class LocalClient implements MusicClient {
   savedTrack(id: number) {
     return this.tracks.get(id)
   }
+  savedTrackId(key: string) {
+    return this.ids.get(key)
+  }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => {

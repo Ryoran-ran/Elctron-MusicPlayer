@@ -288,6 +288,7 @@ async function closeMenu(page: Page) {
 }
 const connectionScreen = (page: Page) =>
   page.getByRole('dialog', { name: 'PC接続・登録', exact: true })
+const networkStatus = (page: Page) => page.locator('#portable-network-status')
 async function connectionPage(page: Page) {
   const screen = connectionScreen(page)
   if (!(await screen.isVisible()))
@@ -615,7 +616,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await preview
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(preview.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(preview)).toContainText('PC接続中')
     await closeMenu(preview)
     await preview.getByRole('button', { name: 'CD棚', exact: true }).click()
     await preview
@@ -623,6 +624,71 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .click()
     await downloadTrack(preview, 'PC Song')
     await expect.poll(() => counts(preview)).toEqual({ tracks: 7, media: 7 })
+    const selectedPreviewTrack = trackTitle(preview, 'PC Song')
+    await selectedPreviewTrack.click()
+    await expect.poll(() => paused(preview)).toBe(false)
+    const previewMenu = await menu(preview)
+    await Promise.all([
+      preview.waitForEvent('load', { timeout: 5000 }),
+      previewMenu.getByRole('button', { name: 'ページを再読み込み' }).click(),
+    ])
+    await expect(
+      preview.getByRole('heading', { name: 'PC Album', exact: true }),
+    ).toBeVisible()
+    await expect(selectedPreviewTrack.locator('..')).toHaveClass(/\bactive\b/)
+    await expect.poll(() => counts(preview)).toEqual({ tracks: 7, media: 7 })
+    expect(await paused(preview)).toBe(true)
+    await expect
+      .poll(() =>
+        preview.evaluate(() => navigator.serviceWorker.controller?.state),
+      )
+      .toBe('activated')
+    // Serve a fresh worker revision in this test window's isolated session.
+    const updatedWorker = (
+      await readFile('out/portable/sw.js', 'utf8')
+    ).replace(/^(const CACHE = .+);$/m, '$1 + "-preview-update";')
+    await app.evaluate(
+      ({ session }, { workerURL, script }) => {
+        const browser = session.fromPartition('persist:portable-preview')
+        browser.protocol.handle('http', (request) => {
+          if (request.url === workerURL)
+            return new Response(script, {
+              headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+            })
+          return browser.fetch(request, { bypassCustomProtocolHandlers: true })
+        })
+      },
+      {
+        workerURL: new URL('/sw.js', previewOrigin).href,
+        script: updatedWorker,
+      },
+    )
+    await preview.evaluate(async () => {
+      await (await navigator.serviceWorker.ready).update()
+    })
+    const update = (await menu(preview)).getByRole('button', {
+      name: 'アプリの更新を適用',
+    })
+    await expect(update).toBeVisible()
+    await Promise.all([
+      preview.waitForEvent('load', { timeout: 5000 }),
+      update.click(),
+    ])
+    await expect(
+      preview.getByRole('heading', { name: 'PC Album', exact: true }),
+    ).toBeVisible()
+    await expect(selectedPreviewTrack.locator('..')).toHaveClass(/\bactive\b/)
+    expect(await paused(preview)).toBe(true)
+    await expect.poll(() => counts(preview)).toEqual({ tracks: 7, media: 7 })
+    await expect(preview.locator('.portable-update-badge')).toHaveCount(0)
+    expect(await preview.evaluate(() => caches.keys())).toEqual([
+      expect.stringMatching(/-preview-update$/),
+    ])
+    await app.evaluate(({ session }) => {
+      session
+        .fromPartition('persist:portable-preview')
+        .protocol.unhandle('http')
+    })
     const closed = preview.waitForEvent('close')
     await app.evaluate(
       ({ BrowserWindow }, url) =>
@@ -642,7 +708,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     ).toBeVisible()
     await expect.poll(() => counts(reopened)).toEqual({ tracks: 7, media: 7 })
     expect(await paused(reopened)).toBe(true)
-    await expect(reopened.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(reopened)).toContainText('PC接続中')
     // Seeding is atomic, preserves existing files and can retry after failure.
     await reopened.evaluate(
       () =>
@@ -750,10 +816,7 @@ app.on('window-all-closed', () => app.quit());`,
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await closeMenu(page)
     await page.getByRole('button', { name: 'PCで再生', exact: true }).click()
     await claim(page)
@@ -768,10 +831,7 @@ app.on('window-all-closed', () => app.quit());`,
       await pc.evaluate(() => window.libraryApi.getRemoteStatus())
     ).devices[0].id
     await app.close()
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC未接続',
-    )
+    await expect(networkStatus(page)).toContainText('PC未接続')
     app = await launch(profile)
     pc = await app.firstWindow()
     await expect(
@@ -784,10 +844,7 @@ app.on('window-all-closed', () => app.quit());`,
     expect(restarted.controlled).toBe(false)
     expect(restarted.connections).toEqual([])
     expect(restarted.devices.map((device) => device.id)).toEqual([registered])
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await pc.evaluate(() => window.libraryApi.setPortableRemoteEnabled(false))
     await app.close()
     app = await launch(profile)
@@ -799,16 +856,10 @@ app.on('window-all-closed', () => app.quit());`,
       (await pc.evaluate(() => window.libraryApi.getRemoteStatus()))
         .portableEnabled,
     ).toBe(false)
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC未接続',
-    )
+    await expect(networkStatus(page)).toContainText('PC未接続')
     // Re-enabling the saved permission suffices; no new QR or device is needed.
     await pc.evaluate(() => window.libraryApi.setPortableRemoteEnabled(true))
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     expect(
       (
         await pc.evaluate(() => window.libraryApi.getRemoteStatus())
@@ -877,10 +928,7 @@ test('connection settings persist and the disconnect banner stays visible across
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(url).toHaveValue(connection.origin)
     await expect(initialURL).toHaveValue(wrapper)
     let registrations = 0
@@ -892,10 +940,7 @@ test('connection settings persist and the disconnect banner stays visible across
       page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
     ).toBeEnabled()
     await page.reload()
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await settings()
     await expect(url).toHaveValue(connection.origin)
     await expect(initialURL).toHaveValue(wrapper)
@@ -933,10 +978,7 @@ test('connection settings persist and the disconnect banner stays visible across
         }),
     )
     await page.reload()
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await settings()
     await expect(url).toHaveValue(connection.origin)
     await expect(initialURL).toHaveValue(wrapper)
@@ -945,10 +987,7 @@ test('connection settings persist and the disconnect banner stays visible across
       localStorage.removeItem('dance-portable-connection-v1'),
     )
     await page.reload()
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await settings()
     await expect(url).toHaveValue(connection.origin)
     // A PC-side revoked registration can still be replaced using a fresh QR.
@@ -965,10 +1004,7 @@ test('connection settings persist and the disconnect banner stays visible across
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(
       page.getByRole('button', { name: 'PCへ接続・登録', exact: true }),
     ).toBeEnabled()
@@ -979,6 +1015,16 @@ test('connection settings persist and the disconnect banner stays visible across
     await pcMode.click()
     await expect(pcMode).toHaveAttribute('aria-pressed', 'true')
     await expect(pcMode).toBeEnabled()
+    const network = page.getByRole('button', { name: 'PC接続・登録を開く' })
+    await expect(network).toHaveAccessibleDescription(/PCの操作権が必要です/)
+    await network.click()
+    await expect(
+      connectionScreen(page).getByRole('button', {
+        name: '操作する',
+        exact: true,
+      }),
+    ).toBeEnabled()
+    await closeMenu(page)
     let retries = 0
     let streamOnly = false
     const block = async () =>
@@ -1013,10 +1059,7 @@ test('connection settings persist and the disconnect banner stays visible across
     expect(await originalBanner.evaluate((node) => node.isConnected)).toBe(true)
     await expect(banner).toHaveText(originalMessage!)
     await expect(notices).toHaveCount(0)
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC未接続',
-    )
+    await expect(networkStatus(page)).toContainText('PC未接続')
     await expect(
       page.locator('.remote-network svg.lucide-wifi-off'),
     ).toBeVisible()
@@ -1054,10 +1097,7 @@ test('connection settings persist and the disconnect banner stays visible across
     await trackTitle(page, 'Offline Lesson').click()
     await expect.poll(() => paused(page)).toBe(false)
     await page.unroute('**/api/**')
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     expect(await paused(page)).toBe(false)
     const recoveredMenu = await menu(page)
     await expect(
@@ -1067,17 +1107,11 @@ test('connection settings persist and the disconnect banner stays visible across
     streamOnly = false
     await block()
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC未接続',
-    )
+    await expect(networkStatus(page)).toContainText('PC未接続')
     expect(await paused(page)).toBe(false)
     await expect(notices).toHaveCount(0)
     await page.unroute('**/api/**')
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC接続中',
-    )
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await (
       await openPlayer(page)
     )
@@ -1184,7 +1218,7 @@ test('a waiting Portable update marks the management button in both layouts', as
   }
 })
 
-test('Portable reload restores an offline album, query and scroll without starting playback', async () => {
+test('Portable reload restores an offline album, selected song, query and scroll without starting playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-view-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -1221,9 +1255,11 @@ test('Portable reload restores an offline album, query and scroll without starti
     await albumCard.click()
     await search.fill('Practice')
     await search.blur()
-    await page
-      .getByRole('button', { name: 'Practice 1 端末から取り込み', exact: true })
-      .click()
+    const selection = page.getByRole('button', {
+      name: 'Practice 1 端末から取り込み',
+      exact: true,
+    })
+    await selection.click()
     await expect.poll(() => paused(page)).toBe(false)
     await shell.evaluate((node) => {
       node.scrollTop = 220
@@ -1235,7 +1271,15 @@ test('Portable reload restores an offline album, query and scroll without starti
       page.getByRole('heading', { name: '端末から取り込み', exact: true }),
     ).toBeVisible()
     await expect.poll(() => shell.evaluate((node) => node.scrollTop)).toBe(220)
+    await expect(selection.locator('..')).toHaveClass(/\bactive\b/)
     expect(await paused(page)).toBe(true)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
+    ).toBe(0)
+    await page.getByRole('button', { name: '再生', exact: true }).click()
+    await expect.poll(() => paused(page)).toBe(false)
     const back = page.getByRole('button', { name: 'アルバム一覧', exact: true })
     await expect(back).toBeInViewport()
     expect((await back.boundingBox())!.y).toBeGreaterThanOrEqual(
@@ -1271,6 +1315,9 @@ test('Portable reload restores an offline album, query and scroll without starti
       page.getByRole('heading', { name: 'アルバム', exact: true }),
     ).toBeVisible()
     await expect(search).toHaveValue('')
+    await expect(
+      page.getByRole('button', { name: '再生', exact: true }),
+    ).toBeDisabled()
     expect(await paused(page)).toBe(true)
   } finally {
     await app.close()
@@ -1398,8 +1445,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
   const app = await launch(path.join(root, 'profile'))
   try {
     const page = await portable(app)
-    await expect(page.locator('.portable-playback-state')).toHaveCount(0)
-    await expect(page.locator('.remote-header button')).toHaveCount(1)
+    await expect(page.locator('.remote-header button')).toHaveCount(2)
     await expect(
       page.getByRole('button', { name: 'ページを再読み込み' }),
     ).not.toBeVisible()
@@ -1414,11 +1460,32 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
         await expect(page.locator('.remote-shell')).not.toHaveClass(
           /portable-desktop/,
         )
-      expect(
-        (await page
-          .getByRole('navigation', { name: '音楽一覧' })
-          .boundingBox())!.y,
-      ).toBeLessThan(170)
+      const tabs = page.getByRole('navigation', { name: '音楽一覧' })
+      const tabsTop = (await tabs.boundingBox())!.y
+      const search = page.getByRole('searchbox')
+      const searchTop = (await search.boundingBox())!.y
+      expect(tabsTop).toBeLessThan(170)
+      const pcMode = page.getByRole('button', { name: 'PCで再生', exact: true })
+      await pcMode.click()
+      await expect(pcMode).toHaveAttribute('aria-pressed', 'true')
+      expect((await tabs.boundingBox())!.y).toBe(tabsTop)
+      expect((await search.boundingBox())!.y).toBe(searchTop)
+      if (width === 320) {
+        const network = page.getByRole('button', { name: 'PC接続・登録を開く' })
+        await expect(network).toHaveAccessibleDescription('PC未接続')
+        await network.click()
+        await expect(connectionScreen(page)).toBeVisible()
+        await closeMenu(page)
+        await expect(network).toBeFocused()
+      }
+      const deviceMode = page.getByRole('button', {
+        name: '端末で再生',
+        exact: true,
+      })
+      await deviceMode.click()
+      await expect(deviceMode).toHaveAttribute('aria-pressed', 'true')
+      expect((await tabs.boundingBox())!.y).toBe(tabsTop)
+      expect((await search.boundingBox())!.y).toBe(searchTop)
       const drawer = await menu(page)
       await expect(drawer.getByText(/Dance Music Portable · v/)).toBeAttached()
       expect(
@@ -2106,7 +2173,7 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await closeMenu(page)
     await page.getByRole('button', { name: 'Jackets 2曲', exact: true }).click()
     await downloadAlbum(page, 'Jackets')
@@ -2280,7 +2347,7 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     expect(await paused(page)).toBe(false)
     await page.route('**/api/**', (route) => route.abort())
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
-    await expect(page.locator('.remote-network')).toContainText('PC未接続')
+    await expect(networkStatus(page)).toContainText('PC未接続')
     await page.reload()
     await expect(
       page.getByRole('heading', { name: 'Renamed Jackets', exact: true }),
@@ -2303,7 +2370,7 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     await page.unroute('**/api/**')
     await page.unroute('**/api/cover/**')
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect
       .poll(async () => (await saved()).tracks[0].cover)
       .not.toBe(first.tracks[0].cover)
@@ -2324,7 +2391,7 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     // A late jacket response must not resurrect songs deleted while fetching.
     await page.unroute('**/api/**')
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(
       page.getByRole('heading', { name: 'Renamed Jackets', exact: true }),
     ).toBeVisible()
@@ -2532,7 +2599,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toContainText('接続中')
+    await expect(networkStatus(page)).toContainText('接続中')
     await claim(page)
     await page.getByRole('button', { name: 'グループ', exact: true }).click()
     await page.getByRole('button', { name: '教室用 1枚', exact: true }).click()
@@ -2615,10 +2682,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       await browser.closeAllConnections()
     })
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
-    await expect(page.locator('.remote-network')).toHaveAttribute(
-      'aria-label',
-      'PC未接続',
-    )
+    await expect(networkStatus(page)).toContainText('PC未接続')
     expect(await paused(pc)).toBe(false)
     await app.evaluate(({ session }) =>
       session
@@ -2626,7 +2690,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
         .enableNetworkEmulation({ offline: false }),
     )
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
-    await expect(page.locator('.remote-network')).toContainText('接続中', {
+    await expect(networkStatus(page)).toContainText('接続中', {
       timeout: 15000,
     })
     expect(await operations()).toBe(beforeDisconnect)
@@ -2733,7 +2797,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await switcher
       .getByRole('button', { name: '停止して切り替え', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toContainText('接続中')
+    await expect(networkStatus(page)).toContainText('接続中')
     expect(await paused(page)).toBe(true)
     expect(await paused(pc)).toBe(true)
     await expect(
@@ -2876,7 +2940,7 @@ test('playback modes share the album view and download while connected, without 
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await closeMenu(page)
     await expect(
       page.getByRole('button', { name: '端末で再生', exact: true }),
@@ -3011,7 +3075,7 @@ test('playback modes share the album view and download while connected, without 
       await browser.closeAllConnections()
     })
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
-    await expect(page.locator('.remote-network')).toContainText('PC未接続')
+    await expect(networkStatus(page)).toContainText('PC未接続')
     await expect(select).toHaveAccessibleDescription('PCから保存')
     await trackMenu(page, 'PC Song')
     await expect(save).toHaveCount(0)
@@ -3033,7 +3097,7 @@ test('playback modes share the album view and download while connected, without 
         .enableNetworkEmulation({ offline: false }),
     )
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(save).toBeEnabled()
     await save.click()
     await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
@@ -3042,7 +3106,7 @@ test('playback modes share the album view and download while connected, without 
     await expect(
       page.getByRole('button', { name: '端末で再生', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     expect(await paused(page)).toBe(true)
     await expect(select).toBeVisible()
     await trackMenu(page, 'PC Song')
@@ -3154,7 +3218,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await closeMenu(page)
     const filter = page.getByRole('group', {
       name: 'アルバムの保存状態',
@@ -3288,7 +3352,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     // Keep the selected filter across a reload and across playback modes.
     await page.reload()
     await expect(onlySaved).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(page.locator('.remote-albums > button')).toHaveCount(1)
     for (const width of [320, 820, 1440]) {
       await page.setViewportSize({ width, height: 932 })
@@ -3380,7 +3444,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
         .enableNetworkEmulation({ offline: false }),
     )
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(detailStatus).toHaveText('3曲中1曲保存済み')
     await page
       .getByRole('button', { name: 'アルバム一覧', exact: true })
@@ -3949,10 +4013,20 @@ test('device playlists and album groups edit offline, persist per browser, prese
       .getByRole('button', { name: 'B 端末から取り込み', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
-    await finishAudio(page)
+    const activeTitle = page.locator(
+      '.remote-track.active .remote-track-title strong',
+    )
+    await expect(activeTitle).toHaveText('B')
+    await page.reload()
     await expect(
-      page.locator('.remote-track.active .remote-track-title strong'),
-    ).toHaveText('A')
+      page.getByRole('heading', { name: 'Lesson renamed', exact: true }),
+    ).toBeVisible()
+    await expect(activeTitle).toHaveText('B')
+    expect(await paused(page)).toBe(true)
+    await page.getByRole('button', { name: '再生', exact: true }).click()
+    await expect.poll(() => paused(page)).toBe(false)
+    await finishAudio(page)
+    await expect(activeTitle).toHaveText('A')
     await closePlayer(page)
     await (
       await collectionMenu(page, 'Lesson renamed')
@@ -4089,7 +4163,7 @@ test('device lists stay independent of PC lists, retain unavailable references a
     await page
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
-    await expect(page.locator('.remote-network')).toContainText('PC接続中')
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await closeMenu(page)
     const commands: { type: string; playlistId?: number }[] = []
     page.on('request', (request) => {

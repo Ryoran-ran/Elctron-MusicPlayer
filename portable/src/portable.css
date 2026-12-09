@@ -219,23 +219,14 @@
   font-size: 20px;
   white-space: nowrap;
 }
-.portable-header .remote-network {
-  flex-shrink: 0;
-  padding: 10px;
+.portable-header button.remote-network {
+  background: transparent;
+  border-color: transparent;
 }
-.portable-playback-state {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-.portable-playback-state button {
-  min-height: 32px;
-  padding: 5px 10px;
-  font-size: 12px;
+@media (hover: hover) {
+  .portable-header button.remote-network:hover {
+    border-color: var(--line);
+  }
 }
 .portable-compact-timeline {
   min-height: 26px;
