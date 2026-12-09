@@ -503,7 +503,9 @@ test('waiting survives harmless edits but cancels on deletion, missing audio and
       .click()
     await expect(countdown(page)).toBeVisible()
     await page.reload()
-    await expect(page.locator('.album-card')).toHaveCount(2)
+    await expect(
+      page.getByRole('heading', { name: 'Rumba', exact: true }),
+    ).toBeVisible()
     await page.waitForTimeout(2200)
     await expect(countdown(page)).toHaveCount(0)
     expect(await page.locator('audio').getAttribute('src')).toBeNull()
@@ -1282,8 +1284,10 @@ test('Space and Shift+Space preserve typing, IME, other modifiers, settings, men
     await page.keyboard.press('Space')
     await expect.poll(() => paused(page)).toBe(true)
     await page.reload()
-    await expect(page.locator('.album-card')).toHaveCount(2)
-    await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Waltz', exact: true }),
+    ).toBeVisible()
+    expect(await paused(page)).toBe(true)
     await page
       .getByRole('button', { name: '02 Secondを選択', exact: true })
       .click()
