@@ -377,7 +377,13 @@ export class PortableClient implements MusicClient {
     if (album) return { key, album, deleted: this.deletedTracks.get(id) ?? [] }
   }
   deviceTrack(id: number) {
-    const track = this.savedTracks(id)[0]
+    // Visible rows already have a direct lookup. Deleted tracks are excluded
+    // from that lookup but still need to be found in the editor.
+    const localId = this.localIds.get(id)
+    const track =
+      localId === undefined
+        ? this.savedTracks(id)[0]
+        : this.local.savedTrack(localId)
     return track && !track.metadata ? track : undefined
   }
   async purgeDeletedDeviceTrack(id: number) {

@@ -10,7 +10,11 @@ import {
   TimedFade,
   type TimedFadeState,
 } from '../../../src/features/player/timedFade'
-import { mediaBlob, type SavedTrack } from '../storage/library'
+import {
+  mediaBlob,
+  PREVIEW_SAMPLE_KEY_PREFIX,
+  type SavedTrack,
+} from '../storage/library'
 import { PlaybackSignalProbe, SIGNAL_INTERVAL_MS } from '../diagnostics/signal'
 import {
   OutputClockMonitor,
@@ -1035,24 +1039,34 @@ export class LocalPlayback {
     let blob: Blob
     let leadIn: PreparedLeadIn | null
     let prefetched: boolean
+    let mediaReadMs: number | null
+    let leadInMs: number | null
     try {
       const output = autoplay ? this.prepareOutput() : Promise.resolve()
       const hash = selection.track.hash
       const media = async () => {
         const prepared = await nextSource?.source
         if (revision !== this.revision) return null
+        const started = performance.now()
+        const blob = prepared?.blob ?? (await this.readMedia(hash))
         return {
-          blob: prepared?.blob ?? (await this.readMedia(hash)),
+          blob,
           prepared,
+          readMs: prepared ? null : Math.round(performance.now() - started),
         }
       }
       const [loaded] = await Promise.all([media(), output])
       if (loaded === null || revision !== this.revision) return
       blob = loaded.blob
       prefetched = !!loaded.prepared
+      mediaReadMs = loaded.readMs
+      const preparationStarted = performance.now()
       leadIn = loaded.prepared
         ? loaded.prepared.leadIn
         : await this.prepareSource(blob, hash, controller.signal, 'selection')
+      leadInMs = prefetched
+        ? null
+        : Math.round(performance.now() - preparationStarted)
     } catch (error) {
       if (revision !== this.revision) return
       nextSource?.controller.abort()
@@ -1084,6 +1098,14 @@ export class LocalPlayback {
       revision,
       blobBytes: blob.size,
       blobType: blob.type,
+      origin: selection.track.key.startsWith(PREVIEW_SAMPLE_KEY_PREFIX)
+        ? 'sample'
+        : selection.track.metadata
+          ? 'pc'
+          : 'device',
+      mediaReadMs,
+      leadInMs,
+      leadInApplied: !!leadIn,
       prefetched,
     })
     this.notify()
