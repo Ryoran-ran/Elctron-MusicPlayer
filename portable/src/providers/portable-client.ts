@@ -1,3 +1,4 @@
+import type { LibraryViewEntity } from '../../../src/features/library/view-state'
 import type { RemoteCommand, RemoteLibrary } from '../../../shared/remote'
 import type {
   AlbumSaveStatus,
@@ -93,6 +94,12 @@ export class PortableClient implements MusicClient {
   }
   get coverVersion() {
     return this.remote.coverVersion
+  }
+  libraryViewKey(type: LibraryViewEntity, id: number) {
+    if (type === 'album' || this.collectionSource === 'device')
+      return this.viewKeys.get(id)
+    const host = this.remote.pair?.hostId
+    return host ? `${host}:${id}` : undefined
   }
   snapshot = () => this.state
   subscribe = (listener: () => void) => {

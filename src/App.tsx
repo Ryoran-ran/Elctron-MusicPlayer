@@ -81,6 +81,15 @@ import { errorMessage } from './utils/errors'
 import { TagFilter, TagList } from './components/Tags'
 import { albumMatchesTags, trackMatchesTags, uniqueTags } from '../shared/tags'
 
+import {
+  desktopViewSchema,
+  readViewState,
+  useRestoreViewScroll,
+  useSaveViewState,
+} from './features/library/view-state'
+
+const desktopViewKey = 'dance-desktop-library-view-v1'
+
 export default function App() {
   const [library, setLibrary] = useState<LibrarySnapshot | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -160,6 +169,8 @@ export default function App() {
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
+  const [restoredScroll, setRestoredScroll] = useState<number | null>(null)
+  useRestoreViewScroll(scrollRef, restoredScroll)
   const reportError = useCallback((message: string) => setNotice(message), [])
   const player = usePlayer(reportError, library)
   const remote = useRemoteHost(player, library, ready, busy)
@@ -195,6 +206,22 @@ export default function App() {
   )
   const selectedGroup = library?.groups.find(
     (group) => group.id === selectedGroupId,
+  )
+  useSaveViewState(
+    desktopViewKey,
+    ready && library
+      ? {
+          root: library.root,
+          tab: showGroups ? 'groups' : showPlaylists ? 'playlists' : 'albums',
+          albumPath:
+            showGroups || showPlaylists ? null : (selected?.folderPath ?? null),
+          groupId: showPlaylists ? null : (selectedGroup?.id ?? null),
+          playlistId: showPlaylists ? (selectedPlaylist?.id ?? null) : null,
+          tags: tagFilters,
+          shelfScroll: shelfScroll.current,
+        }
+      : null,
+    scrollRef,
   )
   const pickedTracks =
     selected?.tracks.filter(
@@ -335,6 +362,41 @@ export default function App() {
           if (backup) setShowBackup(true)
         }
         setLibrary(state.library)
+        const view = readViewState(desktopViewKey, desktopViewSchema)
+        if (view && state.library && view.root === state.library.root) {
+          const { albums, groups, playlists } = state.library
+          const group = groups.find((group) => group.id === view.groupId)
+          const playlist = playlists.find(
+            (playlist) => playlist.id === view.playlistId,
+          )
+          const album = albums.find(
+            (album) => album.folderPath === view.albumPath,
+          )
+          const showGroups =
+            view.tab === 'groups' || (!!group && !album && !!view.albumPath)
+          const showPlaylists = view.tab === 'playlists'
+          setShowGroups(showGroups)
+          setShowPlaylists(showPlaylists)
+          setSelectedGroupId(group?.id ?? null)
+          setSelectedPlaylistId(playlist?.id ?? null)
+          setSelectedId(album?.id ?? null)
+          const availableTags = new Set(
+            albums.flatMap((album) => [
+              ...album.tags,
+              ...album.tracks.flatMap((track) => track.tags),
+            ]),
+          )
+          setTagFilters(view.tags.filter((tag) => availableTags.has(tag)))
+          const hasView =
+            (!view.albumPath || !!album) &&
+            (view.tab !== 'groups' || !view.groupId || !!group) &&
+            (view.tab !== 'playlists' || !view.playlistId || !!playlist)
+          shelfScroll.current =
+            !showGroups && !showPlaylists && !album && hasView
+              ? view.scroll
+              : view.shelfScroll
+          setRestoredScroll(hasView ? view.scroll : 0)
+        }
         restore(state.preferences)
         setNotice(state.notice)
         setReady(true)
@@ -383,7 +445,7 @@ export default function App() {
   ])
 
   useEffect(() => {
-    if (!selectedId && !showGroups && scrollRef.current)
+    if (!selectedId && !showGroups && !showPlaylists && scrollRef.current)
       scrollRef.current.scrollTop = shelfScroll.current
   }, [selectedId, showPlaylists, showGroups])
 

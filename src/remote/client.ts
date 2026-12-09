@@ -5,6 +5,7 @@ import type {
   RemoteSession,
 } from '../../shared/remote'
 import type { CollectionManager } from './collections'
+import type { LibraryViewEntity } from '../features/library/view-state'
 
 export type ConnectionPhase =
   | 'idle'
@@ -30,6 +31,7 @@ export interface AlbumSaveStatus {
 export interface MusicClient {
   readonly target: 'remote' | 'local'
   readonly coverVersion?: number
+  libraryViewKey?: (type: LibraryViewEntity, id: number) => string | undefined
   snapshot(): MusicSnapshot
   subscribe(listener: () => void): () => void
   command(

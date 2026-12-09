@@ -1184,6 +1184,80 @@ test('a waiting Portable update marks the management button in both layouts', as
   }
 })
 
+test('Portable reload restores an offline album, query and scroll without starting playback', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-view-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 430, height: 600 })
+    const importer = await importMusic(page)
+    const picker = importer.locator('input[type=file]')
+    for (let index = 1; index <= 9; index++) {
+      const audio = silence()
+      audio[44] = index
+      await expect(picker).toBeEnabled()
+      await picker.setInputFiles({
+        name: `Practice ${index}.wav`,
+        mimeType: 'audio/wav',
+        buffer: audio,
+      })
+      await expect.poll(async () => (await counts(page)).tracks).toBe(index)
+    }
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: '端末から取り込み 9曲', exact: true })
+      .click()
+    const search = page.getByRole('searchbox', { name: '曲・アルバムを検索' })
+    await search.fill('Practice')
+    await search.blur()
+    await page
+      .getByRole('button', { name: 'Practice 1 端末から取り込み', exact: true })
+      .click()
+    await expect.poll(() => paused(page)).toBe(false)
+    const shell = page.locator('.remote-shell')
+    await shell.evaluate((node) => {
+      node.scrollTop = 220
+    })
+    await expect.poll(() => shell.evaluate((node) => node.scrollTop)).toBe(220)
+    await page.reload()
+    await expect(search).toHaveValue('Practice')
+    await expect(
+      page.getByRole('heading', { name: '端末から取り込み', exact: true }),
+    ).toBeVisible()
+    await expect.poll(() => shell.evaluate((node) => node.scrollTop)).toBe(220)
+    expect(await paused(page)).toBe(true)
+    // A saved view pointing at a removed album falls back to the shelf.
+    await page.evaluate(() => {
+      const request = indexedDB.open('dance-portable')
+      return new Promise<void>((resolve, reject) => {
+        request.onerror = reject
+        request.onsuccess = () => {
+          const db = request.result
+          const transaction = db.transaction(['tracks', 'media'], 'readwrite')
+          transaction.objectStore('tracks').clear()
+          transaction.objectStore('media').clear()
+          transaction.oncomplete = () => {
+            db.close()
+            resolve()
+          }
+          transaction.onerror = reject
+        }
+      })
+    })
+    await page.reload()
+    await expect(
+      page.getByRole('heading', { name: 'アルバム', exact: true }),
+    ).toBeVisible()
+    await expect(search).toHaveValue('')
+    expect(await paused(page)).toBe(true)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('portable drawer keeps the library compact, supports backdrop and keyboard closing, and preserves local playback', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-drawer-'))
   const host = await server()
@@ -1675,9 +1749,6 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
     await page
-      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
-      .click()
-    await page
       .getByRole('button', { name: 'Lesson 端末から取り込み', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
@@ -2077,9 +2148,9 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await expect(page.locator('.remote-network')).toContainText('PC未接続')
     await page.reload()
-    await page
-      .getByRole('button', { name: 'Renamed Jackets 2曲', exact: true })
-      .click()
+    await expect(
+      page.getByRole('heading', { name: 'Renamed Jackets', exact: true }),
+    ).toBeVisible()
     await expect(
       page
         .getByRole('img', { name: 'Renamed Jackets のジャケット', exact: true })
@@ -2120,9 +2191,9 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     await page.unroute('**/api/**')
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
     await expect(page.locator('.remote-network')).toContainText('PC接続中')
-    await page
-      .getByRole('button', { name: 'Renamed Jackets 2曲', exact: true })
-      .click()
+    await expect(
+      page.getByRole('heading', { name: 'Renamed Jackets', exact: true }),
+    ).toBeVisible()
     const gate = new Promise<void>((resolve) => {
       releaseImages = resolve
     })
@@ -2790,7 +2861,7 @@ test('playback modes share the album view and download while connected, without 
       page.getByText('「PC Song」を端末に保存しました。', { exact: true }),
     ).toBeVisible()
     await expect(save).toHaveCount(0)
-    expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
+    await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
     await page.getByRole('button', { name: '端末で再生', exact: true }).click()
     await page
       .getByRole('dialog', { name: '再生先の切り替え' })
@@ -2839,7 +2910,7 @@ test('playback modes share the album view and download while connected, without 
     ).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('.remote-network')).toContainText('PC接続中')
     expect(await paused(page)).toBe(true)
-    await page.getByRole('button', { name: 'Shared 1曲', exact: true }).click()
+    await expect(select).toBeVisible()
     await trackMenu(page, 'PC Song')
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
@@ -3156,6 +3227,10 @@ test('album downloads and saved-album filters retain partial saves, combine sear
         }),
     )
     await page.reload()
+    await expect(detailStatus).toHaveText('1曲保存済み（総曲数未確認）')
+    await page
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
     await expect(
       page.locator('.remote-albums .remote-album-save-status'),
     ).toHaveText('1曲保存済み（総曲数未確認）')

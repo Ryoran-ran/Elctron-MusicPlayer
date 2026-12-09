@@ -1449,6 +1449,7 @@ function App() {
         downloadableTrackIds={client.downloadableTrackIds}
         canPlayTrack={(id) => client.canPlay(id)}
         sharedLibrary
+        libraryViewReady={initialized && !connecting}
       />
       {!menuOpen && !page && <ToastViewport store={toasts} />}
       {scannerOpen && page === 'connection' && (

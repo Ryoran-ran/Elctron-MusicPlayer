@@ -63,6 +63,13 @@ import './remote.css'
 import { ApiError, type ConnectionPhase, type MusicClient } from './client'
 import { CoverLoaderContext } from './RemoteCover'
 import type { ToastKind } from '../components/toast-store'
+import {
+  readViewState,
+  remoteViewSchema,
+  useRestoreViewScroll,
+  useSaveViewState,
+  type LibraryViewEntity,
+} from '../features/library/view-state'
 
 const ALBUM_SOURCE_LABELS = {
   pc: 'PCのアルバム',
@@ -139,6 +146,7 @@ export function RemoteApp({
   downloadableTrackIds,
   canPlayTrack,
   sharedLibrary = false,
+  libraryViewReady = true,
 }: {
   client?: MusicClient
   toolbar?: ReactNode
@@ -167,6 +175,7 @@ export function RemoteApp({
   downloadableTrackIds?: ReadonlySet<number>
   canPlayTrack?: (id: number) => boolean
   sharedLibrary?: boolean
+  libraryViewReady?: boolean
 }) {
   const local = client?.target === 'local'
   const connectionManaged = !!renderManagement
@@ -248,6 +257,14 @@ export function RemoteApp({
   const [query, setQuery] = useState('')
   const [groupId, setGroupId] = useState(0)
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
+  const storageKey = sharedLibrary
+    ? 'dance-portable-library-view-v1'
+    : 'dance-remote-library-view-v1'
+  const [savedView, setSavedView] = useState(() =>
+    readViewState(storageKey, remoteViewSchema),
+  )
+  const [restoredScroll, setRestoredScroll] = useState<number | null>(null)
+  useRestoreViewScroll(scrollPanel, restoredScroll)
   const invite = useRef(new URLSearchParams(location.hash.slice(1)).get('pair'))
 
   useEffect(() => {
@@ -554,6 +571,67 @@ export function RemoteApp({
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
     library?.albums.filter((item) => group?.albumIds.includes(item.id)) ?? []
+  const entityKey = useCallback(
+    (type: LibraryViewEntity, id: number) =>
+      (client?.libraryViewKey ? client.libraryViewKey(type, id) : String(id)) ??
+      null,
+    [client],
+  )
+  const canRestoreView =
+    libraryViewReady &&
+    (connectionManaged || phase === 'connected' || phase === 'offline')
+  useEffect(() => {
+    if (!savedView || !library || !canRestoreView) return
+    const findGroup = (key: string | null) =>
+      library.groups.find(
+        (item) => entityKey('group', item.id) === key && key !== null,
+      )
+    const selectedGroup = findGroup(savedView.group)
+    const selectedPlaylist = library.playlists.find(
+      (item) =>
+        savedView.playlist !== null &&
+        entityKey('playlist', item.id) === savedView.playlist,
+    )
+    const selectedAlbum = library.albums.find(
+      (item) =>
+        savedView.album !== null &&
+        entityKey('album', item.id) === savedView.album &&
+        (savedView.tab !== 'groups' ||
+          selectedGroup?.albumIds.includes(item.id)),
+    )
+    setTab(savedView.tab)
+    setAlbumId(selectedAlbum?.id ?? null)
+    setPlaylistId(selectedPlaylist?.id ?? null)
+    setSelectedGroupId(selectedGroup?.id ?? null)
+    setGroupId(findGroup(savedView.groupFilter)?.id ?? 0)
+    const hasView =
+      (!savedView.album || !!selectedAlbum) &&
+      (!savedView.group || !!selectedGroup) &&
+      (!savedView.playlist || !!selectedPlaylist)
+    setQuery(hasView ? savedView.query : '')
+    setRestoredScroll(hasView ? savedView.scroll : 0)
+    setSavedView(null)
+  }, [canRestoreView, entityKey, library, savedView])
+  const groupFilter = library?.groups.find((item) => item.id === groupId)
+  useSaveViewState(
+    storageKey,
+    library && canRestoreView && !savedView
+      ? {
+          tab,
+          album:
+            album && tab !== 'playlists' ? entityKey('album', album.id) : null,
+          group:
+            group && tab === 'groups' ? entityKey('group', group.id) : null,
+          groupFilter: groupFilter ? entityKey('group', groupFilter.id) : null,
+          playlist:
+            playlist && tab === 'playlists'
+              ? entityKey('playlist', playlist.id)
+              : null,
+          query,
+        }
+      : null,
+    scrollPanel,
+  )
   const normalized = query.normalize('NFKC').toLowerCase().trim()
   const matches = (value: string) =>
     value.normalize('NFKC').toLowerCase().includes(normalized)
@@ -562,6 +640,7 @@ export function RemoteApp({
     window.scrollTo({ top: 0 })
   }
   function openAlbum(id: number, inGroup = false) {
+    setSavedView(null)
     if (!inGroup) setTab('albums')
     setAlbumId(id)
     setPlaylistId(null)
@@ -1157,6 +1236,7 @@ export function RemoteApp({
             }
             aria-pressed={tab === item}
             onClick={() => {
+              setSavedView(null)
               setTab(item)
               setAlbumId(null)
               setPlaylistId(null)
@@ -1380,7 +1460,11 @@ export function RemoteApp({
             )}
             {!renderManagement && ownershipPanel}
             <div className="remote-workspace">
-              <main className="remote-library">
+              <main
+                className="remote-library"
+                onClickCapture={() => savedView && setSavedView(null)}
+                onInputCapture={() => savedView && setSavedView(null)}
+              >
                 {!renderSidebar && navigation}
                 {collections && (tab === 'groups' || tab === 'playlists') && (
                   <>
