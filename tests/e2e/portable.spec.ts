@@ -2284,8 +2284,12 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
         name: '曲名のクリックは選択だけ',
         exact: true,
       })
+    const protectTrackStart = () =>
+      settings.getByRole('switch', { name: '曲の頭切れを防ぐ', exact: true })
     await expect(selectOnly()).not.toBeChecked()
+    await expect(protectTrackStart()).toBeChecked()
     await selectOnly().check()
+    await protectTrackStart().uncheck()
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
@@ -2395,7 +2399,9 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     ).toBe(0)
     settings = await localSettings(page)
     await expect(selectOnly()).toBeChecked()
+    await expect(protectTrackStart()).not.toBeChecked()
     await selectOnly().uncheck()
+    await protectTrackStart().check()
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
@@ -2404,6 +2410,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     expect(await paused(page)).toBe(true)
     settings = await localSettings(page)
     await expect(selectOnly()).not.toBeChecked()
+    await expect(protectTrackStart()).toBeChecked()
     await settings
       .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
@@ -3160,6 +3167,9 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .getByRole('button', { name: '再生設定', exact: true })
       .click()
     const settings = page.getByRole('dialog', { name: '再生設定', exact: true })
+    await expect(
+      settings.getByRole('switch', { name: '曲の頭切れを防ぐ', exact: true }),
+    ).toHaveCount(0)
     await settings
       .getByRole('spinbutton', { name: 'フェードアウトまでの再生時間（秒）' })
       .fill('180')

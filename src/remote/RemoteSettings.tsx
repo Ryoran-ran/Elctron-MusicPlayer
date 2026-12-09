@@ -6,6 +6,7 @@ import {
   MousePointer2,
   AudioLines,
   RotateCcw,
+  ShieldCheck,
 } from 'lucide-react'
 import { remoteSettingsSchema, type RemoteSettings } from '../../shared/remote'
 import { MAX_FADE_OUT_AFTER, MAX_PLAYBACK_DELAY } from '../../shared/playback'
@@ -19,6 +20,7 @@ export const MODE_LABELS = {
 export function RemoteSettingsDialog({
   local = false,
   settings,
+  leadInEnabled,
   disabled,
   busy,
   onSave,
@@ -26,13 +28,18 @@ export function RemoteSettingsDialog({
 }: {
   local?: boolean
   settings: RemoteSettings
+  leadInEnabled?: boolean
   disabled: boolean
   busy: boolean
-  onSave: (settings: RemoteSettings) => Promise<boolean>
+  onSave: (
+    settings: RemoteSettings,
+    leadInEnabled?: boolean,
+  ) => Promise<boolean>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState(settings)
+  const [leadIn, setLeadIn] = useState(leadInEnabled)
   const [initial, setInitial] = useState(String(settings.startDelay))
   const [gap, setGap] = useState(String(settings.trackGap))
   const [fadeAfter, setFadeAfter] = useState(String(settings.fadeOutAfter))
@@ -71,7 +78,7 @@ export function RemoteSettingsDialog({
             return
           }
           setError(null)
-          if (await onSave(parsed.data)) onClose()
+          if (await onSave(parsed.data, leadIn)) onClose()
           else
             setError(
               local
@@ -239,6 +246,26 @@ export function RemoteSettingsDialog({
                 終了後は再生モードに従います。一時停止・開始待ちは除外。変更は次の再生から、オフはすぐ解除します。
               </p>
             </section>
+            {leadIn !== undefined && (
+              <section>
+                <label className="remote-setting-heading">
+                  <span>
+                    <ShieldCheck size={19} />
+                    曲の頭切れを防ぐ
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={leadIn}
+                    disabled={disabled || busy}
+                    onChange={(event) => setLeadIn(event.target.checked)}
+                  />
+                </label>
+                <p>
+                  オフにすると、iPhoneなどで曲の頭切れを防ぐための変換を省きます。次に曲を読み込むときに反映します。
+                </p>
+              </section>
+            )}
           </div>
           <p className="remote-settings-note">
             {local ? 'この端末だけの設定です。' : 'PCと共通の設定です。'}

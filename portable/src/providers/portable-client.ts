@@ -1,5 +1,9 @@
 import type { LibraryViewEntity } from '../../../src/features/library/view-state'
-import type { RemoteCommand, RemoteLibrary } from '../../../shared/remote'
+import type {
+  RemoteCommand,
+  RemoteLibrary,
+  RemoteSettings,
+} from '../../../shared/remote'
 import type {
   AlbumSaveStatus,
   MusicClient,
@@ -426,6 +430,14 @@ export class PortableClient implements MusicClient {
     if (source.startsWith('blob:'))
       return (await fetch(source, { signal })).blob()
     return this.remote.loadCover(source, signal)
+  }
+  async saveLocalPlaybackSettings(
+    settings: RemoteSettings,
+    leadInEnabled: boolean,
+  ) {
+    if (this.target !== 'local')
+      throw new Error('「端末で再生」に切り替えて設定してください。')
+    await this.local.saveLocalPlaybackSettings(settings, leadInEnabled)
   }
   async command(command: RemoteCommand, expectedControlId?: string | null) {
     if (this.target === 'remote') {

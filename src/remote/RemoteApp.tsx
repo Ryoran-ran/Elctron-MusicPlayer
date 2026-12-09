@@ -257,6 +257,7 @@ export function RemoteApp({
   const [library, setLibrary] = useState<RemoteLibrary | null>(null)
   const [player, setPlayer] = useState<RemotePlayback | null>(null)
   const [loadingTrack, setLoadingTrack] = useState(false)
+  const [leadInEnabled, setLeadInEnabled] = useState<boolean>()
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [session, setSession] = useState<RemoteSession | null>(null)
@@ -318,6 +319,7 @@ export function RemoteApp({
         setLibrary(snapshot.library)
         setPlayer(snapshot.player)
         setLoadingTrack(!!snapshot.loadingTrack)
+        setLeadInEnabled(snapshot.leadInEnabled)
         setSession(snapshot.session)
         if (!snapshot.connected || client.target === 'local')
           setOwnershipAction(null)
@@ -528,7 +530,7 @@ export function RemoteApp({
       setPending(false)
     }
   }
-  async function command(command: RemoteCommand) {
+  async function command(command: RemoteCommand, leadIn?: boolean) {
     if (
       pendingRef.current ||
       phase !== 'connected' ||
@@ -549,7 +551,14 @@ export function RemoteApp({
     }
     setError(null)
     try {
-      await api('/api/command', command, session.controlId)
+      if (
+        local &&
+        command.type === 'settings' &&
+        leadIn !== undefined &&
+        client?.saveLocalPlaybackSettings
+      )
+        await client.saveLocalPlaybackSettings(command.value, leadIn)
+      else await api('/api/command', command, session.controlId)
       if (command.type === 'settings')
         setPlayer((current) =>
           current
@@ -2358,9 +2367,12 @@ export function RemoteApp({
             <RemoteSettingsDialog
               local={local}
               settings={player.settings}
+              leadInEnabled={local ? leadInEnabled : undefined}
               disabled={disabled}
               busy={pending}
-              onSave={(value) => command({ type: 'settings', value })}
+              onSave={(value, leadIn) =>
+                command({ type: 'settings', value }, leadIn)
+              }
               onClose={() => setSettingsFor(null)}
             />
           )}
