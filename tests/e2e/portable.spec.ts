@@ -492,11 +492,28 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(
       settings.getByRole('button', { name: '使用履歴', exact: true }),
     ).toBeEnabled()
-    await pc.screenshot({ path: '.test-data/desktop-settings.png' })
     const open = settings.getByRole('button', {
       name: 'テスト画面を開く',
       exact: true,
     })
+    await expect(
+      settings.getByRole('switch', { name: 'タグを優先', exact: true }),
+    ).toBeInViewport({ ratio: 1 })
+    await expect(
+      settings.getByRole('switch', {
+        name: 'その他のタグ候補を表示',
+        exact: true,
+      }),
+    ).toBeInViewport({ ratio: 1 })
+    await expect(open).toBeInViewport({ ratio: 1 })
+    await expect
+      .poll(() =>
+        settings
+          .locator('.settings-body')
+          .evaluate((body) => body.scrollWidth <= body.clientWidth),
+      )
+      .toBe(true)
+    await pc.screenshot({ path: '.test-data/desktop-settings.png' })
     const profilePath = await app.evaluate(({ app }) => app.getPath('userData'))
     const port =
       49152 +
