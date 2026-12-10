@@ -1,3 +1,5 @@
+import { readAudioDuration } from '../audio-duration'
+
 // WebKit can drop the first decoded samples at MediaElementAudioSourceNode.
 // Put the silence in the playback asset so it passes through the same decoder.
 const LEAD_IN_SECONDS = 0.1
@@ -61,36 +63,6 @@ async function padWave(blob: Blob): Promise<PlaybackLeadIn | null> {
   return null
 }
 
-async function readDuration(blob: Blob, signal: AbortSignal) {
-  const audio = new Audio()
-  const url = URL.createObjectURL(blob)
-  let cancel = () => {}
-  try {
-    signal.throwIfAborted()
-    return await new Promise<number>((resolve) => {
-      const finish = (duration: number) => {
-        clearTimeout(timer)
-        resolve(duration)
-      }
-      cancel = () => finish(NaN)
-      const timer = setTimeout(() => finish(NaN), 2000)
-      signal.addEventListener('abort', cancel, { once: true })
-      audio.preload = 'metadata'
-      audio.onloadedmetadata = () => finish(audio.duration)
-      audio.onerror = () => finish(NaN)
-      audio.src = url
-      audio.load()
-    })
-  } finally {
-    signal.removeEventListener('abort', cancel)
-    audio.onloadedmetadata = null
-    audio.onerror = null
-    audio.removeAttribute('src')
-    audio.load()
-    URL.revokeObjectURL(url)
-  }
-}
-
 export async function preparePlaybackLeadIn(
   blob: Blob,
   signal: AbortSignal,
@@ -106,12 +78,8 @@ export async function preparePlaybackLeadIn(
       blob.size > MAX_COMPRESSED_BYTES
     )
       return null
-    const duration = await readDuration(blob, signal)
-    if (
-      !Number.isFinite(duration) ||
-      duration <= 0 ||
-      duration > MAX_DECODE_SECONDS
-    )
+    const duration = await readAudioDuration(blob, signal)
+    if (duration === null || duration > MAX_DECODE_SECONDS)
       return null
     const decoder = new OfflineAudioContext(1, 1, DECODE_RATE)
     const bytes = await blob.arrayBuffer()

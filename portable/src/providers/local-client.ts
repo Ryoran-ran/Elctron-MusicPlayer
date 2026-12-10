@@ -11,6 +11,7 @@ import {
   getSetting,
   listTracks,
   savedAlbumKey,
+  saveImportedDuration,
   setSetting,
   type SavedTrack,
 } from '../storage/library'
@@ -43,9 +44,14 @@ export class LocalClient implements MusicClient {
   private unsubscribe: () => void
   private initialized = false
   private reload = 0
+  private disposed = false
+  private durationAttempts = new Set<string>()
   constructor(readonly playback: LocalPlayback) {
     this.state = this.makeSnapshot()
-    this.unsubscribe = playback.subscribe(() => this.publish())
+    this.unsubscribe = playback.subscribe(() => {
+      this.publish()
+      this.rememberImportedDuration()
+    })
   }
   snapshot = () => this.state
   savedTrack(id: number) {
@@ -119,6 +125,28 @@ export class LocalClient implements MusicClient {
   private publish() {
     this.state = this.makeSnapshot()
     for (const listener of this.listeners) listener()
+  }
+  private rememberImportedDuration() {
+    const track = this.playback.track
+    if (
+      !track ||
+      track.metadata ||
+      track.duration ||
+      !this.trackId(track) ||
+      this.durationAttempts.has(track.key) ||
+      this.playback.audio.readyState < 1
+    )
+      return
+    const duration = this.playback.duration
+    if (!Number.isFinite(duration) || duration <= 0) return
+    this.durationAttempts.add(track.key)
+    void saveImportedDuration(track.key, track.hash, duration)
+      .then((changed) => {
+        if (changed && !this.disposed) return this.reconnect()
+      })
+      .catch(() => {
+        // Missing display metadata should never interrupt playback.
+      })
   }
   async reconnect() {
     if (!this.initialized) {
@@ -198,7 +226,7 @@ export class LocalClient implements MusicClient {
         artist: track.metadata?.track.artist ?? '',
         memo: track.metadata?.track.memo,
         trackNumber: track.metadata?.track.trackNumber ?? track.trackNumber,
-        duration: track.metadata?.track.duration ?? null,
+        duration: track.metadata?.track.duration ?? track.duration ?? null,
         missing: false,
         tags: track.metadata?.track.tags ?? [],
         ...track.edits,
@@ -328,6 +356,7 @@ export class LocalClient implements MusicClient {
     return session
   }
   dispose() {
+    this.disposed = true
     this.reload++
     this.unsubscribe()
     for (const url of this.covers) URL.revokeObjectURL(url)

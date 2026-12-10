@@ -1067,6 +1067,7 @@ export function RemoteApp({
               </span>
             )}
         </button>
+        <span className="remote-duration">{time(item.track.duration)}</span>
         {indicator && (
           <span
             className="remote-track-source"
@@ -1079,7 +1080,6 @@ export function RemoteApp({
             <indicator.Icon size={18} aria-hidden="true" />
           </span>
         )}
-        <span className="remote-duration">{time(item.track.duration)}</span>
         {!sharedLibrary && (
           <button
             className="remote-icon remote-row-play"

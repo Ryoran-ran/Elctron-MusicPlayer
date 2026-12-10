@@ -12,11 +12,13 @@ export function PortableDrawer({
   children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = dialog.current!
     const overflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     element.showModal()
+    heading.current?.focus({ preventScroll: true })
     return () => {
       element.close()
       document.body.style.overflow = overflow
@@ -45,13 +47,12 @@ export function PortableDrawer({
           onClose()
       }}
     >
-      <div className="portable-drawer-heading">
+      <div ref={heading} className="portable-drawer-heading" tabIndex={-1}>
         <h2 id="portable-menu-title">メニュー</h2>
         <button
           className="remote-icon"
           aria-label="メニューを閉じる"
           onClick={onClose}
-          autoFocus
         >
           <X size={21} />
         </button>

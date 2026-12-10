@@ -600,9 +600,12 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
         .getByRole('button', { name: 'タグ', exact: true }),
     ).toHaveCount(0)
     await expect(song.locator('strong')).toHaveText('ワルツ')
-    await expect(song.locator('.track-tag-name')).toHaveText('01 ワルツ')
-    await expect(song.locator('.track-other-tag:visible')).toHaveText(
-      'サンプル',
+    const originalTitle = song.locator('.track-tag-name')
+    const visibleTag = song.locator('.track-other-tag:visible')
+    await expect(originalTitle).toHaveText('01 ワルツ')
+    await expect(visibleTag).toHaveText('サンプル')
+    expect((await visibleTag.boundingBox())!.y).toBeGreaterThan(
+      (await originalTitle.boundingBox())!.y,
     )
     await song.evaluate((button) =>
       button.style.setProperty('max-width', '130px'),
@@ -616,6 +619,10 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(duration).toBeVisible()
     await expect(duration).toHaveText('0:30')
     await expect(duration).toHaveCSS('font-size', '16px')
+    const sourceIcon = song.locator('..').locator('.remote-track-source')
+    expect((await duration.boundingBox())!.x).toBeLessThan(
+      (await sourceIcon.boundingBox())!.x,
+    )
     await (
       await trackMenu(preview, '01 ワルツ')
     )
@@ -1675,6 +1682,10 @@ test('Portable imports folders and manages directly imported albums offline', as
     await trackEditor.getByLabel('曲名').fill('Waltz Edited')
     await trackEditor.getByRole('button', { name: '保存する' }).click()
     await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
+    const waltzTime = trackTitle(page, 'Waltz Edited').locator(
+      '.remote-track-time',
+    )
+    await expect(waltzTime).toHaveText('0:30')
     await (
       await menu(page)
     )
@@ -1687,7 +1698,29 @@ test('Portable imports folders and manages directly imported albums offline', as
     await otherSuggestions.click()
     await expect(otherSuggestions).not.toBeChecked()
     await display.getByRole('button', { name: 'ライブラリに戻る' }).click()
+    // Match a song imported by a version that did not store duration.
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('dance-portable', 1)
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('tracks', 'readwrite')
+        const store = tx.objectStore('tracks')
+        const request = store.getAll()
+        request.onsuccess = () => {
+          const track = request.result.find((track) => track.title === 'Waltz')
+          delete track.duration
+          store.put(track)
+        }
+        tx.oncomplete = () => resolve()
+        tx.onabort = () => reject(tx.error)
+      })
+      db.close()
+    })
     await page.reload()
+    await expect(waltzTime).toHaveText('—')
     await (
       await trackMenu(page, 'Waltz Edited')
     )
@@ -1735,6 +1768,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     await expect(trackTitle(page, 'Samba')).toBeVisible()
     await trackTitle(page, 'Waltz Edited').click()
     await expect.poll(() => paused(page)).toBe(false)
+    await expect(waltzTime).toHaveText('0:30')
     await (
       await trackMenu(page, 'Waltz Edited')
     )
@@ -1762,6 +1796,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     await trash.getByRole('button', { name: 'Waltz Editedを復元' }).click()
     await trash.getByRole('button', { name: '閉じる', exact: true }).click()
     await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
+    await expect(waltzTime).toHaveText('0:30')
     await (
       await trackMenu(page, 'Samba')
     )
@@ -2081,7 +2116,13 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
         await expect(network).toHaveAccessibleDescription('PC未接続')
         await network.click()
         const settings = connectionScreen(page)
-        await expect(settings).toBeVisible()
+        const header = settings.locator('.portable-page-header')
+        await expect(header).toBeFocused()
+        await expect(header).toHaveCSS('outline-style', 'none')
+        await page.keyboard.press('Tab')
+        const back = settings.getByRole('button', { name: 'ライブラリに戻る' })
+        await expect(back).toBeFocused()
+        await expect(back).toHaveCSS('outline-style', 'solid')
         await expect(
           settings.getByRole('button', { name: 'PCへ再接続', exact: true }),
         ).toBeDisabled()
@@ -2115,7 +2156,16 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       await drawer
         .getByRole('button', { name: '保存管理', exact: true })
         .scrollIntoViewIfNeeded()
+      const heading = drawer.locator('.portable-drawer-heading')
+      await expect(heading).toBeFocused()
+      await expect(heading).toHaveCSS('outline-style', 'none')
       await page.screenshot({ path: `.test-data/portable-drawer-${width}.png` })
+      if (width === 320) {
+        await page.keyboard.press('Tab')
+        const close = drawer.getByRole('button', { name: 'メニューを閉じる' })
+        await expect(close).toBeFocused()
+        await expect(close).toHaveCSS('outline-style', 'solid')
+      }
       await page.keyboard.press('Escape')
       await expect(drawer).not.toBeVisible()
       await expect(
@@ -2293,7 +2343,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       await expect(screen).toBeVisible()
       await expect(page.locator('.portable-drawer')).toHaveCount(0)
       const back = screen.getByRole('button', { name: 'ライブラリに戻る' })
-      await expect(back).toBeFocused()
+      await expect(screen.locator('.portable-page-header')).toBeFocused()
       expect(await paused(page)).toBe(false)
       await back.click()
       await expect(
@@ -5321,9 +5371,7 @@ test('local diagnostics mark incidents without interrupting playback and export 
       })
       await expect(screen).toBeVisible()
       await expect(drawer).not.toBeVisible()
-      await expect(
-        screen.getByRole('button', { name: 'ライブラリに戻る', exact: true }),
-      ).toBeFocused()
+      await expect(screen.locator('.portable-page-header')).toBeFocused()
       return screen
     }
     await importMusic(page)

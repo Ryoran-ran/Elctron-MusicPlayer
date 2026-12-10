@@ -115,54 +115,61 @@ export function TrackEditor({
     >
       <form onSubmit={(event) => void submit(event)}>
         <div className="editor-form-fields">
-          <p className="editor-description">
-            曲名や曲順、レッスン用のメモを変更できます。
-          </p>
-          <fieldset disabled={saving}>
-            <label htmlFor={`${id}-title`}>
-              曲名 <span className="field-required">必須</span>
-            </label>
-            <input
-              id={`${id}-title`}
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              required
-              maxLength={200}
-              autoComplete="off"
-            />
-            <label htmlFor={`${id}-artist`}>アーティスト名</label>
-            <input
-              id={`${id}-artist`}
-              value={artist}
-              onChange={(event) => setArtist(event.target.value)}
-              maxLength={200}
-              autoComplete="off"
-            />
-            <label htmlFor={`${id}-number`}>トラック番号（曲順）</label>
-            <input
-              id={`${id}-number`}
-              type="number"
-              min="0"
-              max="9999"
-              step="1"
-              value={number}
-              onChange={(event) => setNumber(event.target.value)}
-              required
-            />
+          <fieldset className="track-editor-fields" disabled={saving}>
+            <div className="track-editor-info">
+              <div className="track-editor-field track-editor-title">
+                <label htmlFor={`${id}-title`}>
+                  曲名 <span className="field-required">必須</span>
+                </label>
+                <input
+                  id={`${id}-title`}
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  required
+                  maxLength={200}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="track-editor-field">
+                <label htmlFor={`${id}-artist`}>アーティスト名</label>
+                <input
+                  id={`${id}-artist`}
+                  value={artist}
+                  onChange={(event) => setArtist(event.target.value)}
+                  maxLength={200}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="track-editor-field">
+                <label htmlFor={`${id}-number`}>曲順</label>
+                <input
+                  id={`${id}-number`}
+                  type="number"
+                  min="0"
+                  max="9999"
+                  step="1"
+                  value={number}
+                  onChange={(event) => setNumber(event.target.value)}
+                  required
+                />
+              </div>
+            </div>
             <TagInput
               value={tags}
               onChange={setTags}
               suggestions={tagSuggestions}
               showOtherSuggestions={showOtherTagSuggestions}
             />
-            <label htmlFor={`${id}-memo`}>メモ</label>
-            <textarea
-              id={`${id}-memo`}
-              value={memo}
-              onChange={(event) => setMemo(event.target.value)}
-              rows={4}
-              maxLength={5000}
-            />
+            <div className="track-editor-field">
+              <label htmlFor={`${id}-memo`}>メモ</label>
+              <textarea
+                id={`${id}-memo`}
+                value={memo}
+                onChange={(event) => setMemo(event.target.value)}
+                rows={2}
+                maxLength={5000}
+              />
+            </div>
           </fieldset>
         </div>
         <EditorSaveFooter

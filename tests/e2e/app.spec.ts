@@ -4252,7 +4252,7 @@ test('track management edits, adds, restores and permanently deletes managed aud
     await editor
       .getByLabel('アーティスト名', { exact: true })
       .fill('Dance Band')
-    await editor.getByLabel('トラック番号（曲順）', { exact: true }).fill('0')
+    await editor.getByLabel('曲順', { exact: true }).fill('0')
     await editor
       .getByLabel('メモ', { exact: true })
       .fill('初級クラス\nゆっくり練習')

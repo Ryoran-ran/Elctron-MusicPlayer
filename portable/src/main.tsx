@@ -1414,47 +1414,65 @@ function App() {
                 onClose={closePage}
                 returnFocusRef={pageReturnFocus}
               >
-                <section className="portable-panel portable-track-display">
-                  <h2>曲一覧の表示</h2>
-                  <div
-                    className="remote-album-filter"
-                    role="group"
-                    aria-label="曲一覧の表示"
-                  >
-                    {([false, true] as const).map((value) => (
-                      <button
-                        key={String(value)}
-                        type="button"
-                        aria-pressed={effectiveTagPriority === value}
-                        disabled={
-                          busy ||
-                          !initialized ||
-                          sharedTagPriority !== undefined
-                        }
-                        onClick={() =>
-                          void action(async () => {
-                            if (value === tagPriority) return
-                            await setSetting('tagPriority', value)
-                            setTagPriority(value)
-                          })
-                        }
-                      >
-                        {value ? 'タグを優先' : '曲名を優先'}
-                      </button>
-                    ))}
-                  </div>
-                  <p>
-                    {sharedTagPriority === undefined
-                      ? 'ダンス種目の下に曲名を表示し、再生時間を大きく表示します。'
-                      : '接続中のPCの表示設定を使用しています。'}
-                  </p>
-                </section>
-                <section className="portable-panel">
-                  <h2>タグ入力</h2>
-                  <label className="portable-tag-suggestion-toggle">
+                <div className="portable-display-settings">
+                  <section className="portable-track-display">
+                    <h2 id="portable-track-display-title">曲一覧の表示</h2>
+                    <div
+                      className="remote-album-filter"
+                      role="group"
+                      aria-labelledby="portable-track-display-title"
+                      aria-describedby={
+                        sharedTagPriority === undefined
+                          ? 'portable-track-display-description'
+                          : 'portable-track-display-description portable-track-display-source'
+                      }
+                    >
+                      {([false, true] as const).map((value) => (
+                        <button
+                          key={String(value)}
+                          type="button"
+                          aria-pressed={effectiveTagPriority === value}
+                          disabled={
+                            busy ||
+                            !initialized ||
+                            sharedTagPriority !== undefined
+                          }
+                          onClick={() =>
+                            void action(async () => {
+                              if (value === tagPriority) return
+                              await setSetting('tagPriority', value)
+                              setTagPriority(value)
+                            })
+                          }
+                        >
+                          {value ? 'タグを優先' : '曲名を優先'}
+                        </button>
+                      ))}
+                    </div>
+                    <p id="portable-track-display-description">
+                      タグ優先では、ダンス種目の下に曲名を表示し、再生時間を強調します。
+                    </p>
+                    {sharedTagPriority !== undefined && (
+                      <p id="portable-track-display-source">
+                        <LockKeyhole size={13} aria-hidden="true" />
+                        接続中のPCの表示設定を使用しています。
+                      </p>
+                    )}
+                  </section>
+                  <label className="remote-setting-heading portable-tag-suggestion-toggle">
+                    <span>
+                      <strong id="portable-tag-suggestion-label">
+                        その他のタグ候補を表示
+                      </strong>
+                      <small id="portable-tag-suggestion-description">
+                        曲・アルバムの編集画面に候補ボタンを表示します。
+                      </small>
+                    </span>
                     <input
                       type="checkbox"
                       role="switch"
+                      aria-labelledby="portable-tag-suggestion-label"
+                      aria-describedby="portable-tag-suggestion-description"
                       checked={showOtherTagSuggestions}
                       disabled={busy || !initialized}
                       onChange={(event) => {
@@ -1465,9 +1483,8 @@ function App() {
                         })
                       }}
                     />
-                    その他のタグ候補を表示
                   </label>
-                </section>
+                </div>
                 <ToastViewport store={toasts} />
               </PortablePage>
             )
@@ -1549,80 +1566,97 @@ function App() {
                 returnFocusRef={desktop ? managementButton : menuButton}
               >
                 <section
-                  className="portable-menu-connection"
+                  className="portable-menu-section portable-menu-connection"
                   aria-label="接続と端末情報"
                 >
                   <h3>接続・端末情報</h3>
                   {connectionInfo}
-                  {reconnectButton}
+                  <div className="portable-menu-connection-actions">
+                    <button
+                      onClick={(event) =>
+                        openPage('connection', event.currentTarget)
+                      }
+                    >
+                      <Wifi size={17} />
+                      PC接続・登録
+                    </button>
+                    {reconnectButton}
+                  </div>
                 </section>
-                <section className="portable-menu-actions" aria-label="設定">
-                  <h3>設定</h3>
-                  <button
-                    onClick={(event) =>
-                      openPage('display', event.currentTarget)
-                    }
-                  >
-                    <Settings2 size={18} />
-                    表示設定
-                    <ChevronRight className="portable-menu-arrow" size={17} />
-                  </button>
-                  <button
-                    onClick={(event) =>
-                      openPage('connection', event.currentTarget)
-                    }
-                  >
-                    <Wifi size={18} />
-                    PC接続・登録
-                    <ChevronRight className="portable-menu-arrow" size={17} />
-                  </button>
-                  <button
-                    onClick={(event) => openPage('import', event.currentTarget)}
-                  >
-                    <Download size={18} />
-                    音源を取り込む
-                    <ChevronRight className="portable-menu-arrow" size={17} />
-                  </button>
-                  <button
-                    onClick={(event) =>
-                      openPage('storage', event.currentTarget)
-                    }
-                  >
-                    <HardDrive size={18} />
-                    保存管理
-                    <ChevronRight className="portable-menu-arrow" size={17} />
-                  </button>
-
-                  <button
-                    aria-label="再生設定"
-                    disabled={controls.settingsDisabled}
-                    onClick={() => {
-                      closeMenu()
-                      controls.openSettings()
-                    }}
-                  >
-                    <SlidersHorizontal size={18} />
-                    再生設定
-                  </button>
-                  {mode === 'local' && (
-                    <p>端末再生の設定は、この端末に保存されます。</p>
-                  )}
-                  <button
-                    aria-label="ページを再読み込み"
-                    onClick={() => window.location.reload()}
-                  >
-                    <RotateCw size={18} />
-                    ページを再読み込み
-                  </button>
-                  <button
-                    onClick={(event) =>
-                      openPage('diagnostics', event.currentTarget)
-                    }
-                  >
-                    <Activity size={18} />
-                    再生の診断
-                    <ChevronRight className="portable-menu-arrow" size={17} />
-                  </button>
+                <section
+                  className="portable-menu-section"
+                  aria-labelledby="portable-menu-playback"
+                >
+                  <h3 id="portable-menu-playback">再生・表示</h3>
+                  <div className="portable-menu-list">
+                    <button
+                      disabled={controls.settingsDisabled}
+                      onClick={() => {
+                        closeMenu()
+                        controls.openSettings()
+                      }}
+                    >
+                      <SlidersHorizontal size={18} />
+                      再生設定
+                      <ChevronRight className="portable-menu-arrow" size={17} />
+                    </button>
+                    <button
+                      onClick={(event) =>
+                        openPage('display', event.currentTarget)
+                      }
+                    >
+                      <Settings2 size={18} />
+                      表示設定
+                      <ChevronRight className="portable-menu-arrow" size={17} />
+                    </button>
+                  </div>
+                </section>
+                <section
+                  className="portable-menu-section"
+                  aria-labelledby="portable-menu-library"
+                >
+                  <h3 id="portable-menu-library">音源管理</h3>
+                  <div className="portable-menu-list">
+                    <button
+                      onClick={(event) =>
+                        openPage('import', event.currentTarget)
+                      }
+                    >
+                      <Download size={18} />
+                      音源を取り込む
+                      <ChevronRight className="portable-menu-arrow" size={17} />
+                    </button>
+                    <button
+                      onClick={(event) =>
+                        openPage('storage', event.currentTarget)
+                      }
+                    >
+                      <HardDrive size={18} />
+                      保存管理
+                      <ChevronRight className="portable-menu-arrow" size={17} />
+                    </button>
+                  </div>
+                </section>
+                <section
+                  className="portable-menu-section"
+                  aria-labelledby="portable-menu-app"
+                >
+                  <h3 id="portable-menu-app">アプリ管理</h3>
+                  <div className="portable-menu-list">
+                    <button
+                      onClick={(event) =>
+                        openPage('diagnostics', event.currentTarget)
+                      }
+                    >
+                      <Activity size={18} />
+                      再生の診断
+                      <ChevronRight className="portable-menu-arrow" size={17} />
+                    </button>
+                    <button onClick={() => window.location.reload()}>
+                      <RotateCw size={18} />
+                      ページを再読み込み
+                    </button>
+                  </div>
                 </section>
                 <footer className="portable-menu-footer">
                   <p role="status">
