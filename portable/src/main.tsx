@@ -144,6 +144,7 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   const [tagPriority, setTagPriority] = useState(false)
+  const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   useEffect(() => {
     const media = matchMedia('(min-width: 1100px)')
     const resize = () => setDesktop(media.matches)
@@ -481,11 +482,15 @@ function App() {
       const savedSidebar = await getSetting<boolean>('sidebarOpen')
       const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
       const savedTagPriority = await getSetting<boolean>('tagPriority')
+      const savedOtherTagSuggestions = await getSetting<boolean>(
+        'showOtherTagSuggestions',
+      )
       if (!active) return
       if (typeof savedSidebar === 'boolean') setSidebarOpen(savedSidebar)
       if (typeof savedAlbumFilter === 'boolean')
         setSavedAlbumsOnly(savedAlbumFilter)
       setTagPriority(savedTagPriority === true)
+      setShowOtherTagSuggestions(savedOtherTagSuggestions !== false)
       if (previous === 'remote' || (!previous && launch.connection)) {
         client.setTarget('remote')
         setMode('remote')
@@ -1440,9 +1445,28 @@ function App() {
                   </div>
                   <p>
                     {sharedTagPriority === undefined
-                      ? 'タグの下に曲名を表示し、再生時間を大きく表示します。'
+                      ? 'ダンス種目の下に曲名を表示し、再生時間を大きく表示します。'
                       : '接続中のPCの表示設定を使用しています。'}
                   </p>
+                </section>
+                <section className="portable-panel">
+                  <h2>タグ入力</h2>
+                  <label className="portable-tag-suggestion-toggle">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={showOtherTagSuggestions}
+                      disabled={busy || !initialized}
+                      onChange={(event) => {
+                        const enabled = event.target.checked
+                        void action(async () => {
+                          await setSetting('showOtherTagSuggestions', enabled)
+                          setShowOtherTagSuggestions(enabled)
+                        })
+                      }}
+                    />
+                    その他のタグ候補を表示
+                  </label>
                 </section>
                 <ToastViewport store={toasts} />
               </PortablePage>
@@ -1661,6 +1685,7 @@ function App() {
           editor={libraryEditor}
           client={client}
           busy={busy}
+          showOtherTagSuggestions={showOtherTagSuggestions}
           run={saveLibrary}
           onClose={() => setLibraryEditor(null)}
           onComplete={(notice) => {

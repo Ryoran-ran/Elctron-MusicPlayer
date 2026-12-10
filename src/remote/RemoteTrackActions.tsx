@@ -2,7 +2,14 @@ import {
   useRemoteActionMenu,
   type RemoteLibraryAction,
 } from './useRemoteActionMenu'
-import { MoreHorizontal, ListPlus, Flag, Download, Trash2 } from 'lucide-react'
+import {
+  MoreHorizontal,
+  ListPlus,
+  Flag,
+  Download,
+  Trash2,
+  Tag,
+} from 'lucide-react'
 export function RemoteTrackActions({
   title,
   sourceLabel,
@@ -11,6 +18,7 @@ export function RemoteTrackActions({
   onReserve,
   storage,
   playlist,
+  onShowOtherTags,
   actions = [],
 }: {
   title: string
@@ -27,6 +35,7 @@ export function RemoteTrackActions({
     disabled: boolean
     onSelect: (trigger: HTMLElement) => void
   }
+  onShowOtherTags?: () => void
   actions?: RemoteLibraryAction[]
 }) {
   const details = useRemoteActionMenu()
@@ -35,6 +44,7 @@ export function RemoteTrackActions({
     !storage &&
     !sourceLabel &&
     !playlist &&
+    !onShowOtherTags &&
     !actions.length
   return (
     <details ref={details} className="remote-track-actions">
@@ -67,6 +77,21 @@ export function RemoteTrackActions({
           </button>
         ))}
         {!!actions.length && <hr />}
+        {onShowOtherTags && (
+          <button
+            type="button"
+            onClick={() => {
+              const menu = details.current
+              if (!menu) return
+              menu.open = false
+              menu.querySelector('summary')?.focus({ preventScroll: true })
+              onShowOtherTags()
+            }}
+          >
+            <Tag size={18} />
+            その他のタグ
+          </button>
+        )}
         {storage && (
           <>
             <button

@@ -10,19 +10,21 @@ import { LoaderCircle, RotateCcw, X } from 'lucide-react'
 import type { Track, TrackDetails } from '../../shared/types'
 import { trackDetailsSchema } from '../../shared/validation'
 import { errorMessage } from '../utils/errors'
-import { TagInput } from './Tags'
-import { splitTags } from '../../shared/tags'
+import { createTagDraft, TagInput, tagDraftValues } from './Tags'
+import { EditorSaveFooter } from './EditorSaveFooter'
 
 function TrackDialog({
   title,
   busy,
   onClose,
   children,
+  fixedFooter = false,
 }: {
   title: string
   busy: boolean
   onClose: () => void
   children: ReactNode
+  fixedFooter?: boolean
 }) {
   const reference = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -34,7 +36,7 @@ function TrackDialog({
   return (
     <dialog
       ref={reference}
-      className="album-editor track-dialog"
+      className={`album-editor track-dialog${fixedFooter ? ' editor-with-footer' : ''}`}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault()
@@ -63,18 +65,20 @@ export function TrackEditor({
   onSave,
   onClose,
   tagSuggestions,
+  showOtherTagSuggestions,
 }: {
   track: Pick<Track, 'title' | 'artist' | 'trackNumber' | 'memo' | 'tags'>
   onSave: (details: TrackDetails) => Promise<void>
   onClose: () => void
   tagSuggestions: string[]
+  showOtherTagSuggestions: boolean
 }) {
   const id = useId()
   const [title, setTitle] = useState(track.title)
   const [artist, setArtist] = useState(track.artist)
   const [number, setNumber] = useState(String(track.trackNumber))
   const [memo, setMemo] = useState(track.memo)
-  const [tags, setTags] = useState(track.tags.join(', '))
+  const [tags, setTags] = useState(() => createTagDraft(track.tags))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -85,7 +89,7 @@ export function TrackEditor({
       artist,
       trackNumber: Number(number),
       memo,
-      tags: splitTags(tags),
+      tags: tagDraftValues(tags),
     })
     if (!result.success) {
       setError(result.error.issues[0].message)
@@ -103,79 +107,70 @@ export function TrackEditor({
     }
   }
   return (
-    <TrackDialog title="曲の情報を編集" busy={saving} onClose={onClose}>
-      <p className="editor-description">
-        曲名や曲順、レッスン用のメモを変更できます。
-      </p>
-      {error && (
-        <div className="notice" role="alert">
-          {error}
-        </div>
-      )}
+    <TrackDialog
+      title="曲の情報を編集"
+      busy={saving}
+      onClose={onClose}
+      fixedFooter
+    >
       <form onSubmit={(event) => void submit(event)}>
-        <fieldset disabled={saving}>
-          <label htmlFor={`${id}-title`}>
-            曲名 <span className="field-required">必須</span>
-          </label>
-          <input
-            id={`${id}-title`}
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            required
-            maxLength={200}
-            autoComplete="off"
-          />
-          <label htmlFor={`${id}-artist`}>アーティスト名</label>
-          <input
-            id={`${id}-artist`}
-            value={artist}
-            onChange={(event) => setArtist(event.target.value)}
-            maxLength={200}
-            autoComplete="off"
-          />
-          <label htmlFor={`${id}-number`}>トラック番号（曲順）</label>
-          <input
-            id={`${id}-number`}
-            type="number"
-            min="0"
-            max="9999"
-            step="1"
-            value={number}
-            onChange={(event) => setNumber(event.target.value)}
-            required
-          />
-          <TagInput
-            value={tags}
-            onChange={setTags}
-            suggestions={tagSuggestions}
-          />
-          <label htmlFor={`${id}-memo`}>メモ</label>
-          <textarea
-            id={`${id}-memo`}
-            value={memo}
-            onChange={(event) => setMemo(event.target.value)}
-            rows={4}
-            maxLength={5000}
-          />
-        </fieldset>
-        <div className="editor-actions">
-          <button
-            type="button"
-            className="button secondary"
-            disabled={saving}
-            onClick={onClose}
-          >
-            キャンセル
-          </button>
-          <button
-            type="submit"
-            className="button primary"
-            disabled={saving || !title.trim() || !number.trim()}
-          >
-            {saving && <LoaderCircle size={16} className="spin" />}
-            {saving ? '保存中…' : '保存する'}
-          </button>
+        <div className="editor-form-fields">
+          <p className="editor-description">
+            曲名や曲順、レッスン用のメモを変更できます。
+          </p>
+          <fieldset disabled={saving}>
+            <label htmlFor={`${id}-title`}>
+              曲名 <span className="field-required">必須</span>
+            </label>
+            <input
+              id={`${id}-title`}
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              required
+              maxLength={200}
+              autoComplete="off"
+            />
+            <label htmlFor={`${id}-artist`}>アーティスト名</label>
+            <input
+              id={`${id}-artist`}
+              value={artist}
+              onChange={(event) => setArtist(event.target.value)}
+              maxLength={200}
+              autoComplete="off"
+            />
+            <label htmlFor={`${id}-number`}>トラック番号（曲順）</label>
+            <input
+              id={`${id}-number`}
+              type="number"
+              min="0"
+              max="9999"
+              step="1"
+              value={number}
+              onChange={(event) => setNumber(event.target.value)}
+              required
+            />
+            <TagInput
+              value={tags}
+              onChange={setTags}
+              suggestions={tagSuggestions}
+              showOtherSuggestions={showOtherTagSuggestions}
+            />
+            <label htmlFor={`${id}-memo`}>メモ</label>
+            <textarea
+              id={`${id}-memo`}
+              value={memo}
+              onChange={(event) => setMemo(event.target.value)}
+              rows={4}
+              maxLength={5000}
+            />
+          </fieldset>
         </div>
+        <EditorSaveFooter
+          error={error}
+          saving={saving}
+          saveDisabled={!title.trim() || !number.trim()}
+          onCancel={onClose}
+        />
       </form>
     </TrackDialog>
   )

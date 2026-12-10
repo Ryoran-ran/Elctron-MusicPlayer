@@ -74,6 +74,7 @@ export interface Preferences extends PlaybackSettings {
   speed: number
   playbackMode: PlaybackMode
   tagPriority: boolean
+  showOtherTagSuggestions: boolean
   width: number
   height: number
 }
@@ -166,6 +167,7 @@ export interface LibraryApi {
       Partial<PlaybackSettings>,
   ): Promise<void>
   saveTagPriority(enabled: boolean): Promise<void>
+  saveOtherTagSuggestions(enabled: boolean): Promise<void>
 }
 
 export function mediaUrl(

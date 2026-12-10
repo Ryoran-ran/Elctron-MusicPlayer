@@ -43,7 +43,11 @@ import type { ImportProgress, ImportPhase } from '../shared/import'
 import { LibraryRepository } from '../electron/main/repositories/library'
 import { openDatabase } from '../electron/main/database'
 import { nextTrackAfterEnd, PLAYBACK_MODES } from '../shared/playback'
-import { albumMatchesTags, trackMatchesTags } from '../shared/tags'
+import {
+  albumMatchesTags,
+  trackMatchesTags,
+  trackTagHeading,
+} from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
 import { coverUrl, mediaUrl } from '../shared/types'
 import { resolvePlaylist } from '../shared/playlists'
@@ -1156,6 +1160,15 @@ test('v6 playlist migration preserves queue and tags and rejects queue overflow 
   }
 })
 
+test('tag-priority headings show recognized dance styles and keep custom tags out of the heading', () => {
+  assert.equal(
+    trackTagHeading(['デモ', 'ＰＡＳＯ　ＤＯＢＬＥ', 'Waltz', 'ﾜﾙﾂ'], true),
+    'ワルツ ・ パソドブレ',
+  )
+  assert.equal(trackTagHeading(['パーティー', '初心者向け'], true), '')
+  assert.equal(trackTagHeading(['タンゴ'], false), '')
+})
+
 test('settings persist with serialized atomic writes', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-prefs-'))
   try {
@@ -1167,7 +1180,10 @@ test('settings persist with serialized atomic writes', async () => {
         speed: 80,
         playbackMode: 'continuous',
       }),
-      store.updateTagPriority(true),
+      store.updateDisplay({
+        tagPriority: true,
+        showOtherTagSuggestions: false,
+      }),
       store.updatePlayback({
         volume: 0.6,
         speed: 125,
@@ -1179,9 +1195,15 @@ test('settings persist with serialized atomic writes', async () => {
     assert.equal(reopened.values.speed, 125)
     assert.equal(reopened.values.volume, 0.6)
     assert.equal(reopened.values.playbackMode, 'repeat-album')
-    const { playbackMode: _mode, tagPriority, ...oldSettings } = reopened.values
+    const {
+      playbackMode: _mode,
+      tagPriority,
+      showOtherTagSuggestions,
+      ...oldSettings
+    } = reopened.values
     assert.equal(_mode, 'repeat-album')
     assert.equal(tagPriority, true)
+    assert.equal(showOtherTagSuggestions, false)
     await writeFile(
       path.join(root, 'preferences.json'),
       JSON.stringify(oldSettings),
@@ -1191,6 +1213,7 @@ test('settings persist with serialized atomic writes', async () => {
       ...oldSettings,
       playbackMode: 'single',
       tagPriority: false,
+      showOtherTagSuggestions: true,
     })
     const legacy = {
       ...reopened.values,

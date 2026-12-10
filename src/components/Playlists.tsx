@@ -25,9 +25,10 @@ import type { Playlist, PlaylistDetails } from '../../shared/playlists'
 import { resolvePlaylist } from '../../shared/playlists'
 import { moveQueueEntry, MAX_QUEUE_LENGTH } from '../../shared/queue'
 import { playlistDetailsSchema } from '../../shared/validation'
-import { trackTagHeading } from '../../shared/tags'
+import { danceStyle, otherTrackTags, trackTagHeading } from '../../shared/tags'
 import { errorMessage } from '../utils/errors'
 import { TrackMenu, type TrackMenuItem } from './TrackMenu'
+import { TrackTagTitle } from './TrackOtherTags'
 import { Cover } from './Cover'
 import { formatTime } from './Player'
 import { ReorderGrip, useTrackReorder } from './useTrackReorder'
@@ -337,7 +338,7 @@ export function PlaylistView({
                 <th className="number-column">#</th>
                 <th>
                   {tagPriority &&
-                  resolved.some(({ track }) => track.tags.length)
+                  resolved.some(({ track }) => track.tags.some(danceStyle))
                     ? 'タグ / 曲名'
                     : '曲名 / アルバム'}
                 </th>
@@ -385,8 +386,14 @@ export function PlaylistView({
                           )
                         }
                       >
-                        <strong>{tagHeading || entry.track.title}</strong>
-                        {tagHeading && <span>{entry.track.title}</span>}
+                        {tagHeading && <strong>{tagHeading}</strong>}
+                        <TrackTagTitle
+                          title={entry.track.title}
+                          tags={
+                            tagPriority ? otherTrackTags(entry.track.tags) : []
+                          }
+                          primary={!tagHeading}
+                        />
                         <span>{entry.album.title}</span>
                         {unavailable && (
                           <span className="playlist-unavailable">

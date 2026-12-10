@@ -70,6 +70,19 @@
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+.portable-panel .portable-tag-suggestion-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-bottom: 0;
+}
+.portable-panel .portable-tag-suggestion-toggle input {
+  width: auto;
+  min-height: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
 .portable-panel input[type='file'] {
   padding: 6px;
   color: var(--muted);

@@ -34,6 +34,7 @@ import {
   Tablet,
   Unplug,
   Settings,
+  Tag,
 } from 'lucide-react'
 import type {
   Album,
@@ -77,6 +78,11 @@ import {
 } from './components/Playlists'
 import type { Playlist, PlaylistDetails } from '../shared/playlists'
 import { TrackMenu, type TrackMenuItem } from './components/TrackMenu'
+import {
+  TrackOtherTagsDialog,
+  TrackTagTitle,
+  type TrackOtherTagDetails,
+} from './components/TrackOtherTags'
 import { ReservationDialog, ReservationStatus } from './components/Reservations'
 import type { CoverAdjustment } from '../shared/cover'
 import {
@@ -88,6 +94,8 @@ import { errorMessage } from './utils/errors'
 import { TagFilter, TagList } from './components/Tags'
 import {
   albumMatchesTags,
+  danceStyle,
+  otherTrackTags,
   trackMatchesTags,
   trackTagHeading,
   uniqueTags,
@@ -154,6 +162,8 @@ export default function App() {
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null)
   const [adjustingCover, setAdjustingCover] = useState<Album | null>(null)
   const [editingTrack, setEditingTrack] = useState<Track | null>(null)
+  const [trackOtherTags, setTrackOtherTags] =
+    useState<TrackOtherTagDetails | null>(null)
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
   const [showPlaylists, setShowPlaylists] = useState(false)
@@ -180,6 +190,7 @@ export default function App() {
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
   const [tagPriority, setTagPriority] = useState(false)
+  const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
   const groupScroll = useRef(0)
@@ -252,18 +263,6 @@ export default function App() {
       ...album.tracks.flatMap((track) => track.tags),
     ]) ?? [],
   ).sort((a, b) => a.localeCompare(b, 'ja'))
-  const tagSuggestions = uniqueTags([
-    ...allTags,
-    'ワルツ',
-    'タンゴ',
-    'ルンバ',
-    'チャチャチャ',
-    'サンバ',
-    'デモ',
-    'レッスン',
-    '初心者向け',
-    'お気に入り',
-  ])
   const filteredAlbums =
     library?.albums.filter((album) => albumMatchesTags(album, tagFilters)) ?? []
   const filteredTracks =
@@ -343,6 +342,7 @@ export default function App() {
       'deleteGroup',
       'savePreferences',
       'saveTagPriority',
+      'saveOtherTagSuggestions',
     ]
     if (
       methods.some((method) => typeof window.libraryApi[method] !== 'function')
@@ -417,6 +417,7 @@ export default function App() {
         }
         restore(state.preferences)
         setTagPriority(state.preferences.tagPriority)
+        setShowOtherTagSuggestions(state.preferences.showOtherTagSuggestions)
         setNotice(state.notice)
         setReady(true)
       })
@@ -676,7 +677,7 @@ export default function App() {
 
   function trackMenuItems(track: Track): TrackMenuItem[] {
     const unavailable = track.missing || !!track.deletedAt
-    return [
+    const items: TrackMenuItem[] = [
       {
         label: '情報を編集',
         ariaLabel: `${track.title}の情報を編集`,
@@ -716,6 +717,15 @@ export default function App() {
           ),
       },
     ]
+    const tags = otherTrackTags(track.tags)
+    if (tags.length)
+      items.push({
+        label: 'その他のタグ',
+        ariaLabel: `${track.title}のその他のタグを表示`,
+        icon: <Tag size={16} />,
+        onSelect: () => setTrackOtherTags({ title: track.title, tags }),
+      })
+    return items
   }
 
   function renderTrackMenu(track: Track) {
@@ -1266,7 +1276,9 @@ export default function App() {
                       <th className="number-column">#</th>
                       <th>
                         {tagPriority &&
-                        filteredTracks.some((track) => track.tags.length)
+                        filteredTracks.some((track) =>
+                          track.tags.some(danceStyle),
+                        )
                           ? 'タグ / 曲名'
                           : '曲名 / アーティスト'}
                       </th>
@@ -1282,6 +1294,9 @@ export default function App() {
                         track.tags,
                         tagPriority,
                       )
+                      const otherTags = tagPriority
+                        ? otherTrackTags(track.tags)
+                        : []
                       const current =
                         player.selection?.track.id === track.id &&
                         player.selection.token === library.token
@@ -1335,23 +1350,27 @@ export default function App() {
                                 )
                               }
                             >
-                              <strong>{tagHeading || track.title}</strong>
-                              <span>
-                                {tagHeading
-                                  ? track.title
-                                  : track.missing
+                              {tagHeading && <strong>{tagHeading}</strong>}
+                              <TrackTagTitle
+                                title={track.title}
+                                tags={otherTags}
+                                primary={!tagHeading}
+                              />
+                              {(!tagHeading || track.missing) && (
+                                <span>
+                                  {track.missing
                                     ? 'ファイルが見つかりません'
                                     : track.artist || '—'}
-                              </span>
-                              {tagHeading && track.missing && (
-                                <span>ファイルが見つかりません</span>
+                                </span>
                               )}
                               {track.memo && (
                                 <span className="track-memo" title={track.memo}>
                                   {track.memo}
                                 </span>
                               )}
-                              {!tagHeading && <TagList tags={track.tags} />}
+                              {!tagHeading && !otherTags.length && (
+                                <TagList tags={track.tags} />
+                              )}
                             </button>
                           </td>
                           <td className="time-column">
@@ -1528,6 +1547,9 @@ export default function App() {
                   )}
                   {matchingTracks.map(({ album, track }) => {
                     const tagHeading = trackTagHeading(track.tags, tagPriority)
+                    const otherTags = tagPriority
+                      ? otherTrackTags(track.tags)
+                      : []
                     return (
                       <div
                         className={`tag-result${tagHeading ? ' track-tag-priority' : ''}`}
@@ -1542,12 +1564,24 @@ export default function App() {
                             player.selectTrack(album, track, library.token)
                           }
                         >
-                          <strong>{tagHeading || track.title}</strong>
-                          <span>
-                            {tagHeading ? track.title : track.artist || '—'}
-                            {track.missing ? ' · ファイルが見つかりません' : ''}
-                          </span>
-                          {!tagHeading && <TagList tags={track.tags} />}
+                          {tagHeading && <strong>{tagHeading}</strong>}
+                          <TrackTagTitle
+                            title={track.title}
+                            tags={otherTags}
+                            primary={!tagHeading}
+                          />
+                          {(!tagHeading || track.missing) && (
+                            <span>
+                              {!tagHeading && (track.artist || '—')}
+                              {track.missing &&
+                                (!tagHeading
+                                  ? ' · ファイルが見つかりません'
+                                  : 'ファイルが見つかりません')}
+                            </span>
+                          )}
+                          {!tagHeading && !otherTags.length && (
+                            <TagList tags={track.tags} />
+                          )}
                         </button>
                         <button
                           className="tag-album-link"
@@ -1626,10 +1660,15 @@ export default function App() {
         <SettingsPanel
           backupDisabled={!ready || (busy && !backupProgress)}
           tagPriority={tagPriority}
+          showOtherTagSuggestions={showOtherTagSuggestions}
           displayDisabled={!ready}
           onTagPriorityChange={async (enabled) => {
             await window.libraryApi.saveTagPriority(enabled)
             setTagPriority(enabled)
+          }}
+          onOtherTagSuggestionsChange={async (enabled) => {
+            await window.libraryApi.saveOtherTagSuggestions(enabled)
+            setShowOtherTagSuggestions(enabled)
           }}
           onBackup={() => {
             setShowSettings(false)
@@ -1708,9 +1747,16 @@ export default function App() {
         <TrackEditor
           key={editingTrack.id}
           track={editingTrack}
-          tagSuggestions={tagSuggestions}
+          tagSuggestions={allTags}
+          showOtherTagSuggestions={showOtherTagSuggestions}
           onSave={saveTrack}
           onClose={() => setEditingTrack(null)}
+        />
+      )}
+      {trackOtherTags && (
+        <TrackOtherTagsDialog
+          details={trackOtherTags}
+          onClose={() => setTrackOtherTags(null)}
         />
       )}
       {deletingTrack && (
@@ -1752,7 +1798,8 @@ export default function App() {
         <AlbumEditor
           key={editingAlbum.id}
           album={editingAlbum}
-          tagSuggestions={tagSuggestions}
+          tagSuggestions={allTags}
+          showOtherTagSuggestions={showOtherTagSuggestions}
           onSave={saveAlbum}
           onClose={() => setEditingAlbum(null)}
         />

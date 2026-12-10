@@ -9,16 +9,20 @@ export function SettingsPanel({
   onBackup,
   onHistory,
   tagPriority,
+  showOtherTagSuggestions,
   displayDisabled,
   onTagPriorityChange,
+  onOtherTagSuggestionsChange,
   onClose,
 }: {
   backupDisabled: boolean
   onBackup: () => void
   onHistory: () => void
   tagPriority: boolean
+  showOtherTagSuggestions: boolean
   displayDisabled: boolean
   onTagPriorityChange: (enabled: boolean) => Promise<void>
+  onOtherTagSuggestionsChange: (enabled: boolean) => Promise<void>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -47,11 +51,11 @@ export function SettingsPanel({
       setWorking(false)
     }
   }
-  async function changeTagPriority(enabled: boolean) {
+  async function saveDisplay(save: () => Promise<void>) {
     setSavingDisplay(true)
     setError(null)
     try {
-      await onTagPriorityChange(enabled)
+      await save()
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -110,13 +114,30 @@ export function SettingsPanel({
             role="switch"
             checked={tagPriority}
             disabled={working || savingDisplay || displayDisabled}
-            onChange={(event) => void changeTagPriority(event.target.checked)}
+            onChange={(event) => {
+              const enabled = event.target.checked
+              void saveDisplay(() => onTagPriorityChange(enabled))
+            }}
           />
           タグを優先
         </label>
         <p>
-          曲一覧でタグと再生時間を大きく表示します。接続中のPortable版にも反映します。
+          曲一覧でダンス種目と再生時間を大きく表示します。接続中のPortable版にも反映します。
         </p>
+        <label>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={showOtherTagSuggestions}
+            disabled={working || savingDisplay || displayDisabled}
+            onChange={(event) => {
+              const enabled = event.target.checked
+              void saveDisplay(() => onOtherTagSuggestionsChange(enabled))
+            }}
+          />
+          その他のタグ候補を表示
+        </label>
+        <p>曲・アルバムの編集画面に候補ボタンを表示します。</p>
       </section>
       <section className="settings-preview" aria-labelledby="preview-title">
         <h3 id="preview-title">Portable版のテスト画面</h3>

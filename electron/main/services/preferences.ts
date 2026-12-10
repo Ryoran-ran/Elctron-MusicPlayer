@@ -33,10 +33,14 @@ export class PreferenceStore {
     return this.enqueue(() => this.write(this.values))
   }
 
-  updateTagPriority(tagPriority: boolean): Promise<void> {
+  updateDisplay(
+    values: Partial<
+      Pick<Preferences, 'tagPriority' | 'showOtherTagSuggestions'>
+    >,
+  ): Promise<void> {
     return this.enqueue(async () => {
-      await this.write({ ...this.values, tagPriority })
-      this.values.tagPriority = tagPriority
+      await this.write({ ...this.values, ...values })
+      Object.assign(this.values, values)
     })
   }
 

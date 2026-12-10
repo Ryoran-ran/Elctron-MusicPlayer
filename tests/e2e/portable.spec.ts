@@ -17,6 +17,7 @@ import { portableLaunchUrl } from '../../shared/portable'
 import { X509Certificate, createHash } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
 import { createTestCA } from '../helpers/certificate'
+import { expectFixedEditorFooter } from '../helpers/editor-footer'
 const require = createRequire(import.meta.url)
 const PORTABLE = 'http://localhost:4174/'
 
@@ -581,11 +582,36 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
         .getByRole('navigation', { name: '音楽一覧' })
         .getByRole('button', { name: 'タグ', exact: true }),
     ).toHaveCount(0)
-    await expect(song.locator('strong')).toHaveText('サンプル ・ ワルツ')
-    await expect(song.locator('small').first()).toHaveText('01 ワルツ')
+    await expect(song.locator('strong')).toHaveText('ワルツ')
+    await expect(song.locator('.track-tag-name')).toHaveText('01 ワルツ')
+    await expect(song.locator('.track-other-tag:visible')).toHaveText(
+      'サンプル',
+    )
+    await song.evaluate((button) =>
+      button.style.setProperty('max-width', '130px'),
+    )
+    await expect(song.locator('.track-other-tag:visible')).toHaveCount(0)
+    await expect(song.locator('.track-other-tag-count:visible')).toHaveText(
+      '+1',
+    )
+    await expect(song.locator('.track-tag-name')).toBeVisible()
+    await song.evaluate((button) => button.style.removeProperty('max-width'))
     await expect(duration).toBeVisible()
     await expect(duration).toHaveText('0:30')
     await expect(duration).toHaveCSS('font-size', '16px')
+    await (
+      await trackMenu(preview, '01 ワルツ')
+    )
+      .getByRole('button', { name: 'その他のタグ', exact: true })
+      .click()
+    const trackTags = preview.getByRole('dialog', {
+      name: 'その他のタグ',
+      exact: true,
+    })
+    await expect(trackTags.getByRole('listitem')).toHaveText('サンプル')
+    await trackTags
+      .getByRole('button', { name: 'その他のタグを閉じる' })
+      .click()
     // Selection and search still use the original song.
     await preview
       .getByRole('searchbox', { name: '曲・アルバムを検索' })
@@ -602,7 +628,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       )
     await setPreviewOffline(true)
     await preview.reload()
-    await expect(song.locator('strong')).toHaveText('サンプル ・ ワルツ')
+    await expect(song.locator('strong')).toHaveText('ワルツ')
     await expect(preview.locator('.remote-track')).toHaveCount(1)
     expect(await paused(preview)).toBe(true)
     await song.click()
@@ -1530,6 +1556,7 @@ test('Portable imports folders and manages directly imported albums offline', as
   const app = await launch(path.join(root, 'profile'))
   try {
     const page = await portable(app)
+    await page.setViewportSize({ width: 430, height: 600 })
     const folder = path.join(root, 'Practice')
     await mkdir(folder)
     await writeFile(path.join(folder, 'Waltz.wav'), silence())
@@ -1570,6 +1597,7 @@ test('Portable imports folders and manages directly imported albums offline', as
       .getByRole('button', { name: 'アルバム情報を編集' })
       .click()
     const albumEditor = page.getByRole('dialog', { name: 'アルバム情報を編集' })
+    await expectFixedEditorFooter(albumEditor)
     await albumEditor.getByLabel('アルバム名').fill('Lesson')
     await albumEditor.getByLabel('アーティスト名').fill('My band')
     await albumEditor.getByLabel('メモ').fill('レッスン用')
@@ -1616,9 +1644,50 @@ test('Portable imports folders and manages directly imported albums offline', as
       .getByRole('button', { name: '曲の情報を編集' })
       .click()
     const trackEditor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await expectFixedEditorFooter(trackEditor)
+    await expect(
+      trackEditor.getByRole('group', { name: 'その他のタグ候補' }),
+    ).toBeVisible()
+    await trackEditor
+      .getByRole('group', { name: 'ダンス種目' })
+      .getByRole('button', { name: 'ワルツ', exact: true })
+      .click()
+    await trackEditor
+      .getByRole('textbox', { name: 'その他のタグ' })
+      .fill('デモ')
     await trackEditor.getByLabel('曲名').fill('Waltz Edited')
     await trackEditor.getByRole('button', { name: '保存する' }).click()
     await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
+    await (
+      await menu(page)
+    )
+      .getByRole('button', { name: '表示設定', exact: true })
+      .click()
+    const display = page.getByRole('dialog', { name: '表示設定', exact: true })
+    const otherSuggestions = display.getByRole('switch', {
+      name: 'その他のタグ候補を表示',
+    })
+    await otherSuggestions.click()
+    await expect(otherSuggestions).not.toBeChecked()
+    await display.getByRole('button', { name: 'ライブラリに戻る' }).click()
+    await page.reload()
+    await (
+      await trackMenu(page, 'Waltz Edited')
+    )
+      .getByRole('button', { name: '曲の情報を編集' })
+      .click()
+    await expect(
+      trackEditor.getByRole('group', { name: 'その他のタグ候補' }),
+    ).toHaveCount(0)
+    await expect(
+      trackEditor.getByRole('textbox', { name: 'その他のタグ' }),
+    ).toHaveValue('デモ')
+    await expect(
+      trackEditor
+        .getByRole('group', { name: 'ダンス種目' })
+        .getByRole('button', { name: 'ワルツ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    await trackEditor.getByRole('button', { name: 'キャンセル' }).click()
     await (
       await albumMenu(page, 'Lesson')
     )

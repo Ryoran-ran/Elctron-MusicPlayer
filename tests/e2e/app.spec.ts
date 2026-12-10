@@ -18,6 +18,7 @@ import { createServer } from 'vite'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { LibraryService } from '../../electron/main/services/library'
 import Database from 'better-sqlite3'
+import { expectFixedEditorFooter } from '../helpers/editor-footer'
 const require = createRequire(import.meta.url)
 
 async function clickTrackMenuItem(
@@ -2272,10 +2273,12 @@ test('album and track tags edit, filter across albums, preserve playback and per
     ).toBeVisible()
     await chooseImport(app, page, [source])
     await page.getByRole('button', { name: '01 Waltz Practice' }).click()
+    await page.setViewportSize({ width: 920, height: 640 })
     await page.getByRole('button', { name: '情報を編集', exact: true }).click()
     let editor = page.getByRole('dialog', { name: 'アルバム情報を編集' })
+    await expectFixedEditorFooter(editor)
     await editor
-      .getByRole('textbox', { name: 'タグ', exact: true })
+      .getByRole('textbox', { name: 'その他のタグ', exact: true })
       .fill('キャンセル')
     await editor
       .getByRole('button', { name: 'キャンセル', exact: true })
@@ -2284,7 +2287,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await page.getByRole('button', { name: '情報を編集', exact: true }).click()
     editor = page.getByRole('dialog', { name: 'アルバム情報を編集' })
     await editor
-      .getByRole('textbox', { name: 'タグ', exact: true })
+      .getByRole('textbox', { name: 'その他のタグ', exact: true })
       .fill('デモ、初心者向け、デモ')
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(page.locator('.album-information .tag-chip')).toHaveCount(2)
@@ -2301,9 +2304,15 @@ test('album and track tags edit, filter across albums, preserve playback and per
       '01 Original toneの情報を編集',
     )
     editor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await expectFixedEditorFooter(editor)
     await editor
-      .getByRole('textbox', { name: 'タグ', exact: true })
-      .fill('ﾜﾙﾂ, ワルツ')
+      .getByRole('textbox', { name: 'その他のタグ', exact: true })
+      .fill('ﾜﾙﾂ, ワルツ, 練習, 本番')
+    await expect(
+      editor
+        .getByRole('group', { name: 'ダンス種目' })
+        .getByRole('button', { name: 'ワルツ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
     await editor
       .getByRole('button', { name: '＋ お気に入り', exact: true })
       .click()
@@ -2314,7 +2323,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(
       page.locator('.track-table tbody tr').first().locator('.tag-chip'),
-    ).toHaveCount(2)
+    ).toHaveCount(4)
     await expect(
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
@@ -2330,13 +2339,30 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await setTagPriority(true)
     const tagged = page.locator('.track-table tbody tr').first()
     const untagged = page.locator('.track-table tbody tr').nth(1)
-    await expect(tagged.locator('.track-title strong')).toContainText('ワルツ')
-    await expect(tagged.locator('.track-title strong')).toContainText(
-      'お気に入り',
-    )
-    await expect(tagged.locator('.track-title > span').first()).toHaveText(
+    await expect(tagged.locator('.track-title strong')).toHaveText('ワルツ')
+    await expect(tagged.locator('.track-tag-name')).toHaveText(
       '01 Original tone',
     )
+    await expect(tagged.locator('.track-other-tag:visible')).toHaveCount(2)
+    await expect(tagged.locator('.track-other-tag-count:visible')).toHaveText(
+      '+1',
+    )
+    await clickTrackMenuItem(
+      page,
+      '01 Original tone',
+      '01 Original toneのその他のタグを表示',
+    )
+    const trackTags = page.getByRole('dialog', {
+      name: 'その他のタグ',
+      exact: true,
+    })
+    const fullTags = trackTags.getByRole('list', { name: 'その他のタグ一覧' })
+    await expect(fullTags.getByRole('listitem')).toHaveCount(3)
+    for (const tag of ['練習', '本番', 'お気に入り'])
+      await expect(fullTags.getByText(tag, { exact: true })).toBeVisible()
+    await trackTags
+      .getByRole('button', { name: 'その他のタグを閉じる' })
+      .click()
     await expect(tagged.locator('.time-column')).toHaveCSS('font-size', '15px')
     await expect(untagged).not.toHaveClass(/track-tag-priority/)
     await expect(untagged.locator('.time-column')).toHaveCSS(
@@ -2354,9 +2380,13 @@ test('album and track tags edit, filter across albums, preserve playback and per
       '01 Original toneの情報を編集',
     )
     editor = page.getByRole('dialog', { name: '曲の情報を編集' })
-    await editor
-      .getByRole('textbox', { name: 'タグ', exact: true })
-      .fill('ワルツ、ルンバ')
+    const danceOptions = editor.getByRole('group', { name: 'ダンス種目' })
+    await danceOptions
+      .getByRole('button', { name: 'ワルツ', exact: true })
+      .click()
+    await danceOptions
+      .getByRole('button', { name: 'ルンバ', exact: true })
+      .click()
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     const filter = page.getByRole('combobox', {
@@ -2415,16 +2445,16 @@ test('album and track tags edit, filter across albums, preserve playback and per
     )
     editor = page.getByRole('dialog', { name: '曲の情報を編集' })
     await editor
-      .getByRole('textbox', { name: 'タグ', exact: true })
+      .getByRole('textbox', { name: 'その他のタグ', exact: true })
       .fill('x'.repeat(31))
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(editor.getByRole('alert')).toContainText('30文字以内')
     await expect(
-      editor.getByRole('textbox', { name: 'タグ', exact: true }),
+      editor.getByRole('textbox', { name: 'その他のタグ', exact: true }),
     ).toHaveValue('x'.repeat(31))
     await editor
-      .getByRole('textbox', { name: 'タグ', exact: true })
-      .fill('ワルツ, お気に入り')
+      .getByRole('textbox', { name: 'その他のタグ', exact: true })
+      .fill('お気に入り')
     await editor
       .getByRole('button', { name: 'タグ「お気に入り」を外す', exact: true })
       .click()
@@ -2436,6 +2466,15 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await page.getByRole('button', { name: '再読み込み', exact: true }).click()
     await expect(page.locator('.album-card .tag-chip')).toHaveCount(2)
     expect(errors).toEqual([])
+    await page.getByRole('button', { name: '設定', exact: true }).click()
+    const display = page.getByRole('dialog', { name: '設定', exact: true })
+    const otherSuggestions = display.getByRole('switch', {
+      name: 'その他のタグ候補を表示',
+    })
+    await expect(otherSuggestions).toBeChecked()
+    await otherSuggestions.click()
+    await expect(otherSuggestions).not.toBeChecked()
+    await display.getByRole('button', { name: '設定を閉じる' }).click()
     await app.close()
     app = await launch()
     page = await app.firstWindow()
@@ -2446,7 +2485,18 @@ test('album and track tags edit, filter across albums, preserve playback and per
     ).toHaveText(['ワルツ'])
     await page.getByRole('button', { name: '情報を編集', exact: true }).click()
     editor = page.getByRole('dialog', { name: 'アルバム情報を編集' })
-    await editor.getByRole('textbox', { name: 'タグ', exact: true }).fill('')
+    await expect(
+      editor.getByRole('group', { name: 'ダンス種目' }),
+    ).toBeVisible()
+    await expect(
+      editor.getByRole('group', { name: 'その他のタグ候補' }),
+    ).toHaveCount(0)
+    await expect(
+      editor.getByRole('textbox', { name: 'その他のタグ' }),
+    ).toHaveValue(/デモ/)
+    await editor
+      .getByRole('textbox', { name: 'その他のタグ', exact: true })
+      .fill('')
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(page.locator('.album-information .tag-chip')).toHaveCount(0)
   } finally {

@@ -1,0 +1,35 @@
+.album-editor.editor-with-footer[open] {
+  --editor-inline-padding: clamp(20px, 4.7vw, 28px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.editor-with-footer > .editor-heading {
+  flex-shrink: 0;
+  padding: 16px var(--editor-inline-padding) 4px;
+}
+.editor-with-footer > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.editor-form-fields {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px var(--editor-inline-padding) 12px;
+}
+.editor-save-footer {
+  flex-shrink: 0;
+  padding: 12px var(--editor-inline-padding) 16px;
+  border-top: 1px solid var(--border, var(--line));
+}
+.album-editor .editor-save-footer .editor-actions {
+  margin-top: 0;
+  flex-wrap: wrap;
+}
+.editor-save-footer .notice {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}

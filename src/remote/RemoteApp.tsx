@@ -48,7 +48,12 @@ import {
   type RemoteCommand,
   type RemoteSession,
 } from '../../shared/remote'
-import { trackTagHeading } from '../../shared/tags'
+import { otherTrackTags, trackTagHeading } from '../../shared/tags'
+import {
+  TrackOtherTagsDialog,
+  TrackTagTitle,
+  type TrackOtherTagDetails,
+} from '../components/TrackOtherTags'
 import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
@@ -206,6 +211,8 @@ export function RemoteApp({
   const [collectionEditor, setCollectionEditor] =
     useState<CollectionDraft | null>(null)
   const [collectionBusy, setCollectionBusy] = useState(false)
+  const [trackOtherTags, setTrackOtherTags] =
+    useState<TrackOtherTagDetails | null>(null)
   const [playlistTrack, setPlaylistTrack] = useState<{
     id: number
     title: string
@@ -979,6 +986,8 @@ export function RemoteApp({
     const trackKey = entryId ?? item.track.id
     const sourceId = `track-source-${trackKey}`
     const tagHeading = trackTagHeading(item.track.tags, tagPriority)
+    const otherTags = sharedLibrary ? otherTrackTags(item.track.tags) : []
+    const inlineTags = tagPriority ? otherTags : []
     const tagHeadingId = tagHeading ? `track-tags-${trackKey}` : undefined
     const description =
       [tagHeadingId, indicator ? sourceId : undefined]
@@ -1024,11 +1033,19 @@ export function RemoteApp({
           }
           onClick={() => void command(select)}
         >
-          <strong id={tagHeadingId}>{tagHeading || item.track.title}</strong>
+          {tagHeading ? (
+            <strong id={tagHeadingId}>{tagHeading}</strong>
+          ) : (
+            <TrackTagTitle title={item.track.title} tags={inlineTags} primary />
+          )}
           <small
             className={tagHeading ? 'portable-track-original-title' : undefined}
           >
-            {details}
+            {tagHeading ? (
+              <TrackTagTitle title={details} tags={inlineTags} />
+            ) : (
+              details
+            )}
             {!tagHeading && (
               <span className="remote-track-time">
                 {details && ' · '}
@@ -1039,13 +1056,16 @@ export function RemoteApp({
           {actions && item.track.memo && (
             <small className="portable-edit-memo">{item.track.memo}</small>
           )}
-          {actions && !tagHeading && !!item.track.tags.length && (
-            <span className="portable-edit-tags">
-              {item.track.tags.map((tag) => (
-                <span key={tag}>{tag}</span>
-              ))}
-            </span>
-          )}
+          {actions &&
+            !tagHeading &&
+            !inlineTags.length &&
+            !!item.track.tags.length && (
+              <span className="portable-edit-tags">
+                {item.track.tags.map((tag) => (
+                  <span key={tag}>{tag}</span>
+                ))}
+              </span>
+            )}
         </button>
         {indicator && (
           <span
@@ -1078,6 +1098,15 @@ export function RemoteApp({
           title={item.track.title}
           actions={actions}
           sourceLabel={indicator?.label}
+          onShowOtherTags={
+            otherTags.length
+              ? () =>
+                  setTrackOtherTags({
+                    title: item.track.title,
+                    tags: otherTags,
+                  })
+              : undefined
+          }
           playlist={
             saved && collections
               ? {
@@ -2431,6 +2460,12 @@ export function RemoteApp({
               setQuery('')
               setCollectionEditor(null)
             }}
+          />
+        )}
+        {trackOtherTags && (
+          <TrackOtherTagsDialog
+            details={trackOtherTags}
+            onClose={() => setTrackOtherTags(null)}
           />
         )}
         {playlistTrack && client?.collections && (

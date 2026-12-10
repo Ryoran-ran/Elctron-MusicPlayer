@@ -1,0 +1,57 @@
+.tag-input-heading {
+  display: block;
+  margin: 10px 0 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.tag-input .tag-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag-input .tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.tag-input .tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 20px;
+  background: #f0ebfa;
+  color: #655384;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.tag-input .dance-tag-options {
+  margin-bottom: 14px;
+}
+.dance-tag-options button {
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font-size: 0.8125rem;
+}
+.dance-tag-options button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: #eee9ff;
+  color: var(--accent);
+  font-weight: 600;
+}
+.tag-input .other-tag-options button {
+  min-height: 36px;
+  color: #655384;
+}
+@media (pointer: coarse) {
+  .tag-input .tag-suggestions button,
+  .tag-input .tag-chip {
+    min-height: 44px;
+  }
+}
