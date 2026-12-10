@@ -25,6 +25,7 @@ import type { Playlist, PlaylistDetails } from '../../shared/playlists'
 import { resolvePlaylist } from '../../shared/playlists'
 import { moveQueueEntry, MAX_QUEUE_LENGTH } from '../../shared/queue'
 import { playlistDetailsSchema } from '../../shared/validation'
+import { trackTagHeading } from '../../shared/tags'
 import { errorMessage } from '../utils/errors'
 import { TrackMenu, type TrackMenuItem } from './TrackMenu'
 import { Cover } from './Cover'
@@ -134,6 +135,7 @@ export function PlaylistView({
   onSave,
   onPlay,
   selectOnly,
+  tagPriority,
   onBack,
   trackMenuItems,
 }: {
@@ -148,6 +150,7 @@ export function PlaylistView({
   onSave: (id: number | null, details: PlaylistDetails) => Promise<void>
   onPlay: (playlist: Playlist, entryId?: string, autoplay?: boolean) => void
   selectOnly: boolean
+  tagPriority: boolean
   onBack: () => void
   trackMenuItems: (track: Track) => TrackMenuItem[]
 }) {
@@ -332,7 +335,12 @@ export function PlaylistView({
                   <span className="sr-only">並べ替え</span>
                 </th>
                 <th className="number-column">#</th>
-                <th>曲名 / アルバム</th>
+                <th>
+                  {tagPriority &&
+                  resolved.some(({ track }) => track.tags.length)
+                    ? 'タグ / 曲名'
+                    : '曲名 / アルバム'}
+                </th>
                 <th className="time-column">時間</th>
                 <th className="action-column">
                   <span className="sr-only">操作</span>
@@ -341,12 +349,16 @@ export function PlaylistView({
             </thead>
             <tbody ref={reorder.containerRef}>
               {resolved.map((entry, index) => {
+                const tagHeading = trackTagHeading(
+                  entry.track.tags,
+                  tagPriority,
+                )
                 const unavailable =
                   entry.track.missing || !!entry.track.deletedAt
                 return (
                   <tr
                     key={entry.id}
-                    className={unavailable ? 'missing' : ''}
+                    className={`${unavailable ? 'missing' : ''}${tagHeading ? ' track-tag-priority' : ''}`}
                     {...reorder.rowProps(entry.id)}
                   >
                     <td className="reorder-column">
@@ -373,7 +385,8 @@ export function PlaylistView({
                           )
                         }
                       >
-                        <strong>{entry.track.title}</strong>
+                        <strong>{tagHeading || entry.track.title}</strong>
+                        {tagHeading && <span>{entry.track.title}</span>}
                         <span>{entry.album.title}</span>
                         {unavailable && (
                           <span className="playlist-unavailable">

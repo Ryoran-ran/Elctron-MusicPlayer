@@ -116,5 +116,7 @@ const api: LibraryApi = {
     ipcRenderer.invoke('cover:adjust', id, adjustment, expectedCoverPath),
   savePreferences: (values) =>
     ipcRenderer.invoke('preferences:playback', values),
+  saveTagPriority: (enabled) =>
+    ipcRenderer.invoke('preferences:tag-priority', enabled),
 }
 contextBridge.exposeInMainWorld('libraryApi', api)

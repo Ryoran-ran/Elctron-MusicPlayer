@@ -545,4 +545,9 @@ export function registerIpc(
     )
   })
   handle('preferences:playback', (input) => preferences.updatePlayback(input))
+  handle('preferences:tag-priority', async (input) => {
+    const enabled = z.boolean().parse(input)
+    await preferences.updateTagPriority(enabled)
+    remote.publishTagPriority(preferences.values.tagPriority)
+  })
 }

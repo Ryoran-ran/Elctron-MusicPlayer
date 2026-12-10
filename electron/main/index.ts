@@ -77,6 +77,7 @@ else {
     .then(async () => {
       preferences = new PreferenceStore(app.getPath('userData'))
       await preferences.load()
+      remote.publishTagPriority(preferences.values.tagPriority)
       await history.initialize()
       if (process.env.DANCE_REMOTE_CERT || process.env.DANCE_REMOTE_KEY) {
         if (!process.env.DANCE_REMOTE_CERT || !process.env.DANCE_REMOTE_KEY)

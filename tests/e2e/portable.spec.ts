@@ -550,12 +550,62 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await preview
       .getByRole('button', { name: 'サンプル・スタンダード 3曲', exact: true })
       .click()
-    await preview
-      .getByRole('button', {
-        name: '01 ワルツ サンプル・スタンダード',
+    const song = trackTitle(preview, '01 ワルツ')
+    const duration = preview
+      .locator('.remote-track')
+      .filter({ has: song })
+      .locator('.remote-duration')
+    const setTrackDisplay = async (name: 'タグを優先' | '曲名を優先') => {
+      await (
+        await menu(preview)
+      )
+        .getByRole('button', { name: '表示設定', exact: true })
+        .click()
+      const display = preview.getByRole('dialog', {
+        name: '表示設定',
         exact: true,
       })
-      .click()
+      const choice = display.getByRole('button', { name, exact: true })
+      await choice.click()
+      await expect(choice).toHaveAttribute('aria-pressed', 'true')
+      await display.getByRole('button', { name: 'ライブラリに戻る' }).click()
+    }
+    await expect(song.locator('strong')).toHaveText('01 ワルツ')
+    await expect(duration).not.toBeVisible()
+    await setTrackDisplay('タグを優先')
+    await expect(
+      preview.getByRole('heading', { name: 'サンプル・スタンダード' }),
+    ).toBeVisible()
+    await expect(
+      preview
+        .getByRole('navigation', { name: '音楽一覧' })
+        .getByRole('button', { name: 'タグ', exact: true }),
+    ).toHaveCount(0)
+    await expect(song.locator('strong')).toHaveText('サンプル ・ ワルツ')
+    await expect(song.locator('small').first()).toHaveText('01 ワルツ')
+    await expect(duration).toBeVisible()
+    await expect(duration).toHaveText('0:30')
+    await expect(duration).toHaveCSS('font-size', '16px')
+    // Selection and search still use the original song.
+    await preview
+      .getByRole('searchbox', { name: '曲・アルバムを検索' })
+      .fill('01 ワルツ')
+    await expect(preview.locator('.remote-track')).toHaveCount(1)
+    const setPreviewOffline = (offline: boolean) =>
+      app.evaluate(
+        ({ BrowserWindow }, { url, offline }) => {
+          BrowserWindow.getAllWindows()
+            .find((w) => w.webContents.getURL() === url)!
+            .webContents.session.enableNetworkEmulation({ offline })
+        },
+        { url: preview.url(), offline },
+      )
+    await setPreviewOffline(true)
+    await preview.reload()
+    await expect(song.locator('strong')).toHaveText('サンプル ・ ワルツ')
+    await expect(preview.locator('.remote-track')).toHaveCount(1)
+    expect(await paused(preview)).toBe(true)
+    await song.click()
     await expect.poll(() => paused(preview)).toBe(false)
     await expect
       .poll(() =>
@@ -564,6 +614,11 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
           .evaluate((a) => (a as HTMLAudioElement).duration),
       )
       .toBe(30)
+    await setTrackDisplay('曲名を優先')
+    await expect(song.locator('strong')).toHaveText('01 ワルツ')
+    await expect(duration).not.toBeVisible()
+    expect(await paused(preview)).toBe(false)
+    await setPreviewOffline(false)
     await closePlayer(preview)
     await (
       await trackMenu(preview, '01 ワルツ')
@@ -585,6 +640,15 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await preview
       .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
       .click()
+    await setTrackDisplay('タグを優先')
+    await expect(trackTitle(preview, 'Preview').locator('strong')).toHaveText(
+      'Preview',
+    )
+    await expect(
+      preview
+        .locator('.remote-track')
+        .filter({ has: trackTitle(preview, 'Preview') }),
+    ).not.toHaveClass(/portable-track-tag-priority/)
     await preview
       .getByRole('button', { name: 'Preview 端末から取り込み', exact: true })
       .click()
@@ -3019,6 +3083,15 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(pc.locator('.album-card')).toHaveCount(1)
     await pc.evaluate(async () => {
       const data = (await window.libraryApi.initialize()).library!
+      const track = data.albums[0].tracks[0]
+      await window.libraryApi.updateTrack(track.id, {
+        title: track.title,
+        artist: track.artist,
+        memo: track.memo,
+        trackNumber: track.trackNumber,
+        tags: ['ワルツ'],
+      })
+      await window.libraryApi.saveTagPriority(true)
       const entries = [1, 2].map(() => ({
         id: crypto.randomUUID(),
         trackId: data.albums[0].tracks[0].id,
@@ -3145,6 +3218,21 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .getByRole('button', { name: 'PCへ接続・登録', exact: true })
       .click()
     await expect(networkStatus(page)).toContainText('接続中')
+    await (
+      await menu(page)
+    )
+      .getByRole('button', { name: '表示設定', exact: true })
+      .click()
+    const display = page.getByRole('dialog', { name: '表示設定', exact: true })
+    const tagFirst = display.getByRole('button', {
+      name: 'タグを優先',
+      exact: true,
+    })
+    await expect(tagFirst).toHaveAttribute('aria-pressed', 'true')
+    await expect(tagFirst).toBeDisabled()
+    await display
+      .getByRole('button', { name: 'ライブラリに戻る', exact: true })
+      .click()
     await claim(page)
     await page.getByRole('button', { name: 'グループ', exact: true }).click()
     await page.getByRole('button', { name: '教室用 1枚', exact: true }).click()
@@ -3188,6 +3276,15 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     const card = page.getByRole('button', { name: 'Lesson 1曲', exact: true })
     await expect(card.locator('img')).toHaveAttribute('src', /^blob:/)
     await card.click()
+    const trackRowTitle = page.getByRole('button', {
+      name: '01 Demo Lesson',
+      exact: true,
+    })
+    await expect(trackRowTitle.locator('strong')).toHaveText('ワルツ')
+    await pc.evaluate(() => window.libraryApi.saveTagPriority(false))
+    await expect(trackRowTitle.locator('strong')).toHaveText('01 Demo')
+    await pc.evaluate(() => window.libraryApi.saveTagPriority(true))
+    await expect(trackRowTitle.locator('strong')).toHaveText('ワルツ')
     await page
       .getByRole('button', { name: '01 Demo Lesson', exact: true })
       .click()
@@ -3272,6 +3369,26 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .click()
     await expect.poll(() => paused(pc)).toBe(true)
     await expect(pc.locator('.remote-lock-banner')).not.toBeVisible()
+    await expect
+      .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+      .toBe(true)
+    await app.evaluate(({ session }) =>
+      session
+        .fromPartition('persist:portable-proof')
+        .enableNetworkEmulation({ offline: true }),
+    )
+    await page.reload()
+    await expect(trackRowTitle.locator('strong')).toHaveText('ワルツ')
+    await expect(
+      page.getByRole('button', { name: '端末で再生', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    await app.evaluate(({ session }) =>
+      session
+        .fromPartition('persist:portable-proof')
+        .enableNetworkEmulation({ offline: false }),
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(networkStatus(page)).toContainText('接続中')
     // Device playback stays independent of the PC.
     const pcQueue = await pc.evaluate(
       async () => (await window.libraryApi.initialize()).library!.queue,

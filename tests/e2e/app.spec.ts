@@ -2319,6 +2319,32 @@ test('album and track tags edit, filter across albums, preserve playback and per
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
+    const setTagPriority = async (enabled: boolean) => {
+      await page.getByRole('button', { name: '設定', exact: true }).click()
+      const settings = page.getByRole('dialog', { name: '設定', exact: true })
+      const toggle = settings.getByRole('switch', { name: 'タグを優先' })
+      await toggle.click()
+      await expect(toggle).toBeChecked({ checked: enabled })
+      await settings.getByRole('button', { name: '設定を閉じる' }).click()
+    }
+    await setTagPriority(true)
+    const tagged = page.locator('.track-table tbody tr').first()
+    const untagged = page.locator('.track-table tbody tr').nth(1)
+    await expect(tagged.locator('.track-title strong')).toContainText('ワルツ')
+    await expect(tagged.locator('.track-title strong')).toContainText(
+      'お気に入り',
+    )
+    await expect(tagged.locator('.track-title > span').first()).toHaveText(
+      '01 Original tone',
+    )
+    await expect(tagged.locator('.time-column')).toHaveCSS('font-size', '15px')
+    await expect(untagged).not.toHaveClass(/track-tag-priority/)
+    await expect(untagged.locator('.time-column')).toHaveCSS(
+      'font-size',
+      '11px',
+    )
+    expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
+    await setTagPriority(false)
     await page.getByRole('button', { name: '停止', exact: true }).click()
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await page.getByRole('button', { name: '02 Rumba Practice' }).click()

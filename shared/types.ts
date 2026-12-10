@@ -73,6 +73,7 @@ export interface Preferences extends PlaybackSettings {
   volume: number
   speed: number
   playbackMode: PlaybackMode
+  tagPriority: boolean
   width: number
   height: number
 }
@@ -164,6 +165,7 @@ export interface LibraryApi {
     values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'> &
       Partial<PlaybackSettings>,
   ): Promise<void>
+  saveTagPriority(enabled: boolean): Promise<void>
 }
 
 export function mediaUrl(

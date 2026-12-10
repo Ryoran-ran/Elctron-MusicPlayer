@@ -79,7 +79,8 @@ import { usePlaybackShortcuts } from '../../src/features/player/usePlaybackShort
 import './portable.css'
 
 type Target = 'local' | 'remote'
-type ManagementPage = 'connection' | 'import' | 'storage' | 'diagnostics'
+type ManagementPage =
+  'connection' | 'import' | 'storage' | 'diagnostics' | 'display'
 const message = (error: unknown) =>
   error instanceof DOMException && error.name === 'QuotaExceededError'
     ? '保存容量が不足しています。既存の音源は変更していません。'
@@ -142,6 +143,7 @@ function App() {
   )
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
+  const [tagPriority, setTagPriority] = useState(false)
   useEffect(() => {
     const media = matchMedia('(min-width: 1100px)')
     const resize = () => setDesktop(media.matches)
@@ -250,6 +252,20 @@ function App() {
   )
   const [busy, setBusy] = useState(false)
   const [initialized, setInitialized] = useState(false)
+  const sharedTagPriority = state.connected ? state.tagPriority : undefined
+  const effectiveTagPriority = sharedTagPriority ?? tagPriority
+  useEffect(() => {
+    if (
+      !initialized ||
+      sharedTagPriority === undefined ||
+      sharedTagPriority === tagPriority
+    )
+      return
+    setTagPriority(sharedTagPriority)
+    void setSetting('tagPriority', sharedTagPriority).catch((error) =>
+      reportError(message(error)),
+    )
+  }, [initialized, reportError, sharedTagPriority, tagPriority])
   const [download, setDownload] = useState<string | null>(null)
   const transfer = useRef<AbortController | null>(null)
   const [offlineReady, setOfflineReady] = useState(false)
@@ -464,10 +480,12 @@ function App() {
       const previous = await getSetting<Target>('mode')
       const savedSidebar = await getSetting<boolean>('sidebarOpen')
       const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
+      const savedTagPriority = await getSetting<boolean>('tagPriority')
       if (!active) return
       if (typeof savedSidebar === 'boolean') setSidebarOpen(savedSidebar)
       if (typeof savedAlbumFilter === 'boolean')
         setSavedAlbumsOnly(savedAlbumFilter)
+      setTagPriority(savedTagPriority === true)
       if (previous === 'remote' || (!previous && launch.connection)) {
         client.setTarget('remote')
         setMode('remote')
@@ -1071,6 +1089,7 @@ function App() {
         desktopLayout={desktop}
         compactPlayer={!desktop}
         sidebarOpen={sidebarOpen}
+        tagPriority={effectiveTagPriority}
         savedAlbumsOnly={savedAlbumsOnly}
         onSavedAlbumsOnlyChange={(value) => {
           setSavedAlbumsOnly(value)
@@ -1383,6 +1402,52 @@ function App() {
               </PortablePage>
             )
           }
+          if (page === 'display') {
+            return (
+              <PortablePage
+                title="表示設定"
+                onClose={closePage}
+                returnFocusRef={pageReturnFocus}
+              >
+                <section className="portable-panel portable-track-display">
+                  <h2>曲一覧の表示</h2>
+                  <div
+                    className="remote-album-filter"
+                    role="group"
+                    aria-label="曲一覧の表示"
+                  >
+                    {([false, true] as const).map((value) => (
+                      <button
+                        key={String(value)}
+                        type="button"
+                        aria-pressed={effectiveTagPriority === value}
+                        disabled={
+                          busy ||
+                          !initialized ||
+                          sharedTagPriority !== undefined
+                        }
+                        onClick={() =>
+                          void action(async () => {
+                            if (value === tagPriority) return
+                            await setSetting('tagPriority', value)
+                            setTagPriority(value)
+                          })
+                        }
+                      >
+                        {value ? 'タグを優先' : '曲名を優先'}
+                      </button>
+                    ))}
+                  </div>
+                  <p>
+                    {sharedTagPriority === undefined
+                      ? 'タグの下に曲名を表示し、再生時間を大きく表示します。'
+                      : '接続中のPCの表示設定を使用しています。'}
+                  </p>
+                </section>
+                <ToastViewport store={toasts} />
+              </PortablePage>
+            )
+          }
           if (page === 'storage') {
             return (
               <PortableStoragePage
@@ -1469,6 +1534,15 @@ function App() {
                 </section>
                 <section className="portable-menu-actions" aria-label="設定">
                   <h3>設定</h3>
+                  <button
+                    onClick={(event) =>
+                      openPage('display', event.currentTarget)
+                    }
+                  >
+                    <Settings2 size={18} />
+                    表示設定
+                    <ChevronRight className="portable-menu-arrow" size={17} />
+                  </button>
                   <button
                     onClick={(event) =>
                       openPage('connection', event.currentTarget)

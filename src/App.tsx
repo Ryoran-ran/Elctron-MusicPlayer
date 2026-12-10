@@ -86,7 +86,12 @@ import {
 } from './components/TrackDialogs'
 import { errorMessage } from './utils/errors'
 import { TagFilter, TagList } from './components/Tags'
-import { albumMatchesTags, trackMatchesTags, uniqueTags } from '../shared/tags'
+import {
+  albumMatchesTags,
+  trackMatchesTags,
+  trackTagHeading,
+  uniqueTags,
+} from '../shared/tags'
 
 import {
   desktopViewSchema,
@@ -174,6 +179,7 @@ export default function App() {
   const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([])
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
+  const [tagPriority, setTagPriority] = useState(false)
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
   const groupScroll = useRef(0)
@@ -336,6 +342,7 @@ export default function App() {
       'saveGroup',
       'deleteGroup',
       'savePreferences',
+      'saveTagPriority',
     ]
     if (
       methods.some((method) => typeof window.libraryApi[method] !== 'function')
@@ -409,6 +416,7 @@ export default function App() {
           setRestoredScroll(hasView ? view.scroll : 0)
         }
         restore(state.preferences)
+        setTagPriority(state.preferences.tagPriority)
         setNotice(state.notice)
         setReady(true)
       })
@@ -1051,6 +1059,7 @@ export default function App() {
               onSave={savePlaylist}
               onPlay={player.playPlaylist}
               selectOnly={player.selectOnly}
+              tagPriority={tagPriority}
               trackMenuItems={trackMenuItems}
             />
           ) : selected && library ? (
@@ -1255,7 +1264,12 @@ export default function App() {
                         </th>
                       )}
                       <th className="number-column">#</th>
-                      <th>曲名 / アーティスト</th>
+                      <th>
+                        {tagPriority &&
+                        filteredTracks.some((track) => track.tags.length)
+                          ? 'タグ / 曲名'
+                          : '曲名 / アーティスト'}
+                      </th>
                       <th className="time-column">時間</th>
                       <th className="action-column">
                         <span className="sr-only">操作</span>
@@ -1264,13 +1278,17 @@ export default function App() {
                   </thead>
                   <tbody>
                     {filteredTracks.map((track) => {
+                      const tagHeading = trackTagHeading(
+                        track.tags,
+                        tagPriority,
+                      )
                       const current =
                         player.selection?.track.id === track.id &&
                         player.selection.token === library.token
                       return (
                         <tr
                           key={track.id}
-                          className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''} ${selectingTracks && selectedTrackIds.includes(track.id) ? 'track-selected' : ''}`}
+                          className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''} ${selectingTracks && selectedTrackIds.includes(track.id) ? 'track-selected' : ''}${tagHeading ? ' track-tag-priority' : ''}`}
                         >
                           {selectingTracks && (
                             <td className="selection-column">
@@ -1317,18 +1335,23 @@ export default function App() {
                                 )
                               }
                             >
-                              <strong>{track.title}</strong>
+                              <strong>{tagHeading || track.title}</strong>
                               <span>
-                                {track.missing
-                                  ? 'ファイルが見つかりません'
-                                  : track.artist || '—'}
+                                {tagHeading
+                                  ? track.title
+                                  : track.missing
+                                    ? 'ファイルが見つかりません'
+                                    : track.artist || '—'}
                               </span>
+                              {tagHeading && track.missing && (
+                                <span>ファイルが見つかりません</span>
+                              )}
                               {track.memo && (
                                 <span className="track-memo" title={track.memo}>
                                   {track.memo}
                                 </span>
                               )}
-                              <TagList tags={track.tags} />
+                              {!tagHeading && <TagList tags={track.tags} />}
                             </button>
                           </td>
                           <td className="time-column">
@@ -1503,51 +1526,59 @@ export default function App() {
                   {!matchingTracks.length && (
                     <p>選んだタグに一致する曲はありません。</p>
                   )}
-                  {matchingTracks.map(({ album, track }) => (
-                    <div className="tag-result" key={track.id}>
-                      <button
-                        className="track-title"
-                        data-playback-shortcut
-                        aria-keyshortcuts="Space"
-                        aria-label={`${track.title}を${player.selectOnly ? '選択' : '再生'}`}
-                        onClick={() =>
-                          player.selectTrack(album, track, library.token)
-                        }
+                  {matchingTracks.map(({ album, track }) => {
+                    const tagHeading = trackTagHeading(track.tags, tagPriority)
+                    return (
+                      <div
+                        className={`tag-result${tagHeading ? ' track-tag-priority' : ''}`}
+                        key={track.id}
                       >
-                        <strong>{track.title}</strong>
-                        <span>
-                          {track.artist || '—'}
-                          {track.missing ? ' · ファイルが見つかりません' : ''}
+                        <button
+                          className="track-title"
+                          data-playback-shortcut
+                          aria-keyshortcuts="Space"
+                          aria-label={`${track.title}を${player.selectOnly ? '選択' : '再生'}`}
+                          onClick={() =>
+                            player.selectTrack(album, track, library.token)
+                          }
+                        >
+                          <strong>{tagHeading || track.title}</strong>
+                          <span>
+                            {tagHeading ? track.title : track.artist || '—'}
+                            {track.missing ? ' · ファイルが見つかりません' : ''}
+                          </span>
+                          {!tagHeading && <TagList tags={track.tags} />}
+                        </button>
+                        <button
+                          className="tag-album-link"
+                          onClick={() => openAlbum(album)}
+                        >
+                          {album.title}
+                          <ArrowUpRight size={14} />
+                        </button>
+                        <span className="track-result-duration">
+                          {formatTime(track.duration)}
                         </span>
-                        <TagList tags={track.tags} />
-                      </button>
-                      <button
-                        className="tag-album-link"
-                        onClick={() => openAlbum(album)}
-                      >
-                        {album.title}
-                        <ArrowUpRight size={14} />
-                      </button>
-                      <span>{formatTime(track.duration)}</span>
-                      <div className="track-actions">
-                        {player.selectOnly && (
-                          <button
-                            className="track-play"
-                            data-playback-shortcut
-                            aria-keyshortcuts="Space"
-                            aria-label={`${track.title}を再生`}
-                            disabled={track.missing}
-                            onClick={() =>
-                              player.playTrack(album, track, library.token)
-                            }
-                          >
-                            <Play size={17} fill="currentColor" />
-                          </button>
-                        )}
-                        {renderTrackMenu(track)}
+                        <div className="track-actions">
+                          {player.selectOnly && (
+                            <button
+                              className="track-play"
+                              data-playback-shortcut
+                              aria-keyshortcuts="Space"
+                              aria-label={`${track.title}を再生`}
+                              disabled={track.missing}
+                              onClick={() =>
+                                player.playTrack(album, track, library.token)
+                              }
+                            >
+                              <Play size={17} fill="currentColor" />
+                            </button>
+                          )}
+                          {renderTrackMenu(track)}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </section>
               )}
               {library && (
@@ -1594,6 +1625,12 @@ export default function App() {
       {showSettings && (
         <SettingsPanel
           backupDisabled={!ready || (busy && !backupProgress)}
+          tagPriority={tagPriority}
+          displayDisabled={!ready}
+          onTagPriorityChange={async (enabled) => {
+            await window.libraryApi.saveTagPriority(enabled)
+            setTagPriority(enabled)
+          }}
           onBackup={() => {
             setShowSettings(false)
             setShowBackup(true)

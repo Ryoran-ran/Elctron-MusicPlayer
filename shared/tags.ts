@@ -28,6 +28,10 @@ export function uniqueTags(tags: readonly string[]): string[] {
   })
 }
 
+export function trackTagHeading(tags: readonly string[], tagPriority: boolean) {
+  return tagPriority ? uniqueTags(tags).join(' ・ ') : ''
+}
+
 export function trackMatchesTags(
   album: Album,
   track: Track,

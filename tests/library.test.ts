@@ -1167,6 +1167,7 @@ test('settings persist with serialized atomic writes', async () => {
         speed: 80,
         playbackMode: 'continuous',
       }),
+      store.updateTagPriority(true),
       store.updatePlayback({
         volume: 0.6,
         speed: 125,
@@ -1178,8 +1179,9 @@ test('settings persist with serialized atomic writes', async () => {
     assert.equal(reopened.values.speed, 125)
     assert.equal(reopened.values.volume, 0.6)
     assert.equal(reopened.values.playbackMode, 'repeat-album')
-    const { playbackMode: _mode, ...oldSettings } = reopened.values
+    const { playbackMode: _mode, tagPriority, ...oldSettings } = reopened.values
     assert.equal(_mode, 'repeat-album')
+    assert.equal(tagPriority, true)
     await writeFile(
       path.join(root, 'preferences.json'),
       JSON.stringify(oldSettings),
@@ -1188,6 +1190,7 @@ test('settings persist with serialized atomic writes', async () => {
     assert.deepEqual(reopened.values, {
       ...oldSettings,
       playbackMode: 'single',
+      tagPriority: false,
     })
     const legacy = {
       ...reopened.values,

@@ -2411,6 +2411,18 @@ svg {
   font-size: 10px;
   color: #a7a0b2;
 }
+.track-tag-priority .track-title strong {
+  font-size: 15px;
+  font-weight: 650;
+}
+.track-table .track-tag-priority .time-column,
+.tag-result.track-tag-priority > .track-result-duration {
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .track-table tr.current {
   background: #eeebf8;
 }

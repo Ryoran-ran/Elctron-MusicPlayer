@@ -167,6 +167,7 @@ export const playbackPreferencesSchema = z
 
 export const preferencesSchema = playbackPreferencesSchema
   .extend({
+    tagPriority: z.boolean().default(false),
     playbackMode: z.enum(PLAYBACK_MODES).default('single'),
     startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
     trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
@@ -196,6 +197,7 @@ export const defaultPreferences = {
   volume: 0.8,
   speed: 100,
   playbackMode: 'single' as const,
+  tagPriority: false,
   startDelay: 0,
   trackGap: 0,
   startDelayEnabled: false,

@@ -8,16 +8,23 @@ export function SettingsPanel({
   backupDisabled,
   onBackup,
   onHistory,
+  tagPriority,
+  displayDisabled,
+  onTagPriorityChange,
   onClose,
 }: {
   backupDisabled: boolean
   onBackup: () => void
   onHistory: () => void
+  tagPriority: boolean
+  displayDisabled: boolean
+  onTagPriorityChange: (enabled: boolean) => Promise<void>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [viewport, setViewport] = useState<PreviewViewport>('phone')
   const [working, setWorking] = useState(false)
+  const [savingDisplay, setSavingDisplay] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     const focus = document.activeElement
@@ -38,6 +45,17 @@ export function SettingsPanel({
       setError(errorMessage(error))
     } finally {
       setWorking(false)
+    }
+  }
+  async function changeTagPriority(enabled: boolean) {
+    setSavingDisplay(true)
+    setError(null)
+    try {
+      await onTagPriorityChange(enabled)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setSavingDisplay(false)
     }
   }
   return (
@@ -84,6 +102,22 @@ export function SettingsPanel({
           </span>
         </button>
       </div>
+      <section className="settings-display" aria-labelledby="display-title">
+        <h3 id="display-title">表示設定</h3>
+        <label>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={tagPriority}
+            disabled={working || savingDisplay || displayDisabled}
+            onChange={(event) => void changeTagPriority(event.target.checked)}
+          />
+          タグを優先
+        </label>
+        <p>
+          曲一覧でタグと再生時間を大きく表示します。接続中のPortable版にも反映します。
+        </p>
+      </section>
       <section className="settings-preview" aria-labelledby="preview-title">
         <h3 id="preview-title">Portable版のテスト画面</h3>
         <p>別ウィンドウで表示します。保存曲・端末登録はテスト画面専用です。</p>

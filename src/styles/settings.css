@@ -51,21 +51,35 @@
   font-size: 16px;
 }
 .settings-choices small,
+.settings-display p,
 .settings-preview p,
 .settings-preview > small {
   color: var(--muted);
   line-height: 1.7;
 }
-.settings-preview {
+.settings-preview,
+.settings-display {
   border-top: 1px solid var(--border);
   padding-top: 4px;
 }
-.settings-preview h3 {
+.settings-preview h3,
+.settings-display h3 {
   font-size: 17px;
   margin-bottom: 8px;
 }
-.settings-preview p {
+.settings-preview p,
+.settings-display p {
   margin: 8px 0 18px;
+}
+.settings-display label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
+}
+.settings-display input {
+  accent-color: var(--accent);
 }
 .settings-preview > div {
   display: flex;

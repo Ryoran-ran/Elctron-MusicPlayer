@@ -48,6 +48,12 @@
   line-height: 1.7;
   margin-top: 10px;
 }
+.portable-track-display .remote-album-filter {
+  margin-top: 12px;
+}
+.portable-track-display .remote-album-filter button {
+  flex: 1;
+}
 .portable-panel label {
   display: block;
   font-size: 13px;
@@ -1291,6 +1297,24 @@
 .portable-edit-memo {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.portable-track-tag-priority .remote-track-title strong {
+  font-size: 16px;
+}
+
+.portable-track-tag-priority .portable-track-original-title {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.portable-track-tag-priority .remote-duration {
+  display: block;
+  flex-shrink: 0;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .portable-batch-import {

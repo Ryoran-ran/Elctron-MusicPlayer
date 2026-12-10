@@ -48,6 +48,7 @@ import {
   type RemoteCommand,
   type RemoteSession,
 } from '../../shared/remote'
+import { trackTagHeading } from '../../shared/tags'
 import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
@@ -157,6 +158,7 @@ export function RemoteApp({
   savedTrackIds,
   savedAlbumsOnly = false,
   onSavedAlbumsOnlyChange,
+  tagPriority = false,
   downloadableTrackIds,
   canPlayTrack,
   sharedLibrary = false,
@@ -191,6 +193,7 @@ export function RemoteApp({
   savedTrackIds?: ReadonlySet<number>
   savedAlbumsOnly?: boolean
   onSavedAlbumsOnlyChange?: (value: boolean) => void
+  tagPriority?: boolean
   downloadableTrackIds?: ReadonlySet<number>
   canPlayTrack?: (id: number) => boolean
   sharedLibrary?: boolean
@@ -973,18 +976,29 @@ export function RemoteApp({
         ? 'downloaded'
         : (source ?? (saved ? 'saved' : null))
     const indicator = sourceKind ? TRACK_SOURCE_INDICATORS[sourceKind] : null
-    const sourceId = `track-source-${entryId ?? item.track.id}`
-    const details =
+    const trackKey = entryId ?? item.track.id
+    const sourceId = `track-source-${trackKey}`
+    const tagHeading = trackTagHeading(item.track.tags, tagPriority)
+    const tagHeadingId = tagHeading ? `track-tags-${trackKey}` : undefined
+    const description =
+      [tagHeadingId, indicator ? sourceId : undefined]
+        .filter(Boolean)
+        .join(' ') || undefined
+    const unavailable =
       local && canPlayTrack && !canPlayTrack(item.track.id)
         ? '端末に未保存'
         : item.track.missing && !local
           ? '音源が見つかりません'
-          : tab === 'albums' || tab === 'groups'
-            ? item.track.artist || (indicator ? '' : 'アーティスト未登録')
-            : item.album.title
+          : null
+    const details = tagHeading
+      ? [item.track.title, unavailable].filter(Boolean).join(' · ')
+      : (unavailable ??
+        (tab === 'albums' || tab === 'groups'
+          ? item.track.artist || (indicator ? '' : 'アーティスト未登録')
+          : item.album.title))
     return (
       <div
-        className={`remote-track ${active ? 'active' : ''}`}
+        className={`remote-track ${active ? 'active' : ''}${tagHeading ? ' portable-track-tag-priority' : ''}`}
         aria-disabled={pending || undefined}
         key={entryId ?? item.track.id}
         aria-current={active ? 'true' : undefined}
@@ -1002,7 +1016,7 @@ export function RemoteApp({
         <button
           className="remote-track-title"
           aria-label={`${item.track.title} ${item.album.title}`}
-          aria-describedby={indicator ? sourceId : undefined}
+          aria-describedby={description}
           disabled={
             disabled ||
             (fromPlaylist && deviceLists && !local) ||
@@ -1010,18 +1024,22 @@ export function RemoteApp({
           }
           onClick={() => void command(select)}
         >
-          <strong>{item.track.title}</strong>
-          <small>
+          <strong id={tagHeadingId}>{tagHeading || item.track.title}</strong>
+          <small
+            className={tagHeading ? 'portable-track-original-title' : undefined}
+          >
             {details}
-            <span className="remote-track-time">
-              {details && ' · '}
-              {time(item.track.duration)}
-            </span>
+            {!tagHeading && (
+              <span className="remote-track-time">
+                {details && ' · '}
+                {time(item.track.duration)}
+              </span>
+            )}
           </small>
           {actions && item.track.memo && (
             <small className="portable-edit-memo">{item.track.memo}</small>
           )}
-          {actions && !!item.track.tags.length && (
+          {actions && !tagHeading && !!item.track.tags.length && (
             <span className="portable-edit-tags">
               {item.track.tags.map((tag) => (
                 <span key={tag}>{tag}</span>
