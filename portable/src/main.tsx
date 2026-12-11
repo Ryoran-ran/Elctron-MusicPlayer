@@ -7,7 +7,11 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { version } from '../package.json'
-import { RemoteApp, type RemoteHeaderContext } from '../../src/remote/RemoteApp'
+import {
+  RemoteApp,
+  type PlayerDetailsSide,
+  type RemoteHeaderContext,
+} from '../../src/remote/RemoteApp'
 import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
@@ -153,6 +157,8 @@ function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
   const [tabletSidebarOpen, setTabletSidebarOpen] = useState(false)
   const sidebarOpen = fullWidth ? desktopSidebarOpen : tabletSidebarOpen
+  const [playerDetailsSide, setPlayerDetailsSide] =
+    useState<PlayerDetailsSide>('right')
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   const [tagPriority, setTagPriority] = useState(false)
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
@@ -528,6 +534,8 @@ function App() {
       const previous = await getSetting<Target>('mode')
       const savedSidebar = await getSetting<boolean>('sidebarOpen')
       const savedTabletSidebar = await getSetting<boolean>('tabletSidebarOpen')
+      const savedPlayerDetailsSide =
+        await getSetting<PlayerDetailsSide>('playerDetailsSide')
       const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
       const savedTagPriority = await getSetting<boolean>('tagPriority')
       const savedOtherTagSuggestions = await getSetting<boolean>(
@@ -537,6 +545,7 @@ function App() {
       if (typeof savedSidebar === 'boolean') setDesktopSidebarOpen(savedSidebar)
       if (typeof savedTabletSidebar === 'boolean')
         setTabletSidebarOpen(savedTabletSidebar)
+      if (savedPlayerDetailsSide === 'left') setPlayerDetailsSide('left')
       if (typeof savedAlbumFilter === 'boolean')
         setSavedAlbumsOnly(savedAlbumFilter)
       setTagPriority(savedTagPriority === true)
@@ -1144,6 +1153,12 @@ function App() {
         desktopLayout={desktop}
         compactPlayer={!desktop}
         sidebarLayout={sidebarOpen ? 'full' : fullWidth ? 'hidden' : 'compact'}
+        playerDetailsSide={playerDetailsSide}
+        onPlayerDetailsSideChange={(side) => {
+          void setSetting('playerDetailsSide', side)
+            .then(() => setPlayerDetailsSide(side))
+            .catch((error) => reportError(message(error)))
+        }}
         tagPriority={tagPriority}
         savedAlbumsOnly={savedAlbumsOnly}
         onSavedAlbumsOnlyChange={(value) => {

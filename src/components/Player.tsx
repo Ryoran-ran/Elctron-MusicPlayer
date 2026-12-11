@@ -16,7 +16,6 @@ import {
 import type { PlayerState } from '../features/player/usePlayer'
 import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import { Cover } from './Cover'
-import { SeekIcon } from './SeekIcon'
 import { SPEED_STEP } from '../../shared/playback'
 import { useId, useState } from 'react'
 import {
@@ -86,26 +85,6 @@ export function Player({
             ? '選択中・再生待ち'
             : '停止・一時停止中'
           : ''
-  const skip = (direction: -1 | 1) => {
-    const label = direction === -1 ? '5秒戻る' : '5秒進む'
-    return (
-      <button
-        className="icon-button"
-        title={label}
-        aria-label={label}
-        disabled={
-          !selection ||
-          !duration ||
-          player.waiting !== null ||
-          (direction === -1 ? position <= 0 : position >= duration)
-        }
-        onMouseDown={preventPlaybackButtonFocus}
-        onClick={() => player.seekBy(direction)}
-      >
-        <SeekIcon direction={direction} />
-      </button>
-    )
-  }
   const transport = (inInfo = false) => {
     const startNow = inInfo && !!player.waiting
     const label = startNow ? '今すぐ再生' : playing ? '一時停止' : '再生'
@@ -115,7 +94,6 @@ export function Player({
         role={inInfo ? 'group' : undefined}
         aria-label={inInfo ? '再生操作' : undefined}
       >
-        {inInfo && skip(-1)}
         <button
           className="play-button"
           data-playback-shortcut={startNow ? undefined : ''}
@@ -132,7 +110,6 @@ export function Player({
             <Play fill="currentColor" size={22} />
           )}
         </button>
-        {inInfo && skip(1)}
         <button
           className="icon-button"
           title="停止して先頭に戻す（Shift＋Space）"

@@ -39,12 +39,12 @@ import {
   Disc3,
   MoreHorizontal,
   Tag,
+  PanelLeft,
   PanelRight,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { PlaybackNext } from '../components/PlaybackNext'
 import { PlaybackModeSelect } from '../components/PlaybackModeSelect'
-import { SeekIcon } from '../components/SeekIcon'
 import {
   REMOTE_EVENTS_PATH,
   REMOTE_STATE_PATH,
@@ -153,6 +153,8 @@ export interface RemoteHeaderContext {
   openOwnership: (trigger: HTMLButtonElement) => void
 }
 
+export type PlayerDetailsSide = 'left' | 'right'
+
 type OwnershipAction =
   | { type: 'claim'; controller: RemoteSession['controller'] }
   | { type: 'release'; controlId: string }
@@ -166,6 +168,8 @@ export function RemoteApp({
   desktopLayout = false,
   compactPlayer: compactPlayerOverride,
   sidebarLayout = 'full',
+  playerDetailsSide = 'right',
+  onPlayerDetailsSideChange,
   libraryIntro,
   renderManagement,
   onNotice,
@@ -194,6 +198,8 @@ export function RemoteApp({
   desktopLayout?: boolean
   compactPlayer?: boolean
   sidebarLayout?: 'full' | 'compact' | 'hidden'
+  playerDetailsSide?: PlayerDetailsSide
+  onPlayerDetailsSideChange?: (side: PlayerDetailsSide) => void
   libraryIntro?: ReactNode
   renderManagement?: (controls: {
     ownership: ReactNode
@@ -1445,29 +1451,6 @@ export function RemoteApp({
     </div>
   )
 
-  const seekByButton = (direction: -1 | 1) => {
-    const label = direction === -1 ? '5秒戻る' : '5秒進む'
-    return (
-      <button
-        className="remote-icon"
-        aria-label={label}
-        title={label}
-        disabled={
-          disabled ||
-          !player?.trackId ||
-          !player.duration ||
-          player.waiting !== null ||
-          (direction === -1
-            ? player.position <= 0
-            : player.position >= player.duration)
-        }
-        onMouseDown={preventPlaybackButtonFocus}
-        onClick={() => void command({ type: 'seekBy', direction })}
-      >
-        <SeekIcon direction={direction} size={26} />
-      </button>
-    )
-  }
   const transportControls = (inInfo = false) => {
     const dockedFooter = dockedPlayer && !inInfo
     return (
@@ -1477,9 +1460,7 @@ export function RemoteApp({
         aria-label={inInfo ? '再生操作' : undefined}
       >
         <div className="remote-transport-main" data-playback-shortcut>
-          {!dockedFooter && seekByButton(-1)}
           {playPauseButton(inInfo)}
-          {!dockedFooter && seekByButton(1)}
         </div>
         <div className="remote-transport-secondary">
           {stopButton(inInfo)}
@@ -1663,7 +1644,7 @@ export function RemoteApp({
     <CoverLoaderContext.Provider value={coverLoader}>
       <div
         ref={scrollPanel}
-        className={`remote-shell${renderManagement ? ' portable-shell' : ''}${desktopLayout ? ` portable-desktop portable-sidebar-${sidebarLayout}` : ''}${dockedPlayerOpen ? ' portable-player-open' : ''}`}
+        className={`remote-shell${renderManagement ? ' portable-shell' : ''}${desktopLayout ? ` portable-desktop portable-sidebar-${sidebarLayout}` : ''}${dockedPlayerOpen ? ` portable-player-open portable-player-${playerDetailsSide}` : ''}`}
         aria-busy={pending}
       >
         {renderSidebar?.(navigation)}
@@ -2569,6 +2550,8 @@ export function RemoteApp({
                   <PlayerDetails
                     id={playerDetailsId}
                     docked={dockedPlayer}
+                    side={playerDetailsSide}
+                    onSideChange={onPlayerDetailsSideChange}
                     trigger={playerDetailsTrigger}
                     onClose={() => setPlayerExpanded(false)}
                     onShowTags={
@@ -2772,6 +2755,8 @@ export function RemoteApp({
 function PlayerDetails({
   id,
   docked,
+  side,
+  onSideChange,
   trigger,
   children,
   onClose,
@@ -2779,6 +2764,8 @@ function PlayerDetails({
 }: {
   id: string
   docked: boolean
+  side: PlayerDetailsSide
+  onSideChange?: (side: PlayerDetailsSide) => void
   trigger: RefObject<HTMLButtonElement | null>
   children: ReactNode
   onClose: () => void
@@ -2788,6 +2775,9 @@ function PlayerDetails({
   const heading = useRef<HTMLHeadingElement>(null)
   const dismissedWithPointer = useRef(false)
   const actions = useRemoteActionMenu()
+  const switchSide = docked ? onSideChange : undefined
+  const nextSide = side === 'left' ? 'right' : 'left'
+  const SideIcon = nextSide === 'left' ? PanelLeft : PanelRight
   const detailsSwipe = useSwipe('down', () => {
     dismissedWithPointer.current = true
     onClose()
@@ -2842,7 +2832,7 @@ function PlayerDetails({
           {docked ? '曲の情報' : '再生コントロール'}
         </h2>
         <div className="remote-player-detail-actions">
-          {onShowTags && (
+          {(onShowTags || switchSide) && (
             <details
               ref={actions}
               className="remote-track-actions"
@@ -2855,24 +2845,49 @@ function PlayerDetails({
                 }
               }}
             >
-              <summary role="button" aria-label="再生中の曲のメニュー">
+              <summary
+                role="button"
+                aria-label={
+                  docked ? '曲の情報のメニュー' : '再生中の曲のメニュー'
+                }
+              >
                 <MoreHorizontal size={21} />
               </summary>
               <div className="remote-track-menu">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const menu = actions.current!
-                    menu.open = false
-                    menu
-                      .querySelector('summary')
-                      ?.focus({ preventScroll: true })
-                    onShowTags()
-                  }}
-                >
-                  <Tag size={18} />
-                  タグ一覧
-                </button>
+                {switchSide && (
+                  <button
+                    type="button"
+                    onMouseDown={preventPlaybackButtonFocus}
+                    onClick={(event) => {
+                      const menu = actions.current!
+                      menu.open = false
+                      if (event.detail === 0)
+                        menu
+                          .querySelector('summary')
+                          ?.focus({ preventScroll: true })
+                      switchSide(nextSide)
+                    }}
+                  >
+                    <SideIcon size={18} aria-hidden="true" />
+                    曲の情報を{nextSide === 'left' ? '左' : '右'}に表示
+                  </button>
+                )}
+                {onShowTags && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const menu = actions.current!
+                      menu.open = false
+                      menu
+                        .querySelector('summary')
+                        ?.focus({ preventScroll: true })
+                      onShowTags()
+                    }}
+                  >
+                    <Tag size={18} />
+                    タグ一覧
+                  </button>
+                )}
               </div>
             </details>
           )}

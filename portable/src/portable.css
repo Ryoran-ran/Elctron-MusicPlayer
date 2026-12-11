@@ -602,6 +602,13 @@ button.portable-update-button {
   --portable-footer-space: 0px;
   padding-right: calc(var(--portable-gutter) + var(--portable-info-width));
 }
+.remote-shell.portable-desktop.portable-player-left {
+  margin-left: calc(var(--portable-sidebar-width) + var(--portable-info-width));
+  padding-right: var(--portable-gutter);
+}
+.portable-player-left .portable-sidebar {
+  left: var(--portable-info-width);
+}
 .portable-player-open .portable-library-intro {
   flex-wrap: wrap;
 }
@@ -1150,6 +1157,11 @@ button.portable-update-button {
   height: auto;
   border-left: 1px solid var(--line);
 }
+.portable-desktop.portable-player-left .portable-player-info {
+  inset: 0 auto 0 0;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
 .portable-player-info > header {
   min-height: calc(58px + env(safe-area-inset-top, 0px));
   padding: calc(6px + env(safe-area-inset-top, 0px))
@@ -1166,6 +1178,10 @@ button.portable-update-button {
 .portable-player-info .remote-player-details-body {
   padding: 20px max(22px, env(safe-area-inset-right, 0px))
     calc(24px + env(safe-area-inset-bottom, 0px)) 22px;
+}
+.portable-player-left .portable-player-info > header,
+.portable-player-left .portable-player-info .remote-player-details-body {
+  padding-left: max(22px, env(safe-area-inset-left, 0px));
 }
 .portable-player-info .remote-player-detail-jacket {
   width: min(100%, 184px, 22dvh);
