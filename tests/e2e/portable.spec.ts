@@ -557,6 +557,15 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       preview.locator('.remote-albums .remote-audio-source'),
     ).toHaveText(['サンプル音源', 'サンプル音源'])
     expect(await paused(preview)).toBe(true)
+    await expect(
+      preview.getByRole('button', {
+        name: '再生中のアルバムを開く',
+        exact: true,
+      }),
+    ).toBeDisabled()
+    await expect(
+      preview.getByRole('button', { name: '再生詳細を開く', exact: true }),
+    ).toBeEnabled()
     await preview.screenshot({
       path: '.test-data/portable-preview-samples.png',
     })
@@ -676,7 +685,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       )
       .toBe(30)
     const miniTrack = preview.getByRole('button', {
-      name: '再生詳細を開く',
+      name: '再生中のアルバムを開く',
       exact: true,
     })
     await expect(miniTrack.locator('strong')).toHaveText('ワルツ')
@@ -2159,7 +2168,7 @@ test('phone swipes navigate the library and player without changing playback', a
     await song.click()
     await expect.poll(() => paused(page)).toBe(false)
     const mini = (await page
-      .getByRole('button', { name: '再生詳細を開く' })
+      .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
       .boundingBox())!
     await swipe(mini.x + mini.width / 2, mini.y + mini.height / 2, 0, -115)
     const details = page.getByRole('dialog', { name: '再生コントロール' })
@@ -2999,7 +3008,7 @@ test('portable song rows use source icons and player titles scroll automatically
     await expectEllipsis()
     await longRow.click()
     const miniTagTrack = page.getByRole('button', {
-      name: '再生詳細を開く',
+      name: '再生中のアルバムを開く',
       exact: true,
     })
     await expect(miniTagTrack.locator('strong')).toHaveText('ワルツ')
@@ -5973,6 +5982,18 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await expect(openAlbum).not.toBeVisible()
     await expect(albumHeading).toBeVisible()
     await expect(panel).toBeVisible()
+    await page
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
+    await expect(albumHeading).toHaveCount(0)
+    const desktopAlbum = footer.getByRole('button', {
+      name: '再生中のアルバムを開く',
+      exact: true,
+    })
+    await desktopAlbum.locator('.remote-cover').click()
+    await expect(albumHeading).toBeVisible()
+    await expect(panel).toBeVisible()
+    await expect(desktopAlbum).not.toBeFocused()
     expect(await paused(page)).toBe(false)
     expect(
       await page
@@ -6015,6 +6036,7 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await trigger.click()
     await page.setViewportSize({ width: 820, height: 720 })
     await expect(panel).toHaveCount(0)
+    await page.setViewportSize({ width: 320, height: 900 })
     const mini = page.locator('.remote-compact-player')
     await expect(mini.getByRole('slider', { name: '再生位置' })).toBeEnabled()
     await mini.getByRole('slider', { name: '再生位置' }).press('ArrowRight')
@@ -6025,6 +6047,24 @@ test('the desktop Portable player stays slim and opens track information alongsi
           .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
       )
       .toBeGreaterThan(0)
+    await page
+      .getByRole('button', { name: 'アルバム一覧', exact: true })
+      .click()
+    await expect(albumHeading).toHaveCount(0)
+    const pausedPosition = await mini
+      .getByRole('slider', { name: '再生位置' })
+      .inputValue()
+    await mini
+      .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
+      .locator('strong')
+      .click()
+    await expect(albumHeading).toBeVisible()
+    await expect(mini.getByRole('slider', { name: '再生位置' })).toHaveValue(
+      pausedPosition,
+    )
+    await expect(
+      mini.getByRole('button', { name: '再生詳細を開く', exact: true }),
+    ).toBeInViewport({ ratio: 1 })
     const details = await openPlayer(page)
     await expect(details.getByRole('slider', { name: '音量' })).toBeVisible()
     await expect(details).toContainText('105%')

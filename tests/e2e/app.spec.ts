@@ -167,7 +167,12 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
       page.getByRole('button', { name: '再生', exact: true }),
     ).toBeDisabled()
     const footer = page.getByRole('contentinfo', { name: '音楽プレーヤー' })
+    const openPlayingAlbum = footer.getByRole('button', {
+      name: '再生中のアルバムを開く',
+      exact: true,
+    })
     const info = page.getByRole('complementary', { name: '曲の情報' })
+    await expect(openPlayingAlbum).toBeDisabled()
     await expect(info).toHaveCount(0)
     await expect(footer.getByRole('slider', { name: '音量' })).toHaveCount(0)
     await openNativePlayerInfo(page)
@@ -304,9 +309,8 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
     const playingSource = await page.locator('audio').getAttribute('src')
-    await page
-      .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
-      .click()
+    await openPlayingAlbum.locator('.cover').click()
+    await expect(openPlayingAlbum).not.toBeFocused()
     await expect(
       page.getByRole('heading', { name: '01 Waltz Practice', exact: true }),
     ).toBeVisible()
@@ -317,7 +321,7 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await page.getByRole('button', { name: '02 Rumba Practice' }).click()
-    await page
+    await info
       .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
       .focus()
     await page.keyboard.press('Enter')
@@ -335,6 +339,13 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
     const position = await page
       .locator('audio')
       .evaluate((audio) => (audio as HTMLAudioElement).currentTime)
+    await openPlayingAlbum.press('Enter')
+    await expect(
+      page.getByRole('heading', { name: '01 Waltz Practice', exact: true }),
+    ).toBeVisible()
+    await expect(
+      footer.getByRole('button', { name: '再生', exact: true }),
+    ).toBeVisible()
     await page.waitForTimeout(250)
     expect(
       await page
@@ -350,6 +361,7 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
         ),
       )
       .toBeCloseTo(position, 1)
+    await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await page.getByRole('button', { name: '停止', exact: true }).click()
     await expect(
       page.getByRole('slider', { name: '再生位置', exact: true }),
@@ -1049,6 +1061,7 @@ test('album-style playlist pages and bulk album selection preserve playback, sel
       new RegExp(`/track/${b.tracks[0].id}$`),
     )
     await page
+      .getByRole('complementary', { name: '曲の情報', exact: true })
       .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
       .click()
     await expect(

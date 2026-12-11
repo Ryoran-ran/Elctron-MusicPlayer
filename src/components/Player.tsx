@@ -226,13 +226,21 @@ export function Player({
   return (
     <>
       <footer className="player" aria-label="音楽プレーヤー">
-        <div className="now-playing">
+        <button
+          type="button"
+          className="now-playing"
+          aria-label="再生中のアルバムを開く"
+          title={selection ? `${selection.album.title}を開く` : undefined}
+          disabled={!selection}
+          onMouseDown={preventPlaybackButtonFocus}
+          onClick={onOpenAlbum}
+        >
           <Cover album={selection?.album ?? null} token={selection?.token} />
-          <div>
+          <span>
             <strong>{title}</strong>
             {status && <span className="eyebrow">{status}</span>}
-          </div>
-        </div>
+          </span>
+        </button>
         <div className={`playback ${player.waiting ? 'is-waiting' : ''}`}>
           {player.waiting && selection && (
             <section

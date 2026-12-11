@@ -28,6 +28,7 @@ import {
   VolumeX,
   Timer,
   ChevronDown,
+  ChevronUp,
   RotateCw,
   RotateCcw,
   SkipForward,
@@ -2274,9 +2275,14 @@ export function RemoteApp({
                       </div>
                       <div className="remote-compact-bar">
                         <button
-                          ref={playerDetailsTrigger}
+                          ref={sharedLibrary ? undefined : playerDetailsTrigger}
+                          type="button"
                           className="remote-compact-track"
-                          aria-label="再生詳細を開く"
+                          aria-label={
+                            sharedLibrary
+                              ? '再生中のアルバムを開く'
+                              : '再生詳細を開く'
+                          }
                           aria-describedby={
                             compactTagPriority
                               ? compactTrackLabelId
@@ -2284,13 +2290,27 @@ export function RemoteApp({
                                 ? nextLabelId
                                 : undefined
                           }
-                          aria-haspopup="dialog"
-                          aria-expanded={playerExpanded}
-                          aria-controls={
-                            playerExpanded ? playerDetailsId : undefined
+                          aria-haspopup={sharedLibrary ? undefined : 'dialog'}
+                          aria-expanded={
+                            sharedLibrary ? undefined : playerExpanded
                           }
+                          aria-controls={
+                            !sharedLibrary && playerExpanded
+                              ? playerDetailsId
+                              : undefined
+                          }
+                          title={
+                            sharedLibrary && current
+                              ? `${current.album.title}を開く`
+                              : undefined
+                          }
+                          disabled={sharedLibrary && !current}
                           onMouseDown={preventPlaybackButtonFocus}
-                          onClick={() => setPlayerExpanded(true)}
+                          onClick={
+                            sharedLibrary
+                              ? openPlayingAlbum
+                              : () => setPlayerExpanded(true)
+                          }
                         >
                           <RemoteCover album={current?.album} />
                           <span
@@ -2414,13 +2434,43 @@ export function RemoteApp({
                             <Square size={20} />
                           </button>
                         </div>
+                        {sharedLibrary && (
+                          <button
+                            ref={playerDetailsTrigger}
+                            type="button"
+                            className="remote-icon portable-info-toggle"
+                            aria-label="再生詳細を開く"
+                            aria-haspopup="dialog"
+                            aria-expanded={playerExpanded}
+                            aria-controls={
+                              playerExpanded ? playerDetailsId : undefined
+                            }
+                            title="再生詳細を開く"
+                            onMouseDown={preventPlaybackButtonFocus}
+                            onClick={() => setPlayerExpanded(true)}
+                          >
+                            <ChevronUp size={20} aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </>
                   ) : (
                     <>
                       <div className="remote-mini-track">
                         {dockedPlayer ? (
-                          <div className="portable-mini-track-content">
+                          <button
+                            type="button"
+                            className="portable-mini-track-content"
+                            aria-label="再生中のアルバムを開く"
+                            title={
+                              current
+                                ? `${current.album.title}を開く`
+                                : undefined
+                            }
+                            disabled={!current}
+                            onMouseDown={preventPlaybackButtonFocus}
+                            onClick={openPlayingAlbum}
+                          >
                             <RemoteCover album={current?.album} />
                             <span>
                               {playerTrackTitle}
@@ -2430,7 +2480,7 @@ export function RemoteApp({
                                 </small>
                               )}
                             </span>
-                          </div>
+                          </button>
                         ) : (
                           <>
                             <button

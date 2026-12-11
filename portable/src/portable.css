@@ -872,7 +872,7 @@
   width: 40px;
   height: 40px;
 }
-.portable-mini-track-content {
+.portable-desktop .remote-mini-track > .portable-mini-track-content {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
@@ -880,6 +880,17 @@
   width: 100%;
   min-height: 46px;
   padding: 3px 7px;
+  border-radius: 8px;
+}
+.portable-shell .remote-compact-track:disabled,
+.portable-mini-track-content:disabled {
+  opacity: 1;
+}
+.portable-shell .remote-compact-track:hover:not(:disabled),
+.portable-desktop
+  .remote-mini-track
+  > .portable-mini-track-content:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .portable-info-toggle {
   justify-self: end;

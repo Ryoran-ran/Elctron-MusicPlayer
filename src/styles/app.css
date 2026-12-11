@@ -2495,6 +2495,15 @@ svg {
   border-radius: 8px;
   text-align: left;
 }
+.now-playing:disabled {
+  opacity: 1;
+}
+.now-playing:hover:not(:disabled) {
+  background: #f4f1fb;
+}
+.now-playing:hover:not(:disabled) strong {
+  color: var(--accent);
+}
 .player-settings-button,
 .player-info-toggle {
   display: grid;
