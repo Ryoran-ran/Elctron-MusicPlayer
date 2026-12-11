@@ -124,7 +124,7 @@ export function SettingsPanel({
           <div className="settings-switches">
             <SettingSwitch
               label="タグを優先"
-              description="曲一覧のダンス種目と再生時間を強調し、接続中のPortable版にも反映します。"
+              description="このPCの曲一覧でダンス種目と再生時間を強調します。"
               checked={tagPriority}
               disabled={working || savingDisplay || displayDisabled}
               onChange={(enabled) =>

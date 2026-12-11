@@ -28,7 +28,6 @@ import {
   VolumeX,
   Timer,
   ChevronDown,
-  ChevronUp,
   RotateCw,
   RotateCcw,
   SkipForward,
@@ -969,7 +968,7 @@ export function RemoteApp({
   }
   function albumCards(items: RemoteLibrary['albums'], inGroup = false) {
     return (
-      <div className="remote-albums">
+      <div className="remote-albums remote-album-cards">
         {items.map((item) => {
           const source = albumSourceLabel(item.id)
           const sourceId = `album-source-${item.id}`
@@ -2255,8 +2254,6 @@ export function RemoteApp({
                               <strong>{compactCountdown}</strong> 秒
                             </span>
                           </div>
-                        ) : sharedLibrary ? (
-                          seekControl()
                         ) : (
                           <>
                             <span aria-hidden="true">
@@ -2281,42 +2278,24 @@ export function RemoteApp({
                       </div>
                       <div className="remote-compact-bar">
                         <button
-                          ref={sharedLibrary ? undefined : playerDetailsTrigger}
+                          ref={playerDetailsTrigger}
                           type="button"
                           className="remote-compact-track"
-                          aria-label={
-                            sharedLibrary
-                              ? '再生中のアルバムを開く'
-                              : '再生詳細を開く'
-                          }
+                          aria-label="再生詳細を開く"
                           aria-describedby={
                             compactTagPriority
                               ? compactTrackLabelId
-                              : showNextPlayback && !sharedLibrary
+                              : showNextPlayback
                                 ? nextLabelId
                                 : undefined
                           }
-                          aria-haspopup={sharedLibrary ? undefined : 'dialog'}
-                          aria-expanded={
-                            sharedLibrary ? undefined : playerExpanded
-                          }
+                          aria-haspopup="dialog"
+                          aria-expanded={playerExpanded}
                           aria-controls={
-                            !sharedLibrary && playerExpanded
-                              ? playerDetailsId
-                              : undefined
+                            playerExpanded ? playerDetailsId : undefined
                           }
-                          title={
-                            sharedLibrary && current
-                              ? `${current.album.title}を開く`
-                              : undefined
-                          }
-                          disabled={sharedLibrary && !current}
                           onMouseDown={preventPlaybackButtonFocus}
-                          onClick={
-                            sharedLibrary
-                              ? openPlayingAlbum
-                              : () => setPlayerExpanded(true)
-                          }
+                          onClick={() => setPlayerExpanded(true)}
                         >
                           <RemoteCover album={current?.album} />
                           <span
@@ -2342,30 +2321,24 @@ export function RemoteApp({
                             ) : (
                               <>
                                 {playerTrackTitle}
-                                {(!sharedLibrary ||
-                                  loadingTrack ||
-                                  player?.fading ||
-                                  fadeText) && (
-                                  <small
-                                    title={
-                                      compactCountdown == null
-                                        ? statusText
-                                        : undefined
-                                    }
-                                  >
-                                    {loadingTrack ||
-                                    (!sharedLibrary &&
-                                      player?.waiting != null) ||
-                                    player?.fading ||
-                                    fadeText
+                                <small
+                                  title={
+                                    compactCountdown == null
                                       ? statusText
-                                      : (current?.album.title ??
-                                        (local
-                                          ? '音楽はこの端末から再生します'
-                                          : '音楽はPCから再生します'))}
-                                  </small>
-                                )}
-                                {showNextPlayback && !sharedLibrary && (
+                                      : undefined
+                                  }
+                                >
+                                  {loadingTrack ||
+                                  (!sharedLibrary && player?.waiting != null) ||
+                                  player?.fading ||
+                                  fadeText
+                                    ? statusText
+                                    : (current?.album.title ??
+                                      (local
+                                        ? '音楽はこの端末から再生します'
+                                        : '音楽はPCから再生します'))}
+                                </small>
+                                {showNextPlayback && (
                                   <PlaybackNext
                                     next={nextPlayback}
                                     id={nextLabelId}
@@ -2440,24 +2413,6 @@ export function RemoteApp({
                             <Square size={20} />
                           </button>
                         </div>
-                        {sharedLibrary && (
-                          <button
-                            ref={playerDetailsTrigger}
-                            type="button"
-                            className="remote-icon portable-info-toggle"
-                            aria-label="再生詳細を開く"
-                            aria-haspopup="dialog"
-                            aria-expanded={playerExpanded}
-                            aria-controls={
-                              playerExpanded ? playerDetailsId : undefined
-                            }
-                            title="再生詳細を開く"
-                            onMouseDown={preventPlaybackButtonFocus}
-                            onClick={() => setPlayerExpanded(true)}
-                          >
-                            <ChevronUp size={20} aria-hidden="true" />
-                          </button>
-                        )}
                       </div>
                     </>
                   ) : (

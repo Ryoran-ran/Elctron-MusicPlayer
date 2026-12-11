@@ -141,15 +141,24 @@ function App() {
   const [desktop, setDesktop] = useState(
     () => matchMedia('(min-width: 1100px)').matches,
   )
+  const [touchPlayer, setTouchPlayer] = useState(
+    () => matchMedia('(pointer: coarse)').matches,
+  )
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   const [tagPriority, setTagPriority] = useState(false)
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   useEffect(() => {
-    const media = matchMedia('(min-width: 1100px)')
-    const resize = () => setDesktop(media.matches)
-    media.addEventListener('change', resize)
-    return () => media.removeEventListener('change', resize)
+    const wide = matchMedia('(min-width: 1100px)')
+    const touch = matchMedia('(pointer: coarse)')
+    const resize = () => setDesktop(wide.matches)
+    const updatePointer = () => setTouchPlayer(touch.matches)
+    wide.addEventListener('change', resize)
+    touch.addEventListener('change', updatePointer)
+    return () => {
+      wide.removeEventListener('change', resize)
+      touch.removeEventListener('change', updatePointer)
+    }
   }, [])
   const [initializationError, setInitializationError] = useState<string | null>(
     null,
@@ -253,20 +262,6 @@ function App() {
   )
   const [busy, setBusy] = useState(false)
   const [initialized, setInitialized] = useState(false)
-  const sharedTagPriority = state.connected ? state.tagPriority : undefined
-  const effectiveTagPriority = sharedTagPriority ?? tagPriority
-  useEffect(() => {
-    if (
-      !initialized ||
-      sharedTagPriority === undefined ||
-      sharedTagPriority === tagPriority
-    )
-      return
-    setTagPriority(sharedTagPriority)
-    void setSetting('tagPriority', sharedTagPriority).catch((error) =>
-      reportError(message(error)),
-    )
-  }, [initialized, reportError, sharedTagPriority, tagPriority])
   const [download, setDownload] = useState<string | null>(null)
   const transfer = useRef<AbortController | null>(null)
   const [offlineReady, setOfflineReady] = useState(false)
@@ -1092,9 +1087,9 @@ function App() {
         }
         header={header}
         desktopLayout={desktop}
-        compactPlayer={!desktop}
+        compactPlayer={!desktop || touchPlayer}
         sidebarOpen={sidebarOpen}
-        tagPriority={effectiveTagPriority}
+        tagPriority={tagPriority}
         savedAlbumsOnly={savedAlbumsOnly}
         onSavedAlbumsOnlyChange={(value) => {
           setSavedAlbumsOnly(value)
@@ -1421,22 +1416,14 @@ function App() {
                       className="remote-album-filter"
                       role="group"
                       aria-labelledby="portable-track-display-title"
-                      aria-describedby={
-                        sharedTagPriority === undefined
-                          ? 'portable-track-display-description'
-                          : 'portable-track-display-description portable-track-display-source'
-                      }
+                      aria-describedby="portable-track-display-description"
                     >
                       {([false, true] as const).map((value) => (
                         <button
                           key={String(value)}
                           type="button"
-                          aria-pressed={effectiveTagPriority === value}
-                          disabled={
-                            busy ||
-                            !initialized ||
-                            sharedTagPriority !== undefined
-                          }
+                          aria-pressed={tagPriority === value}
+                          disabled={busy || !initialized}
                           onClick={() =>
                             void action(async () => {
                               if (value === tagPriority) return
@@ -1450,14 +1437,8 @@ function App() {
                       ))}
                     </div>
                     <p id="portable-track-display-description">
-                      タグ優先では、ダンス種目の下に曲名を表示し、再生時間を強調します。
+                      タグ優先では、ダンス種目の下に曲名を表示し、再生時間を強調します。設定はこの端末に保存します。
                     </p>
-                    {sharedTagPriority !== undefined && (
-                      <p id="portable-track-display-source">
-                        <LockKeyhole size={13} aria-hidden="true" />
-                        接続中のPCの表示設定を使用しています。
-                      </p>
-                    )}
                   </section>
                   <label className="remote-setting-heading portable-tag-suggestion-toggle">
                     <span>
