@@ -232,14 +232,6 @@
 .portable-compact-timeline {
   min-height: 26px;
 }
-.portable-compact-timeline .remote-seek {
-  width: 100%;
-  margin: 0;
-}
-.portable-compact-timeline .remote-seek input {
-  pointer-events: auto;
-  margin: 0;
-}
 .portable-compact-timer {
   display: flex;
   flex: 1;
@@ -549,8 +541,6 @@
     padding: 12px 24px calc(10px + env(safe-area-inset-bottom, 0px));
     border-radius: 18px 18px 0 0;
   }
-}
-@media (min-width: 700px) and (max-width: 1099px) {
   .portable-shell .remote-player.remote-compact-player {
     padding: 10px 24px calc(10px + env(safe-area-inset-bottom, 0px));
   }
@@ -575,7 +565,7 @@
    with the narrow layout; only navigation placement and presentation change. */
 .remote-shell.portable-desktop {
   --portable-sidebar-width: 230px;
-  --portable-info-width: clamp(272px, 25vw, 340px);
+  --portable-info-width: clamp(320px, 29vw, 380px);
   max-width: none;
   margin: 0 0 0 var(--portable-sidebar-width);
   padding: 0 40px calc(var(--remote-player-height, 78px) + 32px);
@@ -754,6 +744,9 @@
 .portable-desktop .portable-toolbar {
   margin: 18px 0 0;
 }
+.portable-desktop .remote-collection-source {
+  margin-top: 14px;
+}
 .portable-desktop .portable-toolbar > nav {
   width: min(100%, 340px);
 }
@@ -813,6 +806,44 @@
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 24px;
 }
+.portable-shell .remote-album-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 102px), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+@media (min-width: 600px) {
+  .portable-shell .remote-album-cards {
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    gap: 14px;
+  }
+}
+.portable-desktop .remote-album-cards {
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 18px;
+}
+.portable-shell .remote-album-cards > button {
+  display: block;
+}
+.portable-shell
+  .remote-album-cards
+  > button
+  > .remote-cover
+  > :is(img, .remote-cover-placeholder) {
+  /* The square frame sets the height independently of its image. */
+  position: absolute;
+  inset: 0;
+}
+.portable-shell:not(.portable-desktop) .remote-album-cards .remote-card-text {
+  gap: 4px;
+  padding: 8px;
+}
+.portable-shell:not(.portable-desktop)
+  .remote-album-cards
+  .remote-card-text
+  strong {
+  font-size: 13px;
+  line-height: 1.35;
+}
 .portable-desktop .remote-albums > button {
   border: 0;
   background: transparent;
@@ -838,7 +869,7 @@
   width: 33%;
   height: 33%;
 }
-.portable-desktop .remote-player {
+.portable-desktop .remote-player:not(.remote-compact-player) {
   left: 0;
   right: 0;
   transform: none;
@@ -882,11 +913,9 @@
   padding: 3px 7px;
   border-radius: 8px;
 }
-.portable-shell .remote-compact-track:disabled,
 .portable-mini-track-content:disabled {
   opacity: 1;
 }
-.portable-shell .remote-compact-track:hover:not(:disabled),
 .portable-desktop
   .remote-mini-track
   > .portable-mini-track-content:hover:not(:disabled) {
@@ -906,6 +935,10 @@
 .portable-desktop .remote-mini-track small {
   margin: 0;
 }
+.portable-mini-track-content > span > small:not(.remote-play-status) {
+  margin-top: 3px;
+  font-size: 11px;
+}
 .portable-desktop .remote-control-main {
   min-width: 0;
 }
@@ -917,7 +950,7 @@
 }
 .portable-desktop .remote-player .remote-transport-area {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 12px;
   min-height: 46px;
@@ -926,7 +959,7 @@
   flex-wrap: nowrap;
   gap: 6px;
 }
-.portable-desktop .remote-player .remote-icon {
+.portable-desktop .remote-player:not(.remote-compact-player) .remote-icon {
   min-width: 44px;
   min-height: 44px;
   padding: 4px;
@@ -939,16 +972,56 @@
   margin: 0;
   gap: 4px;
 }
-.portable-desktop-waiting {
-  position: relative;
+.portable-footer-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.portable-desktop-waiting > .remote-transport,
+.portable-footer-options > .remote-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--accent);
+  background: transparent;
+}
+.portable-footer-options > button:hover:not(:disabled),
+.portable-footer-mode:has(select:enabled):hover,
+.portable-footer-mode[data-looping='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.portable-footer-mode {
+  position: relative;
+  gap: 2px;
+}
+.portable-footer-mode:has(select:disabled) {
+  opacity: 0.45;
+}
+.portable-footer-mode:has(select:focus-visible) {
+  outline: 3px solid #b8a9ef;
+  outline-offset: 2px;
+}
+.portable-footer-mode select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.portable-desktop-waiting > .remote-transport {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
 .portable-desktop-waiting > .remote-seek {
+  grid-area: 1 / 2;
   visibility: hidden;
 }
 .remote-countdown.portable-desktop-countdown {
-  position: absolute;
-  inset: 0;
+  grid-area: 1 / 1 / 2 / 3;
   flex-direction: row;
   gap: 8px;
   margin: 0;
@@ -989,7 +1062,7 @@
 }
 .portable-info-controls {
   display: grid;
-  gap: 10px;
+  gap: 14px;
 }
 .portable-info-controls .remote-transport {
   flex-wrap: nowrap;
@@ -1023,7 +1096,7 @@
 }
 .portable-player-info > header {
   min-height: 58px;
-  padding: 6px 14px 6px 18px;
+  padding: 6px 14px 6px 22px;
   border-bottom: 1px solid var(--line);
 }
 .portable-player-info > header h2 {
@@ -1034,10 +1107,10 @@
   order: 1;
 }
 .portable-player-info .remote-player-details-body {
-  padding: 20px 18px;
+  padding: 20px 22px 24px;
 }
 .portable-player-info .remote-player-detail-jacket {
-  width: min(100%, 200px, 25dvh);
+  width: min(100%, 184px, 22dvh);
   margin-inline: auto;
 }
 .portable-player-info .remote-player-detail-jacket > .remote-cover {
@@ -1297,14 +1370,6 @@
 }
 .portable-track-display p {
   margin-top: 8px;
-}
-#portable-track-display-source {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-#portable-track-display-source svg {
-  flex-shrink: 0;
 }
 .portable-tag-suggestion-toggle {
   border-top: 1px solid var(--line);

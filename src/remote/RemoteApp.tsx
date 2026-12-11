@@ -21,6 +21,7 @@ import {
   Search,
   X,
   SlidersHorizontal,
+  Settings2,
   Library,
   FolderOpen,
   ListMusic,
@@ -28,7 +29,6 @@ import {
   VolumeX,
   Timer,
   ChevronDown,
-  ChevronUp,
   RotateCw,
   RotateCcw,
   SkipForward,
@@ -42,6 +42,7 @@ import {
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { PlaybackNext } from '../components/PlaybackNext'
+import { PlaybackModeSelect } from '../components/PlaybackModeSelect'
 import { SeekIcon } from '../components/SeekIcon'
 import {
   REMOTE_EVENTS_PATH,
@@ -301,12 +302,13 @@ export function RemoteApp({
     sharedLibrary ? 'dance-portable-player-details-open' : undefined,
   )
   const nextLabelId = useId()
-  const compactTrackLabelId = useId()
+  const playerTrackLabelId = useId()
   const playerDetailsId = useId()
   const playerDetailsTrigger = useRef<HTMLButtonElement>(null)
   const compactPlayer = compactPlayerOverride ?? phone
-  const previousCompactPlayer = useRef(compactPlayer)
-  const dockedPlayer = sharedLibrary && desktopLayout && !compactPlayer
+  const dockedPlayer = sharedLibrary && desktopLayout
+  const modalPlayerOpen = compactPlayer && !dockedPlayer && playerExpanded
+  const previousPlayerLayout = useRef({ compactPlayer, dockedPlayer })
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
   const albumList = useRef<{ top: number; query: string } | null>(null)
@@ -487,10 +489,15 @@ export function RemoteApp({
   }, [])
 
   useLayoutEffect(() => {
-    if (previousCompactPlayer.current === compactPlayer) return
-    previousCompactPlayer.current = compactPlayer
+    const previous = previousPlayerLayout.current
+    if (
+      previous.compactPlayer === compactPlayer &&
+      previous.dockedPlayer === dockedPlayer
+    )
+      return
+    previousPlayerLayout.current = { compactPlayer, dockedPlayer }
     setPlayerExpanded(false)
-  }, [compactPlayer, setPlayerExpanded])
+  }, [compactPlayer, dockedPlayer, setPlayerExpanded])
 
   useEffect(() => {
     const element = playerPanel.current
@@ -639,12 +646,19 @@ export function RemoteApp({
     ) ?? []
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
   const currentTitle = current?.track.title ?? '曲を選択してください'
-  const compactTagPriority =
-    sharedLibrary && compactPlayer && tagPriority && !!current
+  const playerTagPriority = sharedLibrary && tagPriority && !!current
   const currentTagHeading =
-    (compactTagPriority || (dockedPlayer && tagPriority)) && current
+    playerTagPriority && current
       ? trackTagHeading(current.track.tags, true)
       : ''
+  const playerTagTitle = playerTagPriority && (
+    <>
+      <strong title={currentTagHeading || currentTitle}>
+        {currentTagHeading || currentTitle}
+      </strong>
+      {currentTagHeading && <small title={currentTitle}>{currentTitle}</small>}
+    </>
+  )
   const detailTags =
     sharedLibrary &&
     (compactPlayer || dockedPlayer) &&
@@ -969,7 +983,7 @@ export function RemoteApp({
   }
   function albumCards(items: RemoteLibrary['albums'], inGroup = false) {
     return (
-      <div className="remote-albums">
+      <div className="remote-albums remote-album-cards">
         {items.map((item) => {
           const source = albumSourceLabel(item.id)
           const sourceId = `album-source-${item.id}`
@@ -1205,7 +1219,7 @@ export function RemoteApp({
       </div>
     )
   }
-  const countdownOnArtwork = sharedLibrary && compactPlayer && playerExpanded
+  const countdownOnArtwork = sharedLibrary && modalPlayerOpen
   const desktopCountdown =
     sharedLibrary && desktopLayout && !compactPlayer ? player?.waiting : null
   const compactCountdown = sharedLibrary ? player?.waiting : null
@@ -1301,16 +1315,24 @@ export function RemoteApp({
       <SkipForward size={21} />
     </button>
   )
-  const settingsButton = (
+  const settingsButton = (label?: string) => (
     <button
+      type="button"
       className="remote-icon remote-mode-chip remote-transport-options"
-      aria-label={compactPlayer || dockedPlayer ? '再生設定' : undefined}
+      aria-label={
+        label ?? (compactPlayer || dockedPlayer ? '再生設定' : undefined)
+      }
       aria-haspopup="dialog"
       title={`再生設定（${MODE_LABELS[player?.mode ?? 'single']}）`}
       disabled={disabled}
+      onMouseDown={label ? preventPlaybackButtonFocus : undefined}
       onClick={openSettings}
     >
-      <SlidersHorizontal size={18} />
+      {label ? (
+        <Settings2 size={18} aria-hidden="true" />
+      ) : (
+        <SlidersHorizontal size={18} aria-hidden="true" />
+      )}
       <span className="remote-sr-only">
         {MODE_LABELS[player?.mode ?? 'single']}
       </span>
@@ -1338,7 +1360,7 @@ export function RemoteApp({
   const playerTimeline = (label?: string) => (
     <div className="remote-player-timeline">
       {seekControl(label)}
-      {settingsButton}
+      {settingsButton()}
     </div>
   )
   const playbackAdjustments = (
@@ -1435,7 +1457,7 @@ export function RemoteApp({
         <div className="remote-transport-secondary">
           {stopButton(inInfo)}
           {!dockedFooter && nextButton}
-          {!dockedPlayer && !compactPlayer && settingsButton}
+          {!dockedPlayer && !compactPlayer && settingsButton()}
         </div>
       </div>
     )
@@ -1455,6 +1477,18 @@ export function RemoteApp({
           {transportControls()}
           {!countdownOnArtwork && !dockedPlayer && countdown}
           {compactPlayer ? playerTimeline() : seekControl()}
+          {dockedPlayer && (
+            <div className="portable-footer-options">
+              <PlaybackModeSelect
+                className="remote-icon portable-footer-mode"
+                mode={player?.mode ?? 'single'}
+                labels={MODE_LABELS}
+                disabled={disabled}
+                onChange={(value) => void command({ type: 'mode', value })}
+              />
+              {settingsButton('再生バーから再生設定を開く')}
+            </div>
+          )}
           {desktopCountdown != null && (
             <section
               className="remote-countdown portable-desktop-countdown"
@@ -1652,7 +1686,7 @@ export function RemoteApp({
                   <RotateCw size={20} />
                 </button>
                 <button
-                  className={`remote-icon ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
+                  className={`remote-icon ${modalPlayerOpen ? 'remote-obscured' : ''}`}
                   aria-label="再生設定"
                   disabled={disabled}
                   onClick={openSettings}
@@ -2230,12 +2264,12 @@ export function RemoteApp({
                 <footer
                   ref={playerPanel}
                   {...(compactPlayer ? miniPlayerSwipe : {})}
-                  className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${compactPlayer && playerExpanded ? 'remote-obscured' : ''}`}
+                  className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${modalPlayerOpen ? 'remote-obscured' : ''}`}
                   role="contentinfo"
                   aria-label="再生操作"
                   aria-disabled={(!compactPlayer && pending) || undefined}
                 >
-                  {(!compactPlayer || !playerExpanded) && playbackNotice}
+                  {!modalPlayerOpen && playbackNotice}
                   {compactPlayer ? (
                     <>
                       <div
@@ -2255,8 +2289,6 @@ export function RemoteApp({
                               <strong>{compactCountdown}</strong> 秒
                             </span>
                           </div>
-                        ) : sharedLibrary ? (
-                          seekControl()
                         ) : (
                           <>
                             <span aria-hidden="true">
@@ -2281,91 +2313,54 @@ export function RemoteApp({
                       </div>
                       <div className="remote-compact-bar">
                         <button
-                          ref={sharedLibrary ? undefined : playerDetailsTrigger}
+                          ref={playerDetailsTrigger}
                           type="button"
                           className="remote-compact-track"
-                          aria-label={
-                            sharedLibrary
-                              ? '再生中のアルバムを開く'
-                              : '再生詳細を開く'
-                          }
+                          aria-label="再生詳細を開く"
                           aria-describedby={
-                            compactTagPriority
-                              ? compactTrackLabelId
-                              : showNextPlayback && !sharedLibrary
+                            playerTagPriority
+                              ? playerTrackLabelId
+                              : showNextPlayback
                                 ? nextLabelId
                                 : undefined
                           }
-                          aria-haspopup={sharedLibrary ? undefined : 'dialog'}
-                          aria-expanded={
-                            sharedLibrary ? undefined : playerExpanded
-                          }
+                          aria-haspopup="dialog"
+                          aria-expanded={playerExpanded}
                           aria-controls={
-                            !sharedLibrary && playerExpanded
-                              ? playerDetailsId
-                              : undefined
+                            playerExpanded ? playerDetailsId : undefined
                           }
-                          title={
-                            sharedLibrary && current
-                              ? `${current.album.title}を開く`
-                              : undefined
-                          }
-                          disabled={sharedLibrary && !current}
                           onMouseDown={preventPlaybackButtonFocus}
-                          onClick={
-                            sharedLibrary
-                              ? openPlayingAlbum
-                              : () => setPlayerExpanded(true)
+                          onClick={() =>
+                            setPlayerExpanded(!dockedPlayer || !playerExpanded)
                           }
                         >
                           <RemoteCover album={current?.album} />
                           <span
                             id={
-                              compactTagPriority
-                                ? compactTrackLabelId
-                                : undefined
+                              playerTagPriority ? playerTrackLabelId : undefined
                             }
                           >
-                            {compactTagPriority ? (
-                              <>
-                                <strong
-                                  title={currentTagHeading || currentTitle}
-                                >
-                                  {currentTagHeading || currentTitle}
-                                </strong>
-                                {currentTagHeading && (
-                                  <small title={currentTitle}>
-                                    {currentTitle}
-                                  </small>
-                                )}
-                              </>
-                            ) : (
+                            {playerTagTitle || (
                               <>
                                 {playerTrackTitle}
-                                {(!sharedLibrary ||
-                                  loadingTrack ||
-                                  player?.fading ||
-                                  fadeText) && (
-                                  <small
-                                    title={
-                                      compactCountdown == null
-                                        ? statusText
-                                        : undefined
-                                    }
-                                  >
-                                    {loadingTrack ||
-                                    (!sharedLibrary &&
-                                      player?.waiting != null) ||
-                                    player?.fading ||
-                                    fadeText
+                                <small
+                                  title={
+                                    compactCountdown == null
                                       ? statusText
-                                      : (current?.album.title ??
-                                        (local
-                                          ? '音楽はこの端末から再生します'
-                                          : '音楽はPCから再生します'))}
-                                  </small>
-                                )}
-                                {showNextPlayback && !sharedLibrary && (
+                                      : undefined
+                                  }
+                                >
+                                  {loadingTrack ||
+                                  (!sharedLibrary && player?.waiting != null) ||
+                                  player?.fading ||
+                                  fadeText
+                                    ? statusText
+                                    : (current?.album.title ??
+                                      (local
+                                        ? '音楽はこの端末から再生します'
+                                        : '音楽はPCから再生します'))}
+                                </small>
+                                {showNextPlayback && (
                                   <PlaybackNext
                                     next={nextPlayback}
                                     id={nextLabelId}
@@ -2440,24 +2435,6 @@ export function RemoteApp({
                             <Square size={20} />
                           </button>
                         </div>
-                        {sharedLibrary && (
-                          <button
-                            ref={playerDetailsTrigger}
-                            type="button"
-                            className="remote-icon portable-info-toggle"
-                            aria-label="再生詳細を開く"
-                            aria-haspopup="dialog"
-                            aria-expanded={playerExpanded}
-                            aria-controls={
-                              playerExpanded ? playerDetailsId : undefined
-                            }
-                            title="再生詳細を開く"
-                            onMouseDown={preventPlaybackButtonFocus}
-                            onClick={() => setPlayerExpanded(true)}
-                          >
-                            <ChevronUp size={20} aria-hidden="true" />
-                          </button>
-                        )}
                       </div>
                     </>
                   ) : (
@@ -2468,6 +2445,9 @@ export function RemoteApp({
                             type="button"
                             className="portable-mini-track-content"
                             aria-label="再生中のアルバムを開く"
+                            aria-describedby={
+                              playerTagPriority ? playerTrackLabelId : undefined
+                            }
                             title={
                               current
                                 ? `${current.album.title}を開く`
@@ -2478,12 +2458,22 @@ export function RemoteApp({
                             onClick={openPlayingAlbum}
                           >
                             <RemoteCover album={current?.album} />
-                            <span>
-                              {playerTrackTitle}
-                              {current && (
-                                <small className="remote-play-status">
-                                  {statusText}
-                                </small>
+                            <span
+                              id={
+                                playerTagPriority
+                                  ? playerTrackLabelId
+                                  : undefined
+                              }
+                            >
+                              {playerTagTitle || (
+                                <>
+                                  {playerTrackTitle}
+                                  {current && (
+                                    <small className="remote-play-status">
+                                      {statusText}
+                                    </small>
+                                  )}
+                                </>
                               )}
                             </span>
                           </button>
