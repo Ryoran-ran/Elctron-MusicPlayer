@@ -12,6 +12,7 @@ import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
+import { activateAppUpdate, findAppUpdate } from './app-update'
 import {
   readPlaybackSelection,
   savePlaybackSelection,
@@ -40,6 +41,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Download,
+  CloudDownload,
   Settings2,
   ScanQrCode,
   ChevronRight,
@@ -274,8 +276,10 @@ function App() {
   const [download, setDownload] = useState<string | null>(null)
   const transfer = useRef<AbortController | null>(null)
   const [offlineReady, setOfflineReady] = useState(false)
-  const [waitingUpdate, setWaitingUpdate] = useState<ServiceWorker | null>(null)
-  const applyingUpdate = useRef(false)
+  const [updateRegistration, setUpdateRegistration] =
+    useState<ServiceWorkerRegistration | null>(null)
+  const [updateAvailable, setUpdateAvailable] = useState(false)
+  const [updatingApp, setUpdatingApp] = useState(false)
   const [storage, setStorage] = useState<{
     usage?: number
     quota?: number
@@ -422,6 +426,45 @@ function App() {
       gate.current = false
       setBusy(false)
     }
+  }
+  function updateApp() {
+    if (!updateRegistration || transfer.current) return
+    const playbackInProgress = () => {
+      const pcPlayback = mode === 'remote' ? remote.snapshot().player : null
+      return (
+        playback.loadingTrack ||
+        playback.playing ||
+        playback.waiting !== null ||
+        pcPlayback?.playing ||
+        pcPlayback?.waiting != null
+      )
+    }
+    void action(async () => {
+      if (playbackInProgress()) {
+        reportError('再生を停止してからアプリを更新してください。')
+        return
+      }
+      setUpdatingApp(true)
+      try {
+        const worker = await findAppUpdate(updateRegistration)
+        if (!worker) {
+          notify('アプリは最新版です。')
+          return
+        }
+        if (playbackInProgress()) {
+          reportError('再生を停止してからアプリを更新してください。')
+          return
+        }
+        await activateAppUpdate(worker)
+        location.reload()
+      } catch {
+        reportError(
+          'アプリを更新できませんでした。接続を確認して、もう一度お試しください。',
+        )
+      } finally {
+        setUpdatingApp(false)
+      }
+    })
   }
   useEffect(() => {
     // Clear the invitation from browser history; registration remains explicit.
@@ -572,11 +615,8 @@ function App() {
     let active = true
     setOfflineReady(!!navigator.serviceWorker.controller)
     const controller = () => {
-      if (applyingUpdate.current) location.reload()
-      else {
-        setOfflineReady(!!navigator.serviceWorker.controller)
-        setWaitingUpdate(null)
-      }
+      setOfflineReady(!!navigator.serviceWorker.controller)
+      setUpdateAvailable(false)
     }
     navigator.serviceWorker.addEventListener('controllerchange', controller)
     void navigator.serviceWorker
@@ -584,13 +624,13 @@ function App() {
         scope: import.meta.env.BASE_URL,
       })
       .then(async (registration) => {
+        if (!active) return
+        setUpdateRegistration(registration)
         const check = () => {
-          if (
-            active &&
-            navigator.serviceWorker.controller &&
-            registration.waiting
-          )
-            setWaitingUpdate(registration.waiting)
+          if (active)
+            setUpdateAvailable(
+              !!(navigator.serviceWorker.controller && registration.waiting),
+            )
         }
         check()
         registration.addEventListener('updatefound', () =>
@@ -930,10 +970,12 @@ function App() {
     </button>
   )
   const switchPCUnavailable = switchTo === 'remote' && !state.connected
+  const updateDisabled =
+    !updateRegistration || !offlineReady || busy || !!download
   const header = ({ title, openOwnership }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
-        className="remote-icon portable-menu-trigger"
+        className="remote-icon"
         ref={menuButton}
         aria-label={
           desktop
@@ -944,9 +986,6 @@ function App() {
         }
         aria-expanded={desktop ? sidebarOpen : menuOpen}
         aria-controls={desktop ? 'portable-sidebar' : 'portable-menu'}
-        aria-describedby={
-          !desktop && waitingUpdate ? 'portable-update-available' : undefined
-        }
         onClick={() => {
           if (desktop) {
             const next = !sidebarOpen
@@ -968,9 +1007,6 @@ function App() {
         ) : (
           <Menu size={23} />
         )}
-        {!desktop && waitingUpdate && (
-          <span className="portable-update-badge" aria-hidden="true" />
-        )}
       </button>
       {desktop ? (
         <div className="portable-breadcrumb">
@@ -981,31 +1017,36 @@ function App() {
       ) : (
         <h1>
           <AppIcon size={27} />
-          Dance Music
+          <span className="portable-brand-name">Dance Music</span>
         </h1>
       )}
       {desktop && (
         <div className="portable-header-actions">
-          <button
-            ref={managementButton}
-            className="portable-menu-trigger"
-            aria-describedby={
-              waitingUpdate ? 'portable-update-available' : undefined
-            }
-            onClick={() => setMenuOpen(true)}
-          >
+          <button ref={managementButton} onClick={() => setMenuOpen(true)}>
             <Settings2 size={17} />
             接続・管理
-            {waitingUpdate && (
-              <span className="portable-update-badge" aria-hidden="true" />
-            )}
           </button>
         </div>
       )}
-      {waitingUpdate && (
-        <span id="portable-update-available" className="remote-sr-only">
-          アプリの更新があります
-        </span>
+      {updateAvailable && (
+        <button
+          type="button"
+          className="remote-icon portable-update-button"
+          aria-label={updatingApp ? 'アプリを更新中' : 'アプリを更新'}
+          title="アプリの更新があります"
+          disabled={updateDisabled}
+          onClick={updateApp}
+        >
+          {updatingApp ? (
+            <LoaderCircle
+              className="portable-spin"
+              size={21}
+              aria-hidden="true"
+            />
+          ) : (
+            <CloudDownload size={21} aria-hidden="true" />
+          )}
+        </button>
       )}
       <button
         type="button"
@@ -1651,6 +1692,24 @@ function App() {
                       再生の診断
                       <ChevronRight className="portable-menu-arrow" size={17} />
                     </button>
+                    <button
+                      className={
+                        updateAvailable ? 'portable-update-button' : undefined
+                      }
+                      disabled={updateDisabled}
+                      onClick={updateApp}
+                    >
+                      {updatingApp ? (
+                        <LoaderCircle
+                          className="portable-spin"
+                          size={18}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <CloudDownload size={18} aria-hidden="true" />
+                      )}
+                      {updatingApp ? 'アプリを更新中…' : 'アプリを更新'}
+                    </button>
                     <button onClick={() => window.location.reload()}>
                       <RotateCw size={18} />
                       ページを再読み込み
@@ -1667,30 +1726,6 @@ function App() {
                   </p>
                   {offlineError && (
                     <p className="remote-error">{offlineError}</p>
-                  )}
-                  {waitingUpdate && (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          playback.loadingTrack ||
-                          playback.playing ||
-                          playback.waiting !== null ||
-                          (mode === 'remote' &&
-                            (state.player?.playing ||
-                              state.player?.waiting != null))
-                        ) {
-                          reportError(
-                            '再生を停止してからアプリを更新してください。',
-                          )
-                          return
-                        }
-                        applyingUpdate.current = true
-                        waitingUpdate.postMessage('APPLY_UPDATE')
-                      }}
-                    >
-                      アプリの更新を適用
-                    </button>
                   )}
                   <small>Dance Music Portable · v{version}</small>
                 </footer>

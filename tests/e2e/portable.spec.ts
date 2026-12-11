@@ -828,6 +828,15 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await selectedPreviewTrack.click()
     await expect.poll(() => paused(preview)).toBe(false)
     const previewMenu = await menu(preview)
+    await previewMenu
+      .getByRole('button', { name: 'アプリを更新', exact: true })
+      .click()
+    await expect(
+      previewMenu
+        .getByRole('alert')
+        .filter({ hasText: '再生を停止してからアプリを更新してください。' }),
+    ).toBeVisible()
+    expect(await paused(preview)).toBe(false)
     await Promise.all([
       preview.waitForEvent('load', { timeout: 5000 }),
       previewMenu.getByRole('button', { name: 'ページを再読み込み' }).click(),
@@ -863,11 +872,12 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
         script: updatedWorker,
       },
     )
-    await preview.evaluate(async () => {
-      await (await navigator.serviceWorker.ready).update()
-    })
+    await expect(
+      preview.locator('.portable-header .portable-update-button'),
+    ).toHaveCount(0)
     const update = (await menu(preview)).getByRole('button', {
-      name: 'アプリの更新を適用',
+      name: 'アプリを更新',
+      exact: true,
     })
     await expect(update).toBeVisible()
     await Promise.all([
@@ -880,7 +890,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(selectedPreviewTrack.locator('..')).toHaveClass(/\bactive\b/)
     expect(await paused(preview)).toBe(true)
     await expect.poll(() => counts(preview)).toEqual({ tracks: 7, media: 7 })
-    await expect(preview.locator('.portable-update-badge')).toHaveCount(0)
+    await expect(preview.locator('.portable-update-button')).toHaveCount(0)
     expect(await preview.evaluate(() => caches.keys())).toEqual([
       expect.stringMatching(/-preview-update$/),
     ])
@@ -1453,7 +1463,7 @@ test('connection settings persist and the disconnect banner stays visible across
   }
 })
 
-test('a waiting Portable update marks the management button in both layouts', async () => {
+test('a waiting Portable update can be applied directly from the header in both layouts', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-update-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -1469,7 +1479,7 @@ test('a waiting Portable update marks the management button in both layouts', as
       Object.assign(registration, { installing, waiting: null })
       Object.defineProperty(navigator, 'serviceWorker', {
         value: Object.assign(new EventTarget(), {
-          controller: worker,
+          controller: {},
           register: async () => registration,
           ready: Promise.resolve(registration),
         }),
@@ -1481,20 +1491,22 @@ test('a waiting Portable update marks the management button in both layouts', as
       })
     })
     await page.reload()
-    const phone = page.getByRole('button', { name: 'メニューを開く' })
-    await expect(phone).toBeVisible()
-    await expect(page.locator('.portable-update-badge')).toHaveCount(0)
-    await page.evaluate(() => window.dispatchEvent(new Event('test-update')))
-    await expect(phone.locator('.portable-update-badge')).toBeVisible()
-    await expect(phone).toHaveAccessibleDescription('アプリの更新があります')
-    await page.setViewportSize({ width: 1440, height: 900 })
-    const desktop = page.locator('.remote-header').getByRole('button', {
-      name: '接続・管理',
+    const update = page.getByRole('button', {
+      name: 'アプリを更新',
+      exact: true,
     })
-    await expect(desktop.locator('.portable-update-badge')).toBeVisible()
-    await expect(page.locator('.portable-update-badge')).toHaveCount(1)
-    await desktop.click()
-    await page.getByRole('button', { name: 'アプリの更新を適用' }).click()
+    await expect(update).toHaveCount(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('test-update')))
+    await page.setViewportSize({ width: 320, height: 568 })
+    await expect(update).toBeInViewport({ ratio: 1 })
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(update).toBeVisible()
+    await update.click()
     await expect(page.locator('body')).toHaveAttribute(
       'data-update-message',
       'APPLY_UPDATE',
@@ -2688,7 +2700,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
   try {
     let page = await portable(app)
     await expect(
-      page.getByRole('button', { name: 'アプリの更新を適用', exact: true }),
+      page.getByRole('button', { name: 'アプリを更新', exact: true }),
     ).not.toBeVisible()
     await importMusic(page)
     const file = {

@@ -220,6 +220,14 @@
   font-size: 20px;
   white-space: nowrap;
 }
+.portable-header h1 > .portable-brand-name {
+  display: block;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-overflow: ellipsis;
+}
 .portable-header button.remote-network {
   background: transparent;
   border-color: transparent;
@@ -417,28 +425,15 @@
   display: block;
   margin-top: 4px;
 }
-.portable-menu-footer button {
-  margin: 8px 0;
-  font-size: 12px;
-}
 .portable-drawer .toast-viewport {
   left: 12px;
   right: auto;
   width: min(356px, calc(92vw - 24px));
   transform: none;
 }
-.portable-menu-trigger {
-  position: relative;
-}
-.portable-update-badge {
-  position: absolute;
-  inset: -4px -4px auto auto;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px #fff;
-  pointer-events: none;
+button.portable-update-button {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
 }
 .portable-spin {
   animation: portable-spin 1s linear infinite;
