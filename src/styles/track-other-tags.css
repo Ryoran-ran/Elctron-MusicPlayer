@@ -7,7 +7,8 @@
   min-width: 0;
   container-type: inline-size;
 }
-.track-tag-line > .track-tag-name {
+.track-tag-line > .track-tag-name,
+.portable-shell .remote-track-title .track-tag-name {
   display: block;
   min-width: 0;
   flex: 0 1 auto;

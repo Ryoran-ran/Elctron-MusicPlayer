@@ -28,6 +28,7 @@ import { playlistDetailsSchema } from '../../shared/validation'
 import { danceStyle, otherTrackTags, trackTagHeading } from '../../shared/tags'
 import { errorMessage } from '../utils/errors'
 import { TrackMenu, type TrackMenuItem } from './TrackMenu'
+import { TrackBpm } from './TrackBpm'
 import { TrackTagTitle } from './TrackOtherTags'
 import { Cover } from './Cover'
 import { formatTime } from './Player'
@@ -405,6 +406,9 @@ export function PlaylistView({
                       </button>
                     </td>
                     <td className="time-column">
+                      <TrackBpm
+                        value={tagHeading ? entry.track.bpm : undefined}
+                      />
                       {formatTime(entry.track.duration)}
                     </td>
                     <td>

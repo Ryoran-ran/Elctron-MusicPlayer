@@ -11,38 +11,48 @@ export function TrackTagTitle({
   tags: readonly string[]
   primary?: boolean
 }) {
-  if (!tags.length)
-    return primary ? <strong>{title}</strong> : <span>{title}</span>
   const Label = primary ? 'strong' : 'span'
+  const name = <Label className="track-tag-name">{title}</Label>
+  if (!tags.length) return name
   return (
     <span className="track-tag-line">
-      <Label className="track-tag-name">{title}</Label>
-      <span className="track-other-tags" aria-hidden="true">
-        {tags.slice(0, 2).map((tag) => (
-          <span className="track-other-tag" key={tag} title={tag}>
-            {tag}
-          </span>
-        ))}
-        {[0, 1, 2].map((visible) => {
-          const remaining = tags.length - visible
-          return (
-            remaining > 0 && (
-              <span
-                className="track-other-tag-count"
-                data-visible={visible}
-                key={visible}
-              >
-                +{remaining}
-              </span>
-            )
-          )
-        })}
-      </span>
+      {name}
+      <TrackTagPreview tags={tags} />
     </span>
   )
 }
 
-export type TrackOtherTagDetails = { title: string; tags: readonly string[] }
+export function TrackTagPreview({ tags }: { tags: readonly string[] }) {
+  return (
+    <span className="track-other-tags" aria-hidden="true">
+      {tags.slice(0, 2).map((tag) => (
+        <span className="track-other-tag" key={tag} title={tag}>
+          {tag}
+        </span>
+      ))}
+      {[0, 1, 2].map((visible) => {
+        const remaining = tags.length - visible
+        return (
+          remaining > 0 && (
+            <span
+              className="track-other-tag-count"
+              data-visible={visible}
+              key={visible}
+            >
+              +{remaining}
+            </span>
+          )
+        )
+      })}
+    </span>
+  )
+}
+
+export type TrackOtherTagDetails = {
+  title: string
+  tags: readonly string[]
+  label?: string
+}
 
 export function TrackOtherTagsDialog({
   details,
@@ -53,6 +63,7 @@ export function TrackOtherTagsDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const heading = useId()
+  const label = details.label ?? 'その他のタグ'
   useEffect(() => {
     const trigger = document.activeElement
     const dialog = ref.current!
@@ -74,18 +85,18 @@ export function TrackOtherTagsDialog({
       }}
     >
       <header>
-        <h2 id={heading}>その他のタグ</h2>
+        <h2 id={heading}>{label}</h2>
         <button
           type="button"
           className="track-tags-close"
-          aria-label="その他のタグを閉じる"
+          aria-label={`${label}を閉じる`}
           onClick={onClose}
         >
           <X size={20} />
         </button>
       </header>
       <p>{details.title}</p>
-      <ul aria-label="その他のタグ一覧">
+      <ul aria-label={`${label}一覧`}>
         {details.tags.map((tag) => (
           <li key={tag}>{tag}</li>
         ))}

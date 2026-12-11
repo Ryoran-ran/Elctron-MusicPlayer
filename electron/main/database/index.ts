@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 
-export const DATABASE_VERSION = 9
+export const DATABASE_VERSION = 10
 
 export function openDatabase(file: string): Database.Database {
   const db = new Database(file)
@@ -175,6 +175,14 @@ export function openDatabase(file: string): Database.Database {
         );
         CREATE INDEX IF NOT EXISTS album_group_members_album ON album_group_members(album_id);
         PRAGMA user_version = 9;`)
+      })()
+    }
+    if (version < 10) {
+      db.transaction(() => {
+        const columns = db.pragma('table_info(tracks)') as { name: string }[]
+        if (!columns.some((column) => column.name === 'bpm'))
+          db.exec('ALTER TABLE tracks ADD COLUMN bpm REAL CHECK (bpm > 0)')
+        db.pragma('user_version = 10')
       })()
     }
     db.pragma('journal_mode = WAL')

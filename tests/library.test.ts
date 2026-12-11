@@ -41,7 +41,7 @@ import {
 import { ImportTask } from '../electron/main/services/import-task'
 import type { ImportProgress, ImportPhase } from '../shared/import'
 import { LibraryRepository } from '../electron/main/repositories/library'
-import { openDatabase } from '../electron/main/database'
+import { DATABASE_VERSION, openDatabase } from '../electron/main/database'
 import { nextTrackAfterEnd, PLAYBACK_MODES } from '../shared/playback'
 import {
   albumMatchesTags,
@@ -816,7 +816,10 @@ test('queue migration, persistence, rollback, missing files, metadata changes an
     assert.deepEqual(service.snapshot().queue, entries)
     const db = new Database(path.join(root, 'library.sqlite'))
     try {
-      assert.equal(db.pragma('user_version', { simple: true }), 9)
+      assert.equal(
+        db.pragma('user_version', { simple: true }),
+        DATABASE_VERSION,
+      )
       db.exec(
         "CREATE TRIGGER fail_queue BEFORE INSERT ON playback_queue WHEN NEW.position = 1 BEGIN SELECT RAISE(ABORT, 'queue failure'); END",
       )
@@ -1151,7 +1154,10 @@ test('v6 playlist migration preserves queue and tags and rejects queue overflow 
     saved = await service.queuePlaylist(playlist.id, 'replace')
     assert.equal(saved.queue.length, MAX_QUEUE_LENGTH)
     const checked = new Database(path.join(root, 'library.sqlite'))
-    assert.equal(checked.pragma('user_version', { simple: true }), 9)
+    assert.equal(
+      checked.pragma('user_version', { simple: true }),
+      DATABASE_VERSION,
+    )
     assert.deepEqual(checked.pragma('foreign_key_check'), [])
     checked.close()
   } finally {
@@ -1907,17 +1913,31 @@ test('track edits, deletion and restoration retain metadata and copies across re
     await prepareManagedLibrary(root, null)
     await service.open(root)
     let saved = await service.importAudio([source])
+    service.close()
+    const legacy = new Database(path.join(root, 'library.sqlite'))
+    legacy.exec('ALTER TABLE tracks DROP COLUMN bpm; PRAGMA user_version = 9;')
+    legacy.close()
+    saved = await service.open(root)
     const album = saved.albums[0]
     const original = album.tracks[1]
+    assert.equal(original.bpm, null)
     const details = {
       title: "Edited song 'ワルツ'",
       artist: 'Dance Band',
       trackNumber: 0,
       memo: '初級\nゆっくり',
     }
-    saved = await service.updateTrack(original.id, details)
+    saved = await service.updateTrack(original.id, { ...details, bpm: 92.5 })
     assert.equal(saved.albums[0].tracks[0].id, original.id)
     assert.equal(saved.albums[0].tracks[0].memo, details.memo)
+    assert.equal(saved.albums[0].tracks[0].bpm, 92.5)
+    saved = await service.updateTrack(original.id, details)
+    assert.equal(saved.albums[0].tracks[0].bpm, 92.5)
+    for (const bpm of [0, -1, Infinity, NaN])
+      assert.equal(
+        trackDetailsSchema.safeParse({ ...details, bpm }).success,
+        false,
+      )
     await assert.rejects(
       service.updateTrack(original.id, { ...details, title: ' ' }),
       /曲名/,
@@ -1975,6 +1995,7 @@ test('track edits, deletion and restoration retain metadata and copies across re
     assert.equal(restored.title, details.title)
     assert.equal(restored.memo, details.memo)
     assert.equal(restored.trackNumber, 0)
+    assert.equal(restored.bpm, 92.5)
     assert.equal(restored.filePath, original.filePath)
     assert.equal(restored.deletedAt, null)
     await assert.rejects(service.restoreTrack(original.id), /見つかりません/)
@@ -1985,6 +2006,8 @@ test('track edits, deletion and restoration retain metadata and copies across re
     saved = await service.importAudio([source])
     assert.equal(saved.albums[0].tracks[0].missing, false)
     assert.equal(saved.albums[0].tracks[0].title, details.title)
+    saved = await service.updateTrack(original.id, { ...details, bpm: null })
+    assert.equal(saved.albums[0].tracks[0].bpm, null)
     for (const track of saved.albums[0].tracks)
       await service.deleteTrack(track.id)
     saved = await service.rescan()
@@ -2602,7 +2625,10 @@ test('v7 cover rotation migration retains existing crop, tags, queue and playlis
     assert.deepEqual(await readFile(path.join(root, 'cover.png')), image)
     const db = new Database(path.join(root, 'library.sqlite'))
     try {
-      assert.equal(db.pragma('user_version', { simple: true }), 9)
+      assert.equal(
+        db.pragma('user_version', { simple: true }),
+        DATABASE_VERSION,
+      )
       assert.deepEqual(db.pragma('foreign_key_check'), [])
     } finally {
       db.close()
@@ -2642,7 +2668,7 @@ test('schema v3 upgrades to tags while preserving existing metadata and deleted 
     const restored = await service.restoreTrack(track.id)
     assert.equal(restored.albums[0].tracks[0].filePath, track.filePath)
     const db = new Database(path.join(workspace, 'library.sqlite'))
-    assert.equal(db.pragma('user_version', { simple: true }), 9)
+    assert.equal(db.pragma('user_version', { simple: true }), DATABASE_VERSION)
     assert.deepEqual(db.pragma('foreign_key_check'), [])
     db.close()
   } finally {

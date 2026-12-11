@@ -1882,6 +1882,33 @@ input[type='range'] {
 .remote-player-detail-art {
   margin-bottom: 20px;
 }
+/* Fit the extra information line into the existing gaps. */
+.remote-player-detail-art:has(
+  .remote-player-detail-tags,
+  .remote-player-detail-original-title
+) {
+  margin-bottom: 8px;
+}
+.remote-player-detail-art:has(
+    .remote-player-detail-tags,
+    .remote-player-detail-original-title
+  )
+  .remote-player-detail-jacket {
+  margin-bottom: 12px;
+}
+.remote-player-detail-tags {
+  container-type: inline-size;
+}
+.remote-player-detail-tags .track-other-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  overflow: hidden;
+}
+.remote-player-detail-tags .track-other-tag {
+  font-size: 11px;
+}
 .remote-player-detail-jacket {
   position: relative;
   margin-bottom: 20px;
@@ -1935,6 +1962,18 @@ input[type='range'] {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.remote-player-detail-art .remote-player-detail-tag-heading,
+.remote-player-detail-original-title {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.remote-player-detail-original-title {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
 .remote-scrolling-title {
   display: block;
   min-width: 0;
@@ -1974,13 +2013,21 @@ input[type='range'] {
     display: inline;
   }
 }
-.remote-player-detail-art > button {
+.remote-player-detail-meta[data-tag-priority]:has(.remote-player-detail-tags) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+  align-items: center;
+  gap: 8px;
+}
+.remote-player-detail-meta > button {
   display: block;
+  min-width: 0;
   max-width: 100%;
   min-height: 32px;
   padding: 6px 0;
   border: 0;
   color: var(--muted);
+  text-align: left;
   background: transparent;
   font-size: 13px;
   overflow: hidden;

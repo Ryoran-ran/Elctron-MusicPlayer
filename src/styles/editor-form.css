@@ -41,8 +41,8 @@
 }
 .track-editor-info {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(88px, 28%);
-  gap: 10px 12px;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(64px, 20%));
+  gap: 10px;
 }
 .track-editor-title {
   grid-column: 1 / -1;

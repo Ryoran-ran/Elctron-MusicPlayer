@@ -2305,6 +2305,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     )
     editor = page.getByRole('dialog', { name: '曲の情報を編集' })
     await expectFixedEditorFooter(editor)
+    await editor.getByRole('spinbutton', { name: 'BPM' }).fill('92.5')
     await editor
       .getByRole('textbox', { name: 'その他のタグ', exact: true })
       .fill('ﾜﾙﾂ, ワルツ, 練習, 本番')
@@ -2340,6 +2341,10 @@ test('album and track tags edit, filter across albums, preserve playback and per
     const tagged = page.locator('.track-table tbody tr').first()
     const untagged = page.locator('.track-table tbody tr').nth(1)
     await expect(tagged.locator('.track-title strong')).toHaveText('ワルツ')
+    await expect(tagged.locator('.time-column .track-bpm')).toHaveText(
+      '92.5 BPM',
+    )
+    await expect(untagged.locator('.track-bpm')).toHaveCount(0)
     await expect(tagged.locator('.track-tag-name')).toHaveText(
       '01 Original tone',
     )
@@ -2371,6 +2376,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     )
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
     await setTagPriority(false)
+    await expect(tagged.locator('.track-bpm')).toHaveCount(0)
     await page.getByRole('button', { name: '停止', exact: true }).click()
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await page.getByRole('button', { name: '02 Rumba Practice' }).click()

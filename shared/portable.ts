@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { coverAdjustmentSchema } from './validation'
+import { bpmSchema, coverAdjustmentSchema } from './validation'
 
 // Phase 1 deliberately transfers one bounded file at a time.
 export const PORTABLE_MAX_BYTES = 128 * 1024 * 1024
@@ -33,6 +33,7 @@ export const portableAudioSchema = z.object({
     memo: z.string().max(10000),
     tags: z.array(z.string().max(100)).max(100),
     duration: z.number().finite().nonnegative().nullable(),
+    bpm: bpmSchema,
     trackNumber: z.number().int().nonnegative(),
   }),
 })

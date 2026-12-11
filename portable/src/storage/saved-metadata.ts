@@ -30,6 +30,7 @@ export function savedMetadata(
             artist: track.artist,
             tags: [...track.tags],
             duration: track.duration,
+            ...(track.bpm === undefined ? {} : { bpm: track.bpm }),
             ...(track.memo === undefined ? {} : { memo: track.memo }),
             ...(track.trackNumber === undefined
               ? {}

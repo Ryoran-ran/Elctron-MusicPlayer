@@ -184,6 +184,7 @@
   .portable-panel,
   .portable-panel input,
   .portable-modal > section,
+  .track-tags-dialog,
   .remote-player-details {
     background: #242130;
   }
@@ -1413,7 +1414,7 @@
   flex-wrap: wrap;
 }
 
-.portable-shell .track-other-tags .track-other-tag {
+.portable-shell .remote-track-title .track-other-tags .track-other-tag {
   max-width: 100%;
   font-size: 11px;
   white-space: normal;

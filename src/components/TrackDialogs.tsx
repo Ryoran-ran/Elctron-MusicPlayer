@@ -67,7 +67,10 @@ export function TrackEditor({
   tagSuggestions,
   showOtherTagSuggestions,
 }: {
-  track: Pick<Track, 'title' | 'artist' | 'trackNumber' | 'memo' | 'tags'>
+  track: Pick<
+    Track,
+    'title' | 'artist' | 'trackNumber' | 'bpm' | 'memo' | 'tags'
+  >
   onSave: (details: TrackDetails) => Promise<void>
   onClose: () => void
   tagSuggestions: string[]
@@ -77,6 +80,7 @@ export function TrackEditor({
   const [title, setTitle] = useState(track.title)
   const [artist, setArtist] = useState(track.artist)
   const [number, setNumber] = useState(String(track.trackNumber))
+  const [bpm, setBpm] = useState(track.bpm?.toString() ?? '')
   const [memo, setMemo] = useState(track.memo)
   const [tags, setTags] = useState(() => createTagDraft(track.tags))
   const [saving, setSaving] = useState(false)
@@ -88,6 +92,7 @@ export function TrackEditor({
       title,
       artist,
       trackNumber: Number(number),
+      bpm: bpm === '' ? null : Number(bpm),
       memo,
       tags: tagDraftValues(tags),
     })
@@ -151,6 +156,17 @@ export function TrackEditor({
                   value={number}
                   onChange={(event) => setNumber(event.target.value)}
                   required
+                />
+              </div>
+              <div className="track-editor-field">
+                <label htmlFor={`${id}-bpm`}>BPM</label>
+                <input
+                  id={`${id}-bpm`}
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  value={bpm}
+                  onChange={(event) => setBpm(event.target.value)}
                 />
               </div>
             </div>

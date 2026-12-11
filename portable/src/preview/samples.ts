@@ -134,6 +134,7 @@ export async function seedPreviewSamples(): Promise<number> {
               artist: '再生確認用サンプル',
               memo: `${song.bpm} BPM · ${song.beats}拍子のテスト音源`,
               duration: DURATION,
+              bpm: song.bpm,
               trackNumber: index + 1,
               tags: ['サンプル', song.tag],
             },

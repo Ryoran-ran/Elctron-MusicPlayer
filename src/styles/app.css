@@ -1690,6 +1690,13 @@ svg {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+.track-table:has(.track-bpm) .time-column {
+  width: 144px;
+}
+.time-column .track-bpm,
+.track-result-duration .track-bpm {
+  margin-inline-end: 8px;
+}
 .action-column {
   width: 86px;
 }

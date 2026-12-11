@@ -227,6 +227,7 @@ export class LocalClient implements MusicClient {
         memo: track.metadata?.track.memo,
         trackNumber: track.metadata?.track.trackNumber ?? track.trackNumber,
         duration: track.metadata?.track.duration ?? track.duration ?? null,
+        bpm: track.metadata?.track.bpm,
         missing: false,
         tags: track.metadata?.track.tags ?? [],
         ...track.edits,

@@ -248,6 +248,7 @@ export function remoteLibrary(
           ? { memo: track.memo, trackNumber: track.trackNumber }
           : {}),
         duration: track.duration,
+        ...(track.bpm === undefined ? {} : { bpm: track.bpm }),
         missing: track.missing,
         tags: track.tags,
       })),

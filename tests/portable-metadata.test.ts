@@ -37,6 +37,7 @@ function fixture() {
         memo: 'Old track memo',
         tags: ['old'],
         duration: 30,
+        bpm: 90,
         trackNumber: 2,
       },
     },
@@ -57,6 +58,7 @@ function fixture() {
         memo: 'New track memo',
         tags: ['waltz'],
         duration: 35,
+        bpm: 94.5,
         trackNumber: 5,
         missing: false,
       },
@@ -77,6 +79,7 @@ test('saved descriptive metadata follows PC edits while retaining exact media, c
     memo: 'New track memo',
     tags: ['waltz'],
     duration: 35,
+    bpm: 94.5,
     trackNumber: 5,
   })
   for (const key of [
@@ -99,14 +102,16 @@ test('unchanged metadata returns the existing record to avoid repeated writes', 
   assert.equal(savedMetadata(updated, album), updated)
 })
 
-test('older PC snapshots update names and tags but retain optional memos and track numbers', () => {
+test('older PC snapshots update names and tags but retain optional track metadata', () => {
   const { saved, album } = fixture()
   delete album.memo
   delete album.tracks[0].memo
   delete album.tracks[0].trackNumber
+  delete album.tracks[0].bpm
   const updated = savedMetadata(saved, album)
   assert.equal(updated.metadata!.track.trackNumber, 2)
   assert.equal(updated.metadata!.track.memo, 'Old track memo')
+  assert.equal(updated.metadata!.track.bpm, 90)
   assert.equal(updated.metadata!.album.memo, 'Old album memo')
   assert.equal(updated.title, 'New track')
 })
@@ -118,6 +123,7 @@ test('clearing PC descriptive fields clears their saved copies without altering 
   album.tracks[0].artist = album.tracks[0].memo = ''
   album.tracks[0].tags = []
   album.tracks[0].duration = null
+  album.tracks[0].bpm = null
   album.tracks[0].trackNumber = 0
   const updated = savedMetadata(saved, album)
   assert.equal(updated.metadata!.album.artist, '')
@@ -125,6 +131,7 @@ test('clearing PC descriptive fields clears their saved copies without altering 
   assert.deepEqual(updated.metadata!.track.tags, [])
   assert.equal(updated.metadata!.track.memo, '')
   assert.equal(updated.metadata!.track.duration, null)
+  assert.equal(updated.metadata!.track.bpm, null)
   assert.equal(updated.metadata!.track.trackNumber, 0)
   assert.equal(updated.cover, saved.cover)
   assert.equal(

@@ -569,10 +569,9 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .getByRole('button', { name: 'サンプル・スタンダード 3曲', exact: true })
       .click()
     const song = trackTitle(preview, '01 ワルツ')
-    const duration = preview
-      .locator('.remote-track')
-      .filter({ has: song })
-      .locator('.remote-duration')
+    const row = song.locator('..')
+    const duration = row.locator('.remote-duration')
+    const bpm = row.locator('.track-bpm')
     const setTrackDisplay = async (name: 'タグを優先' | '曲名を優先') => {
       await (
         await menu(preview)
@@ -590,6 +589,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     }
     await expect(song.locator('strong')).toHaveText('01 ワルツ')
     await expect(duration).not.toBeVisible()
+    await expect(bpm).toHaveCount(0)
     await setTrackDisplay('タグを優先')
     await expect(
       preview.getByRole('heading', { name: 'サンプル・スタンダード' }),
@@ -619,7 +619,11 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(duration).toBeVisible()
     await expect(duration).toHaveText('0:30')
     await expect(duration).toHaveCSS('font-size', '16px')
-    const sourceIcon = song.locator('..').locator('.remote-track-source')
+    await expect(bpm).toHaveText('90 BPM')
+    expect((await bpm.boundingBox())!.x).toBeLessThan(
+      (await duration.boundingBox())!.x,
+    )
+    const sourceIcon = row.locator('.remote-track-source')
     expect((await duration.boundingBox())!.x).toBeLessThan(
       (await sourceIcon.boundingBox())!.x,
     )
@@ -664,9 +668,48 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
           .evaluate((a) => (a as HTMLAudioElement).duration),
       )
       .toBe(30)
+    const miniTrack = preview.getByRole('button', {
+      name: '再生詳細を開く',
+      exact: true,
+    })
+    await expect(miniTrack.locator('strong')).toHaveText('ワルツ')
+    await expect(miniTrack.locator('small')).toHaveText('01 ワルツ')
+    await expect(miniTrack.locator('.playback-next')).toHaveCount(0)
+    const playerDetails = await openPlayer(preview)
+    await expect(
+      playerDetails.getByRole('heading', { name: 'ワルツ', exact: true }),
+    ).toBeVisible()
+    await expect(
+      playerDetails.locator('.remote-player-detail-original-title'),
+    ).toHaveText('01 ワルツ')
+    await expect(
+      playerDetails.locator(
+        '.remote-player-detail-tags .track-other-tag:visible',
+      ),
+    ).toHaveText('サンプル')
+    const playerControls = playerDetails.locator(
+      '.remote-player-detail-controls',
+    )
+    const controlsTop = (await playerControls.boundingBox())!.y
+    await closePlayer(preview)
     await setTrackDisplay('曲名を優先')
     await expect(song.locator('strong')).toHaveText('01 ワルツ')
     await expect(duration).not.toBeVisible()
+    await expect(bpm).toHaveCount(0)
+    await expect(miniTrack.locator('strong')).toHaveText('01 ワルツ')
+    await expect(miniTrack.locator('small')).toHaveText(
+      'サンプル・スタンダード',
+    )
+    await openPlayer(preview)
+    await expect(
+      playerDetails.getByRole('heading', { name: '01 ワルツ', exact: true }),
+    ).toBeVisible()
+    await expect(
+      playerDetails.locator(
+        '.remote-player-detail-tags .track-other-tag:visible',
+      ),
+    ).toHaveText(['ワルツ', 'サンプル'])
+    expect((await playerControls.boundingBox())!.y).toBeCloseTo(controlsTop, 0)
     expect(await paused(preview)).toBe(false)
     await setPreviewOffline(false)
     await closePlayer(preview)
@@ -703,6 +746,8 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .getByRole('button', { name: 'Preview 端末から取り込み', exact: true })
       .click()
     await expect.poll(() => paused(preview)).toBe(false)
+    await expect(miniTrack.locator('strong')).toHaveText('Preview')
+    await expect(miniTrack.locator('small, .playback-next')).toHaveCount(0)
     const audio = await preview
       .locator('audio')
       .evaluate((a) => (a as HTMLAudioElement).currentSrc)
@@ -1678,8 +1723,9 @@ test('Portable imports folders and manages directly imported albums offline', as
       .click()
     await trackEditor
       .getByRole('textbox', { name: 'その他のタグ' })
-      .fill('デモ')
+      .fill('デモ, レッスン, 予備')
     await trackEditor.getByLabel('曲名').fill('Waltz Edited')
+    await trackEditor.getByRole('spinbutton', { name: 'BPM' }).fill('93.5')
     await trackEditor.getByRole('button', { name: '保存する' }).click()
     await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
     const waltzTime = trackTitle(page, 'Waltz Edited').locator(
@@ -1731,7 +1777,10 @@ test('Portable imports folders and manages directly imported albums offline', as
     ).toHaveCount(0)
     await expect(
       trackEditor.getByRole('textbox', { name: 'その他のタグ' }),
-    ).toHaveValue('デモ')
+    ).toHaveValue('デモ, レッスン, 予備')
+    await expect(
+      trackEditor.getByRole('spinbutton', { name: 'BPM' }),
+    ).toHaveValue('93.5')
     await expect(
       trackEditor
         .getByRole('group', { name: 'ダンス種目' })
@@ -1769,6 +1818,41 @@ test('Portable imports folders and manages directly imported albums offline', as
     await trackTitle(page, 'Waltz Edited').click()
     await expect.poll(() => paused(page)).toBe(false)
     await expect(waltzTime).toHaveText('0:30')
+    await page.setViewportSize({ width: 430, height: 732 })
+    const playerDetails = await openPlayer(page)
+    const tagRow = playerDetails.locator('.remote-player-detail-tags')
+    await expect(tagRow.locator('.track-other-tag:visible')).toHaveText([
+      'ワルツ',
+      'デモ',
+    ])
+    await expect(tagRow.locator('.track-other-tag-count:visible')).toHaveText(
+      '+2',
+    )
+    const body = playerDetails.locator('.remote-player-details-body')
+    expect(
+      await body.evaluate(
+        (element) => element.scrollHeight <= element.clientHeight,
+      ),
+    ).toBe(true)
+    const playerMenu = playerDetails.getByRole('button', {
+      name: '再生中の曲のメニュー',
+    })
+    await playerMenu.click()
+    await playerDetails
+      .getByRole('button', { name: 'タグ一覧', exact: true })
+      .click()
+    const playerTags = page.getByRole('dialog', { name: 'タグ', exact: true })
+    await expect(playerTags.getByRole('listitem')).toHaveText([
+      'ワルツ',
+      'デモ',
+      'レッスン',
+      '予備',
+    ])
+    await playerTags.getByRole('button', { name: 'タグを閉じる' }).click()
+    await expect(playerMenu).toBeFocused()
+    await expect.poll(() => paused(page)).toBe(false)
+    await closePlayer(page)
+    await page.setViewportSize({ width: 430, height: 600 })
     await (
       await trackMenu(page, 'Waltz Edited')
     )
@@ -2729,7 +2813,17 @@ test('portable song rows use source icons and player titles scroll automatically
     const indicators = page.locator('.remote-track-source')
     await expect(indicators).toHaveText(['', ''])
     await expect(indicators.locator('svg.lucide-smartphone')).toHaveCount(2)
-    await trackTitle(page, longTitle).click()
+    const longRow = trackTitle(page, longTitle)
+    const rowTitle = longRow.locator('.track-tag-name')
+    const expectEllipsis = async () => {
+      await expect(rowTitle).toHaveCSS('text-overflow', 'ellipsis')
+      await expect(rowTitle).toHaveCSS('white-space', 'nowrap')
+      expect(
+        await rowTitle.evaluate((title) => title.scrollWidth),
+      ).toBeGreaterThan((await rowTitle.boundingBox())!.width)
+    }
+    await expectEllipsis()
+    await longRow.click()
     await expect.poll(() => paused(page)).toBe(false)
     // Playing rows retain their number, without a second playback indicator.
     await expect(
@@ -2857,6 +2951,47 @@ test('portable song rows use source icons and player titles scroll automatically
     await expect(short.locator('span')).toHaveCSS('animation-name', 'none')
     await details.getByRole('button', { name: '停止', exact: true }).click()
     await expect.poll(() => paused(page)).toBe(true)
+    await closePlayer(page)
+    await page.setViewportSize({ width: 430, height: 932 })
+    await (
+      await trackMenu(page, longTitle)
+    )
+      .getByRole('button', { name: '曲の情報を編集', exact: true })
+      .click()
+    const editor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await editor.getByRole('button', { name: 'ワルツ', exact: true }).click()
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await (
+      await menu(page)
+    )
+      .getByRole('button', { name: '表示設定', exact: true })
+      .click()
+    const display = page.getByRole('dialog', { name: '表示設定', exact: true })
+    await display
+      .getByRole('button', { name: 'タグを優先', exact: true })
+      .click()
+    await closeMenu(page)
+    await expect(longRow.locator('strong')).toHaveText('ワルツ')
+    await expect(longRow.locator('.track-other-tags')).toHaveCount(0)
+    await expectEllipsis()
+    await longRow.click()
+    const miniTagTrack = page.getByRole('button', {
+      name: '再生詳細を開く',
+      exact: true,
+    })
+    await expect(miniTagTrack.locator('strong')).toHaveText('ワルツ')
+    const miniTagTitle = miniTagTrack.locator('small')
+    await expect(miniTagTitle).toHaveText(longTitle)
+    await expect(miniTagTitle).toHaveCSS('text-overflow', 'ellipsis')
+    const tagDetails = await openPlayer(page)
+    const detailTitle = tagDetails.locator(
+      '.remote-player-detail-original-title',
+    )
+    await expect(detailTitle).toHaveText(longTitle)
+    await expect(detailTitle).toHaveCSS('text-overflow', 'ellipsis')
+    await expect(tagDetails.locator('.remote-player-detail-tags')).toHaveCount(
+      0,
+    )
   } finally {
     await app.close()
     await stopServer(host)
@@ -3424,9 +3559,10 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await page
       .getByRole('button', { name: '01 Demo Lesson', exact: true })
       .click()
-    await expect(
-      page.locator('.remote-compact-track .playback-next'),
-    ).toHaveText('この曲で停止')
+    const miniTrack = page.locator('.remote-compact-track')
+    await expect(miniTrack.locator('strong')).toHaveText('ワルツ')
+    await expect(miniTrack.locator('small')).toHaveText('01 Demo')
+    await expect(miniTrack.locator('.playback-next')).toHaveCount(0)
     const details = await openPlayer(page)
     await expect(details.locator('.playback-next')).toHaveText('この曲で停止')
     await details.getByRole('button', { name: '再生', exact: true }).click()
@@ -3525,6 +3661,8 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     )
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
     await expect(networkStatus(page)).toContainText('接続中')
+    await pc.evaluate(() => window.libraryApi.saveTagPriority(false))
+    await expect(trackRowTitle.locator('strong')).toHaveText('01 Demo')
     // Device playback stays independent of the PC.
     const pcQueue = await pc.evaluate(
       async () => (await window.libraryApi.initialize()).library!.queue,

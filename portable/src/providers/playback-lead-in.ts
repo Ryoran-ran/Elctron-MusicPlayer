@@ -79,8 +79,7 @@ export async function preparePlaybackLeadIn(
     )
       return null
     const duration = await readAudioDuration(blob, signal)
-    if (duration === null || duration > MAX_DECODE_SECONDS)
-      return null
+    if (duration === null || duration > MAX_DECODE_SECONDS) return null
     const decoder = new OfflineAudioContext(1, 1, DECODE_RATE)
     const bytes = await blob.arrayBuffer()
     signal.throwIfAborted()

@@ -36,6 +36,7 @@ import {
   Smartphone,
   Disc3,
   MoreHorizontal,
+  Tag,
 } from 'lucide-react'
 import { AppIcon } from '../components/AppIcon'
 import { PlaybackNext } from '../components/PlaybackNext'
@@ -48,9 +49,16 @@ import {
   type RemoteCommand,
   type RemoteSession,
 } from '../../shared/remote'
-import { otherTrackTags, trackTagHeading } from '../../shared/tags'
+import {
+  danceStyle,
+  otherTrackTags,
+  trackTagHeading,
+  uniqueTags,
+} from '../../shared/tags'
+import { TrackBpm } from '../components/TrackBpm'
 import {
   TrackOtherTagsDialog,
+  TrackTagPreview,
   TrackTagTitle,
   type TrackOtherTagDetails,
 } from '../components/TrackOtherTags'
@@ -284,6 +292,7 @@ export function RemoteApp({
   )
   const [playerExpanded, setPlayerExpanded] = useState(false)
   const nextLabelId = useId()
+  const compactTrackLabelId = useId()
   const compactPlayer = compactPlayerOverride ?? phone
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
@@ -615,6 +624,23 @@ export function RemoteApp({
     ) ?? []
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
   const currentTitle = current?.track.title ?? '曲を選択してください'
+  const compactTagPriority =
+    sharedLibrary && compactPlayer && tagPriority && !!current
+  const currentTagHeading = compactTagPriority
+    ? trackTagHeading(current.track.tags, true)
+    : ''
+  const detailTags =
+    sharedLibrary && compactPlayer && playerExpanded && current
+      ? [
+          ...uniqueTags(
+            current.track.tags.flatMap((tag) => danceStyle(tag) ?? []),
+          ),
+          ...otherTrackTags(current.track.tags),
+        ]
+      : []
+  const detailPreviewTags = currentTagHeading
+    ? otherTrackTags(detailTags)
+    : detailTags
   const playerTrackTitle =
     sharedLibrary && current ? (
       <ScrollingTrackTitle as="strong" title={currentTitle} />
@@ -1067,6 +1093,7 @@ export function RemoteApp({
               </span>
             )}
         </button>
+        <TrackBpm value={tagHeading ? item.track.bpm : undefined} />
         <span className="remote-duration">{time(item.track.duration)}</span>
         {indicator && (
           <span
@@ -2196,37 +2223,64 @@ export function RemoteApp({
                           className="remote-compact-track"
                           aria-label="再生詳細を開く"
                           aria-describedby={
-                            showNextPlayback ? nextLabelId : undefined
+                            compactTagPriority
+                              ? compactTrackLabelId
+                              : showNextPlayback
+                                ? nextLabelId
+                                : undefined
                           }
                           aria-haspopup="dialog"
                           aria-expanded={playerExpanded}
                           onClick={() => setPlayerExpanded(true)}
                         >
                           <RemoteCover album={current?.album} />
-                          <span>
-                            {playerTrackTitle}
-                            <small
-                              title={
-                                compactCountdown == null
-                                  ? statusText
-                                  : undefined
-                              }
-                            >
-                              {loadingTrack ||
-                              (!sharedLibrary && player?.waiting != null) ||
-                              player?.fading ||
-                              fadeText
-                                ? statusText
-                                : (current?.album.title ??
-                                  (local
-                                    ? '音楽はこの端末から再生します'
-                                    : '音楽はPCから再生します'))}
-                            </small>
-                            {showNextPlayback && (
-                              <PlaybackNext
-                                next={nextPlayback}
-                                id={nextLabelId}
-                              />
+                          <span
+                            id={
+                              compactTagPriority
+                                ? compactTrackLabelId
+                                : undefined
+                            }
+                          >
+                            {compactTagPriority ? (
+                              <>
+                                <strong
+                                  title={currentTagHeading || currentTitle}
+                                >
+                                  {currentTagHeading || currentTitle}
+                                </strong>
+                                {currentTagHeading && (
+                                  <small title={currentTitle}>
+                                    {currentTitle}
+                                  </small>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                {playerTrackTitle}
+                                <small
+                                  title={
+                                    compactCountdown == null
+                                      ? statusText
+                                      : undefined
+                                  }
+                                >
+                                  {loadingTrack ||
+                                  (!sharedLibrary && player?.waiting != null) ||
+                                  player?.fading ||
+                                  fadeText
+                                    ? statusText
+                                    : (current?.album.title ??
+                                      (local
+                                        ? '音楽はこの端末から再生します'
+                                        : '音楽はPCから再生します'))}
+                                </small>
+                                {showNextPlayback && (
+                                  <PlaybackNext
+                                    next={nextPlayback}
+                                    id={nextLabelId}
+                                  />
+                                )}
+                              </>
                             )}
                           </span>
                         </button>
@@ -2350,6 +2404,16 @@ export function RemoteApp({
                           }
                         : undefined
                     }
+                    onShowTags={
+                      detailTags.length
+                        ? () =>
+                            setTrackOtherTags({
+                              title: currentTitle,
+                              tags: detailTags,
+                              label: 'タグ',
+                            })
+                        : undefined
+                    }
                   >
                     <section
                       className="remote-player-detail-art"
@@ -2364,25 +2428,54 @@ export function RemoteApp({
                       >
                         {statusText}
                       </span>
-                      {sharedLibrary ? (
+                      {currentTagHeading ? (
+                        <>
+                          <h3
+                            className="remote-player-detail-tag-heading"
+                            title={currentTagHeading}
+                          >
+                            {currentTagHeading}
+                          </h3>
+                          <span
+                            className="remote-player-detail-original-title"
+                            title={currentTitle}
+                          >
+                            {currentTitle}
+                          </span>
+                        </>
+                      ) : sharedLibrary ? (
                         <ScrollingTrackTitle title={currentTitle} />
                       ) : (
                         <h3>{currentTitle}</h3>
                       )}
-                      <button
-                        disabled={!current}
-                        onClick={() => {
-                          if (current) {
-                            setPlayerExpanded(false)
-                            openAlbum(current.album.id)
-                          }
-                        }}
+                      <div
+                        className="remote-player-detail-meta"
+                        data-tag-priority={currentTagHeading ? true : undefined}
                       >
-                        {current?.album.title ??
-                          (local
-                            ? '音楽はこの端末から再生します'
-                            : '音楽はPCから再生します')}
-                      </button>
+                        <button
+                          disabled={!current}
+                          onClick={() => {
+                            if (current) {
+                              setPlayerExpanded(false)
+                              openAlbum(current.album.id)
+                            }
+                          }}
+                        >
+                          {current?.album.title ??
+                            (local
+                              ? '音楽はこの端末から再生します'
+                              : '音楽はPCから再生します')}
+                        </button>
+                        {detailPreviewTags.length > 0 && (
+                          <div
+                            className="remote-player-detail-tags"
+                            role="group"
+                            aria-label={`タグ ${detailPreviewTags.join('、')}`}
+                          >
+                            <TrackTagPreview tags={detailPreviewTags} />
+                          </div>
+                        )}
+                      </div>
                       {showNextPlayback && <PlaybackNext next={nextPlayback} />}
                       {!session?.controlId && (
                         <p>
@@ -2494,6 +2587,7 @@ function PlayerDetails({
   settingsDisabled,
   showSettings = true,
   onOpenAlbum,
+  onShowTags,
 }: {
   showSettings?: boolean
   children: ReactNode
@@ -2501,6 +2595,7 @@ function PlayerDetails({
   onSettings: () => void
   settingsDisabled: boolean
   onOpenAlbum?: () => void
+  onShowTags?: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const actions = useRemoteActionMenu()
@@ -2571,6 +2666,22 @@ function PlayerDetails({
                   <Library size={18} />
                   アルバムを開く
                 </button>
+                {onShowTags && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const menu = actions.current!
+                      menu.open = false
+                      menu
+                        .querySelector('summary')
+                        ?.focus({ preventScroll: true })
+                      onShowTags()
+                    }}
+                  >
+                    <Tag size={18} />
+                    タグ一覧
+                  </button>
+                )}
               </div>
             </details>
           )}

@@ -129,9 +129,16 @@ export const albumDetailsSchema = z
     memo: z.string().max(5000, 'メモは5,000文字以内にしてください。'),
   })
   .strict()
+export const bpmSchema = z
+  .number()
+  .positive('BPMは0より大きい数値で入力してください。')
+  .nullable()
+  .optional()
+
 export const trackDetailsSchema = z
   .object({
     tags: tagsSchema.optional(),
+    bpm: bpmSchema,
     title: z
       .string()
       .trim()

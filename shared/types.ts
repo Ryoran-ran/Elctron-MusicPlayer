@@ -23,6 +23,7 @@ export interface Track {
   trackNumber: number
   filePath: string
   duration: number | null
+  bpm?: number | null
   missing: boolean
   memo: string
   deletedAt: string | null
@@ -53,6 +54,7 @@ export interface TrackDetails {
   title: string
   artist: string
   trackNumber: number
+  bpm?: number | null
   memo: string
   tags?: string[]
 }

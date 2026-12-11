@@ -78,6 +78,7 @@ import {
 } from './components/Playlists'
 import type { Playlist, PlaylistDetails } from '../shared/playlists'
 import { TrackMenu, type TrackMenuItem } from './components/TrackMenu'
+import { TrackBpm } from './components/TrackBpm'
 import {
   TrackOtherTagsDialog,
   TrackTagTitle,
@@ -1374,6 +1375,9 @@ export default function App() {
                             </button>
                           </td>
                           <td className="time-column">
+                            <TrackBpm
+                              value={tagHeading ? track.bpm : undefined}
+                            />
                             {formatTime(track.duration)}
                           </td>
                           <td>
@@ -1591,6 +1595,9 @@ export default function App() {
                           <ArrowUpRight size={14} />
                         </button>
                         <span className="track-result-duration">
+                          <TrackBpm
+                            value={tagHeading ? track.bpm : undefined}
+                          />
                           {formatTime(track.duration)}
                         </span>
                         <div className="track-actions">

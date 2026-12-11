@@ -67,6 +67,7 @@ interface TrackRow {
   track_number: number
   file_path: string
   duration: number | null
+  bpm: number | null
   missing: number
   memo: string
   deleted_at: string | null
@@ -81,6 +82,7 @@ function mapTrack(t: TrackRow, tags: string[] = []): Track {
     trackNumber: t.track_number,
     filePath: t.file_path,
     duration: t.duration,
+    bpm: t.bpm,
     missing: Boolean(t.missing),
     memo: t.memo,
     deletedAt: t.deleted_at,
@@ -509,10 +511,16 @@ export class LibraryRepository {
       const result = this.db
         .prepare(
           `UPDATE tracks SET title = @title, artist = @artist,
-      track_number = @trackNumber, memo = @memo, updated_at = datetime('now')
+      track_number = @trackNumber, memo = @memo,
+      bpm = CASE WHEN @hasBpm THEN @bpm ELSE bpm END, updated_at = datetime('now')
       WHERE id = @id AND deleted_at IS NULL`,
         )
-        .run({ ...details, id })
+        .run({
+          ...details,
+          id,
+          hasBpm: Number(details.bpm !== undefined),
+          bpm: details.bpm ?? null,
+        })
       if (!result.changes) throw new Error('編集する曲が見つかりません。')
       if (details.tags !== undefined) this.setTags('track', id, details.tags)
     })()
