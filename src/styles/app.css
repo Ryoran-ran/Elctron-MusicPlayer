@@ -2458,22 +2458,21 @@ svg {
 }
 .player {
   position: relative;
-  min-height: 158px;
+  min-height: 88px;
   grid-column: 1/-1;
   background: #fff;
   border-top: 1px solid var(--border);
   display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(245px, 1.15fr) 188px 145px;
   align-items: center;
-  gap: 25px;
-  row-gap: 12px;
-  padding: 23px 28px;
+  gap: 18px;
+  padding: 8px 24px;
   z-index: 5;
 }
 .now-playing {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 10px;
   min-width: 0;
   padding: 6px;
   margin: -6px;
@@ -2482,16 +2481,16 @@ svg {
 }
 .playback-countdown {
   position: absolute;
-  inset: -3px -6px;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px;
   background: #f7f4ff;
   border: 1px solid #ded6ef;
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 3px 8px;
   color: #756198;
 }
 .countdown-description {
@@ -2505,7 +2504,7 @@ svg {
   align-items: center;
   gap: 3px;
   font-size: 11px;
-  line-height: 26px;
+  line-height: 21px;
   white-space: nowrap;
 }
 .countdown-seconds {
@@ -2523,8 +2522,8 @@ svg {
   white-space: nowrap;
   flex-shrink: 0;
   font-size: 11px;
-  min-height: 30px;
-  height: 30px;
+  min-height: 28px;
+  height: 28px;
   padding: 0 10px;
   gap: 6px;
   line-height: 1.2;
@@ -2708,18 +2707,18 @@ svg {
   color: var(--accent);
 }
 .now-playing .cover {
-  width: 68px;
-  height: 68px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   border-radius: 6px;
 }
 .now-playing .cover-placeholder {
   gap: 0;
-  padding: 10px;
+  padding: 6px;
 }
 .now-playing .cover-placeholder svg {
-  width: 35px;
-  height: 35px;
+  width: 26px;
+  height: 26px;
 }
 .now-playing .cover-placeholder span {
   display: none;
@@ -2733,10 +2732,13 @@ svg {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-top: 8px;
-  margin-bottom: 6px;
+  margin: 2px 0;
 }
 .now-playing .eyebrow {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 8px;
   color: #a297b8;
   letter-spacing: 1px;
@@ -2757,7 +2759,7 @@ svg {
   justify-content: center;
   align-items: center;
   gap: 12px;
-  margin-bottom: 15px;
+  margin-bottom: 3px;
 }
 .transport-buttons,
 .transport-main,
@@ -2849,13 +2851,13 @@ svg {
 }
 .player-adjustments {
   border-left: 1px solid #efedf4;
-  padding-left: 22px;
+  padding-left: 14px;
 }
 .speed-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 3px;
 }
 .speed-row .eyebrow {
   font-size: 9px;
@@ -2913,7 +2915,7 @@ svg {
 }
 .speed-slider {
   width: 100%;
-  margin: 12px 0 0;
+  margin: 3px 0 0;
 }
 .volume-controls {
   display: flex;
@@ -3041,8 +3043,8 @@ svg {
   }
   .player {
     gap: 16px;
-    grid-template-columns: minmax(175px, 1fr) minmax(220px, 1.2fr) 164px 105px;
-    padding: 20px;
+    grid-template-columns: minmax(160px, 1fr) minmax(344px, 1.65fr) 164px 105px;
+    padding: 8px 18px;
   }
   .player-adjustments {
     padding-left: 15px;

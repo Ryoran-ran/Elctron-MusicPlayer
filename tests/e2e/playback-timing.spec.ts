@@ -228,10 +228,14 @@ test('initial timer counts down before playing, supports immediate start, stop a
     })
     await dialog.getByRole('button', { name: '保存する', exact: true }).click()
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+    const footer = page.getByRole('contentinfo', { name: '音楽プレーヤー' })
+    const footerHeight = (await footer.boundingBox())!.height
+    expect(footerHeight).toBeLessThan(115)
     await page
       .getByRole('button', { name: '01 Firstを再生', exact: true })
       .click()
     await expect(countdown(page)).toContainText('01 First / Waltz')
+    expect((await footer.boundingBox())!.height).toBeCloseTo(footerHeight, 0)
     expect(await paused(page)).toBe(true)
     await expect(countdown(page).getByRole('timer')).toHaveText('2')
     await page.screenshot({

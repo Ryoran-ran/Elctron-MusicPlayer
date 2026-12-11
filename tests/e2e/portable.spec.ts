@@ -5833,6 +5833,72 @@ test('the Portable countdown has distinct mini-player actions and extends past t
   }
 })
 
+test('the desktop Portable player stays slim and opens track information alongside the library', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-player-info-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await importMusic(page)
+    await importAudioFiles(page, {
+      name: 'Practice.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await expect.poll(async () => (await counts(page)).tracks).toBe(1)
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
+      .click()
+    const settings = await localSettings(page)
+    await settings
+      .getByRole('switch', { name: '開始タイマー', exact: true })
+      .check()
+    await settings
+      .getByRole('spinbutton', { name: '再生開始までの待ち時間（秒）' })
+      .fill('20')
+    await settings.getByRole('button', { name: '保存する' }).click()
+    await page.setViewportSize({ width: 1100, height: 720 })
+    await trackTitle(page, 'Practice').click()
+    const footer = page.getByRole('contentinfo', { name: '再生操作' })
+    const trigger = footer.getByRole('button', { name: '再生詳細を開く' })
+    const panel = page.getByRole('dialog', { name: '曲の情報' })
+    const search = page.getByRole('searchbox', { name: '曲・アルバムを検索' })
+    const height = (await footer.boundingBox())!.height
+    expect(height).toBeLessThan(90)
+    await trigger.click()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    await expect(panel.getByRole('heading', { name: 'Practice' })).toBeVisible()
+    const [infoBounds, footerBounds, libraryBounds] = await Promise.all([
+      panel.boundingBox(),
+      footer.boundingBox(),
+      page.locator('.remote-library').boundingBox(),
+    ])
+    expect(infoBounds!.x + infoBounds!.width).toBeCloseTo(1100, 0)
+    expect(infoBounds!.y + infoBounds!.height).toBeCloseTo(footerBounds!.y, 0)
+    expect(libraryBounds!.x + libraryBounds!.width).toBeLessThan(infoBounds!.x)
+    await search.fill('Practice')
+    await expect(panel).toBeVisible()
+    await footer.getByRole('button', { name: '開始待ちを中止' }).click()
+    await expect(footer.getByRole('slider', { name: '再生位置' })).toBeVisible()
+    expect((await footer.boundingBox())!.height).toBeCloseTo(height, 0)
+    await panel
+      .getByRole('button', { name: '再生詳細を閉じる' })
+      .press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await trigger.click()
+    await page.setViewportSize({ width: 820, height: 720 })
+    await expect(panel).toHaveCount(0)
+    await expect(await openPlayer(page)).toBeVisible()
+    expect(await paused(page)).toBe(true)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('local playback supports modes, timers, reservations, actual-play-time fades and persisted independent preferences', async () => {
   test.setTimeout(90000)
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-playback-'))
@@ -6023,9 +6089,13 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .getByRole('button', { name: '最後の曲として予約', exact: true })
       .click()
     await expect(next).toHaveText('最後に再生：03 Final')
-    await expect(player.locator('.remote-reservation')).toContainText(
-      '03 Final',
-    )
+    await player.getByRole('button', { name: '再生詳細を開く' }).click()
+    await expect(
+      page
+        .getByRole('dialog', { name: '曲の情報' })
+        .locator('.remote-reservation'),
+    ).toContainText('03 Final')
+    await closePlayer(page)
     await finishAudio(page)
     await expect(page.locator('.remote-mini-track strong')).toHaveText(
       '03 Final',
