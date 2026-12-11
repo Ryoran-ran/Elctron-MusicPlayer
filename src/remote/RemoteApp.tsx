@@ -164,7 +164,7 @@ export function RemoteApp({
   renderSidebar,
   desktopLayout = false,
   compactPlayer: compactPlayerOverride,
-  sidebarOpen = true,
+  sidebarLayout = 'full',
   libraryIntro,
   renderManagement,
   onNotice,
@@ -192,7 +192,7 @@ export function RemoteApp({
   renderSidebar?: (navigation: ReactNode) => ReactNode
   desktopLayout?: boolean
   compactPlayer?: boolean
-  sidebarOpen?: boolean
+  sidebarLayout?: 'full' | 'compact' | 'hidden'
   libraryIntro?: ReactNode
   renderManagement?: (controls: {
     ownership: ReactNode
@@ -307,6 +307,7 @@ export function RemoteApp({
   const playerDetailsTrigger = useRef<HTMLButtonElement>(null)
   const compactPlayer = compactPlayerOverride ?? phone
   const dockedPlayer = sharedLibrary && desktopLayout
+  const dockedPlayerOpen = dockedPlayer && playerExpanded
   const modalPlayerOpen = compactPlayer && !dockedPlayer && playerExpanded
   const previousPlayerLayout = useRef({ compactPlayer, dockedPlayer })
   const playerPanel = useRef<HTMLElement>(null)
@@ -478,6 +479,7 @@ export function RemoteApp({
   }, [retry, client, api, connectionManaged, setPlayerExpanded])
 
   useEffect(() => {
+    if (compactPlayerOverride !== undefined) return
     const media = matchMedia(
       '(max-width: 600px), (max-width: 899px) and (max-height: 500px)',
     )
@@ -486,7 +488,7 @@ export function RemoteApp({
     }
     media.addEventListener('change', change)
     return () => media.removeEventListener('change', change)
-  }, [])
+  }, [compactPlayerOverride])
 
   useLayoutEffect(() => {
     const previous = previousPlayerLayout.current
@@ -499,19 +501,23 @@ export function RemoteApp({
     setPlayerExpanded(false)
   }, [compactPlayer, dockedPlayer, setPlayerExpanded])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = playerPanel.current
-    if (!element) return
+    const shell = scrollPanel.current
+    if (!element || !shell) return
     const resize = () =>
-      document.documentElement.style.setProperty(
+      shell.style.setProperty(
         '--remote-player-height',
         `${element.getBoundingClientRect().height}px`,
       )
     resize()
     const observer = new ResizeObserver(resize)
     observer.observe(element)
-    return () => observer.disconnect()
-  }, [phase])
+    return () => {
+      observer.disconnect()
+      shell.style.removeProperty('--remote-player-height')
+    }
+  }, [compactPlayer, dockedPlayerOpen, modalPlayerOpen, phase])
 
   async function register() {
     if (pendingRef.current || !invite.current) return
@@ -975,9 +981,21 @@ export function RemoteApp({
         }
       >
         {complete && <CheckCircle2 size={13} aria-hidden="true" />}
-        {status.total === null
-          ? `${status.saved}曲保存済み（総曲数未確認）`
-          : `${status.total}曲中${status.saved}曲保存済み`}
+        <span>
+          {status.total !== null && (
+            <>
+              <span>{status.total}曲中</span>
+              <wbr />
+            </>
+          )}
+          <span>{status.saved}曲保存済み</span>
+          {status.total === null && (
+            <>
+              <wbr />
+              <span>（総曲数未確認）</span>
+            </>
+          )}
+        </span>
       </span>
     )
   }
@@ -1357,10 +1375,26 @@ export function RemoteApp({
       <span>{time(player?.duration ?? 0)}</span>
     </div>
   )
+  const modeSelect = (
+    <PlaybackModeSelect
+      className="remote-icon portable-footer-mode"
+      mode={player?.mode ?? 'single'}
+      labels={MODE_LABELS}
+      disabled={disabled}
+      onChange={(value) => void command({ type: 'mode', value })}
+    />
+  )
   const playerTimeline = (label?: string) => (
     <div className="remote-player-timeline">
       {seekControl(label)}
-      {settingsButton()}
+      {dockedPlayer ? (
+        <div className="portable-footer-options">
+          {modeSelect}
+          {settingsButton()}
+        </div>
+      ) : (
+        settingsButton()
+      )}
     </div>
   )
   const playbackAdjustments = (
@@ -1479,13 +1513,7 @@ export function RemoteApp({
           {compactPlayer ? playerTimeline() : seekControl()}
           {dockedPlayer && (
             <div className="portable-footer-options">
-              <PlaybackModeSelect
-                className="remote-icon portable-footer-mode"
-                mode={player?.mode ?? 'single'}
-                labels={MODE_LABELS}
-                disabled={disabled}
-                onChange={(value) => void command({ type: 'mode', value })}
-              />
+              {modeSelect}
               {settingsButton('再生バーから再生設定を開く')}
             </div>
           )}
@@ -1560,13 +1588,15 @@ export function RemoteApp({
             ) : (
               <ListMusic size={18} />
             )}
-            {item === 'albums'
-              ? desktopLayout
-                ? 'CD棚'
-                : 'アルバム'
-              : item === 'groups'
-                ? 'グループ'
-                : 'プレイリスト'}
+            <span>
+              {item === 'albums'
+                ? desktopLayout
+                  ? 'CD棚'
+                  : 'アルバム'
+                : item === 'groups'
+                  ? 'グループ'
+                  : 'プレイリスト'}
+            </span>
             <small>
               {item === 'albums'
                 ? library?.albums.length
@@ -1640,7 +1670,7 @@ export function RemoteApp({
     <CoverLoaderContext.Provider value={coverLoader}>
       <div
         ref={scrollPanel}
-        className={`remote-shell${renderManagement ? ' portable-shell' : ''}${desktopLayout ? ' portable-desktop' : ''}${desktopLayout && !sidebarOpen ? ' portable-sidebar-closed' : ''}${dockedPlayer && playerExpanded ? ' portable-player-open' : ''}`}
+        className={`remote-shell${renderManagement ? ' portable-shell' : ''}${desktopLayout ? ` portable-desktop portable-sidebar-${sidebarLayout}` : ''}${dockedPlayerOpen ? ' portable-player-open' : ''}`}
         aria-busy={pending}
       >
         {renderSidebar?.(navigation)}
@@ -2263,6 +2293,7 @@ export function RemoteApp({
                 </section>
                 <footer
                   ref={playerPanel}
+                  hidden={dockedPlayerOpen}
                   {...(compactPlayer ? miniPlayerSwipe : {})}
                   className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${modalPlayerOpen ? 'remote-obscured' : ''}`}
                   role="contentinfo"
@@ -2289,6 +2320,8 @@ export function RemoteApp({
                               <strong>{compactCountdown}</strong> 秒
                             </span>
                           </div>
+                        ) : sharedLibrary ? (
+                          seekControl()
                         ) : (
                           <>
                             <span aria-hidden="true">
@@ -2330,9 +2363,7 @@ export function RemoteApp({
                             playerExpanded ? playerDetailsId : undefined
                           }
                           onMouseDown={preventPlaybackButtonFocus}
-                          onClick={() =>
-                            setPlayerExpanded(!dockedPlayer || !playerExpanded)
-                          }
+                          onClick={() => setPlayerExpanded(true)}
                         >
                           <RemoteCover album={current?.album} />
                           <span
@@ -2519,6 +2550,7 @@ export function RemoteApp({
                       {dockedPlayer && (
                         <button
                           {...playerInfoButtonProps}
+                          ref={playerDetailsTrigger}
                           type="button"
                           className="remote-icon portable-info-toggle"
                           aria-label="再生詳細を開く"
@@ -2627,6 +2659,7 @@ export function RemoteApp({
                         className="portable-info-controls"
                         aria-disabled={pending || undefined}
                       >
+                        {playbackNotice}
                         {transportControls(true)}
                         {playerTimeline('パネルの再生位置')}
                         {reservationControls}

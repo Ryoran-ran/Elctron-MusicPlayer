@@ -1167,7 +1167,9 @@ test('remote browser reconnects after losing its stream, keeps PC playback and t
       .first()
       .click()
     await expect.poll(() => paused(pc)).toBe(false)
-    await expect(pc.locator('.mode select')).toHaveValue('continuous')
+    await expect(
+      pc.locator('.player-info select[aria-label="再生モード"]'),
+    ).toHaveValue('continuous')
     await expect(
       remote
         .getByRole('contentinfo', { name: '再生操作' })
@@ -1771,9 +1773,9 @@ test('remote artwork, mobile and tablet layouts and playback settings share the 
         fadeOutEnabled: true,
         fadeOutAfter: 15,
       })
-    await expect(pc.locator('.player-info .mode select')).toHaveValue(
-      'repeat-track',
-    )
+    await expect(
+      pc.locator('.player-info select[aria-label="再生モード"]'),
+    ).toHaveValue('repeat-track')
     await expect.poll(() => paused(pc)).toBe(false)
     await remote
       .getByRole('button', { name: '02 Second Waltz', exact: true })

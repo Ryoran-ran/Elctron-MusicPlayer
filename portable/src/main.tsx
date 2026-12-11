@@ -87,6 +87,10 @@ const message = (error: unknown) =>
     : error instanceof Error
       ? error.message
       : '操作を完了できませんでした。'
+const sideBySideLayout =
+  '(min-width: 1000px) and (min-height: 560px) and (min-aspect-ratio: 1/1)'
+const fullSidebarLayout = '(min-width: 1280px)'
+
 function App() {
   const [launch] = useState(() => {
     try {
@@ -139,25 +143,30 @@ function App() {
   const menuButton = useRef<HTMLButtonElement>(null)
   const managementButton = useRef<HTMLButtonElement>(null)
   const [desktop, setDesktop] = useState(
-    () => matchMedia('(min-width: 1100px)').matches,
+    () => matchMedia(sideBySideLayout).matches,
   )
-  const [touchPlayer, setTouchPlayer] = useState(
-    () => matchMedia('(pointer: coarse)').matches,
+  const [fullWidth, setFullWidth] = useState(
+    () => matchMedia(fullSidebarLayout).matches,
   )
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
+  const [tabletSidebarOpen, setTabletSidebarOpen] = useState(false)
+  const sidebarOpen = fullWidth ? desktopSidebarOpen : tabletSidebarOpen
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   const [tagPriority, setTagPriority] = useState(false)
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   useEffect(() => {
-    const wide = matchMedia('(min-width: 1100px)')
-    const touch = matchMedia('(pointer: coarse)')
-    const resize = () => setDesktop(wide.matches)
-    const updatePointer = () => setTouchPlayer(touch.matches)
+    const wide = matchMedia(sideBySideLayout)
+    const full = matchMedia(fullSidebarLayout)
+    const resize = () => {
+      setDesktop(wide.matches)
+      setFullWidth(full.matches)
+    }
+    resize()
     wide.addEventListener('change', resize)
-    touch.addEventListener('change', updatePointer)
+    full.addEventListener('change', resize)
     return () => {
       wide.removeEventListener('change', resize)
-      touch.removeEventListener('change', updatePointer)
+      full.removeEventListener('change', resize)
     }
   }, [])
   const [initializationError, setInitializationError] = useState<string | null>(
@@ -475,13 +484,16 @@ function App() {
       await client.initialize()
       const previous = await getSetting<Target>('mode')
       const savedSidebar = await getSetting<boolean>('sidebarOpen')
+      const savedTabletSidebar = await getSetting<boolean>('tabletSidebarOpen')
       const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
       const savedTagPriority = await getSetting<boolean>('tagPriority')
       const savedOtherTagSuggestions = await getSetting<boolean>(
         'showOtherTagSuggestions',
       )
       if (!active) return
-      if (typeof savedSidebar === 'boolean') setSidebarOpen(savedSidebar)
+      if (typeof savedSidebar === 'boolean') setDesktopSidebarOpen(savedSidebar)
+      if (typeof savedTabletSidebar === 'boolean')
+        setTabletSidebarOpen(savedTabletSidebar)
       if (typeof savedAlbumFilter === 'boolean')
         setSavedAlbumsOnly(savedAlbumFilter)
       setTagPriority(savedTagPriority === true)
@@ -938,10 +950,12 @@ function App() {
         onClick={() => {
           if (desktop) {
             const next = !sidebarOpen
-            setSidebarOpen(next)
-            void setSetting('sidebarOpen', next).catch((error) =>
-              reportError(message(error)),
-            )
+            if (fullWidth) setDesktopSidebarOpen(next)
+            else setTabletSidebarOpen(next)
+            void setSetting(
+              fullWidth ? 'sidebarOpen' : 'tabletSidebarOpen',
+              next,
+            ).catch((error) => reportError(message(error)))
           } else setMenuOpen(true)
         }}
       >
@@ -1087,8 +1101,8 @@ function App() {
         }
         header={header}
         desktopLayout={desktop}
-        compactPlayer={!desktop || touchPlayer}
-        sidebarOpen={sidebarOpen}
+        compactPlayer={!desktop}
+        sidebarLayout={sidebarOpen ? 'full' : fullWidth ? 'hidden' : 'compact'}
         tagPriority={tagPriority}
         savedAlbumsOnly={savedAlbumsOnly}
         onSavedAlbumsOnlyChange={(value) => {
@@ -1104,7 +1118,7 @@ function App() {
                   className="portable-sidebar"
                   id="portable-sidebar"
                   aria-label="ライブラリのサイドバー"
-                  hidden={!sidebarOpen}
+                  hidden={fullWidth && !sidebarOpen}
                 >
                   <div className="portable-sidebar-brand">
                     <AppIcon size={42} />
@@ -1121,16 +1135,22 @@ function App() {
                   </p>
                   <div className="portable-sidebar-bottom">
                     <button
+                      aria-label="音源を追加"
+                      title="音源を追加"
                       onClick={(event) =>
                         openPage('import', event.currentTarget)
                       }
                     >
                       <Download size={19} />
-                      音源を追加
+                      <span>音源を追加</span>
                     </button>
-                    <button onClick={() => setMenuOpen(true)}>
+                    <button
+                      aria-label="接続・管理"
+                      title="接続・管理"
+                      onClick={() => setMenuOpen(true)}
+                    >
                       <Settings2 size={19} />
-                      接続・管理
+                      <span>接続・管理</span>
                     </button>
                     <small>Dance Music Portable · v{version}</small>
                   </div>
@@ -1141,11 +1161,9 @@ function App() {
         libraryIntro={
           <section className="portable-library-intro">
             <div>
-              <span>YOUR MUSIC, YOUR MOMENT</span>
               <h2>
                 わたしのCD棚<span>.</span>
               </h2>
-              <p>いつものジャケットから、今日のダンスを。</p>
             </div>
             <div className="portable-library-actions">
               <button
