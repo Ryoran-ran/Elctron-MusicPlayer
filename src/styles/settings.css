@@ -163,6 +163,9 @@
   color: #71618e;
   text-align: left;
 }
+.settings-choices button:only-child {
+  grid-column: 1 / -1;
+}
 .settings-choices button:hover:enabled {
   border-color: #cfc2e9;
   background: #f7f4fd;

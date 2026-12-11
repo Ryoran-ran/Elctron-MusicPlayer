@@ -1,3 +1,13 @@
+[data-tag-priority] :is(.track-title, .remote-track-title) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 54px;
+  padding-block: 4px;
+  gap: 2px;
+  line-height: 1.5;
+}
 .track-title .track-tag-line,
 .remote-track-title .track-tag-line {
   display: flex;
@@ -5,24 +15,30 @@
   gap: 6px;
   width: 100%;
   min-width: 0;
-  container-type: inline-size;
 }
-.track-tag-line > .track-tag-name,
-.portable-shell .remote-track-title .track-tag-name {
+.track-title .track-tag-name,
+.portable-shell .remote-track-title .track-tag-name,
+.remote-track[data-tag-priority] .remote-track-title .track-tag-name {
   display: block;
   min-width: 0;
-  flex: 0 1 auto;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.track-tag-line .track-other-tags {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  min-width: 0;
+.track-tag-line .track-tag-summary,
+.track-tag-line .track-tag-status {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.track-tag-line .track-tag-summary {
+  flex-shrink: 0;
+}
+.track-tag-line .track-tag-status {
   max-width: 44%;
-  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .track-other-tags .track-other-tag,
 .track-tags-dialog li {

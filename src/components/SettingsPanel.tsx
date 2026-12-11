@@ -5,6 +5,7 @@ import {
   History,
   ExternalLink,
   Settings,
+  SlidersHorizontal,
   X,
 } from 'lucide-react'
 import { PREVIEW_VIEWPORTS, type PreviewViewport } from '../../shared/preview'
@@ -15,6 +16,7 @@ export function SettingsPanel({
   backupDisabled,
   onBackup,
   onHistory,
+  onPlaybackSettings,
   tagPriority,
   showOtherTagSuggestions,
   displayDisabled,
@@ -25,6 +27,7 @@ export function SettingsPanel({
   backupDisabled: boolean
   onBackup: () => void
   onHistory: () => void
+  onPlaybackSettings: () => void
   tagPriority: boolean
   showOtherTagSuggestions: boolean
   displayDisabled: boolean
@@ -97,6 +100,25 @@ export function SettingsPanel({
         </button>
       </header>
       <div className="settings-body">
+        <div className="settings-choices">
+          <button
+            type="button"
+            aria-label="再生設定"
+            disabled={working}
+            onClick={onPlaybackSettings}
+          >
+            <SlidersHorizontal size={20} aria-hidden="true" />
+            <span>
+              <strong>再生設定</strong>
+              <small>曲の選択、タイマー、フェードアウト</small>
+            </span>
+            <ChevronRight
+              size={16}
+              aria-hidden="true"
+              className="settings-choice-arrow"
+            />
+          </button>
+        </div>
         <section aria-labelledby="display-title">
           <h3 id="display-title">表示設定</h3>
           <div className="settings-switches">

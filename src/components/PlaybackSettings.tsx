@@ -76,6 +76,7 @@ export function PlaybackSettingsDialog({
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [initial, setInitial] = useState(String(startDelay))
   const [gap, setGap] = useState(String(trackGap))
   const [initialEnabled, setInitialEnabled] = useState(startDelayEnabled)
@@ -84,9 +85,15 @@ export function PlaybackSettingsDialog({
   const [fadeEnabled, setFadeEnabled] = useState(fadeOutEnabled)
   const [fadeAfter, setFadeAfter] = useState(String(fadeOutAfter))
   useEffect(() => {
+    const focus = document.activeElement
     const element = dialog.current
     element?.showModal()
-    return () => element?.close()
+    heading.current?.focus({ preventScroll: true })
+    return () => {
+      element?.close()
+      if (focus instanceof HTMLElement && focus.isConnected)
+        focus.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog
@@ -114,7 +121,9 @@ export function PlaybackSettingsDialog({
         }}
       >
         <div className="editor-heading">
-          <h2 id="timing-title">再生設定</h2>
+          <h2 ref={heading} id="timing-title" tabIndex={-1}>
+            再生設定
+          </h2>
           <button
             type="button"
             className="icon-button"

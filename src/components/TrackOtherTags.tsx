@@ -4,20 +4,33 @@ import '../styles/track-other-tags.css'
 
 export function TrackTagTitle({
   title,
-  tags,
+  otherTagCount = 0,
   primary = false,
+  status,
 }: {
   title: string
-  tags: readonly string[]
+  otherTagCount?: number
   primary?: boolean
+  status?: string | null
 }) {
   const Label = primary ? 'strong' : 'span'
-  const name = <Label className="track-tag-name">{title}</Label>
-  if (!tags.length) return name
+  const name = (
+    <Label className="track-tag-name" title={title}>
+      {title}
+    </Label>
+  )
+  if (otherTagCount === 0 && !status) return name
   return (
     <span className="track-tag-line">
       {name}
-      <TrackTagPreview tags={tags} />
+      {otherTagCount > 0 && (
+        <span className="track-tag-summary">タグ{otherTagCount}件</span>
+      )}
+      {status && (
+        <span className="track-tag-status" title={status}>
+          {status}
+        </span>
+      )}
     </span>
   )
 }

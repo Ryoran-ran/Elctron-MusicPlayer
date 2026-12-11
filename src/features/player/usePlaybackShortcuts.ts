@@ -1,4 +1,8 @@
-import { useEffect } from 'react'
+import {
+  useEffect,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+} from 'react'
 
 const space = (event: KeyboardEvent) =>
   event.code === 'Space' || event.key === ' '
@@ -7,7 +11,25 @@ const editingControls =
 const interactiveControls =
   'button, a[href], summary, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [role="treeitem"]'
 const blockingSurfaces =
-  'dialog[open], [role="dialog"][aria-modal="true"], [popover]:popover-open, [data-reorder-dragging="true"]'
+  'dialog[open]:not([aria-modal="false"]), [role="dialog"][aria-modal="true"], [popover]:popover-open, [data-reorder-dragging="true"]'
+
+export function preventPlaybackButtonFocus(
+  event: MouseEvent<HTMLButtonElement>,
+) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  const active = event.currentTarget.ownerDocument.activeElement
+  if (active instanceof HTMLElement) active.blur()
+}
+
+export const playerInfoButtonProps = {
+  'data-playback-shortcut': '',
+  onMouseDown: preventPlaybackButtonFocus,
+  onKeyUp(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    // Reserve Space for playback, including when the shortcut is unavailable.
+    if (space(event.nativeEvent)) event.preventDefault()
+  },
+}
 
 export function usePlaybackShortcuts(
   enabled: boolean,

@@ -232,6 +232,14 @@
 .portable-compact-timeline {
   min-height: 26px;
 }
+.portable-compact-timeline .remote-seek {
+  width: 100%;
+  margin: 0;
+}
+.portable-compact-timeline .remote-seek input {
+  pointer-events: auto;
+  margin: 0;
+}
 .portable-compact-timer {
   display: flex;
   flex: 1;
@@ -837,13 +845,13 @@
   width: 100%;
   border-radius: 0;
   display: grid;
-  grid-template-columns: minmax(190px, 0.8fr) minmax(460px, 1.7fr) minmax(
-      190px,
-      0.65fr
+  grid-template-columns: minmax(170px, 1fr) minmax(360px, 480px) minmax(
+      44px,
+      1fr
     );
   align-items: center;
   gap: 16px;
-  padding: 7px 24px calc(7px + env(safe-area-inset-bottom, 0px));
+  padding: 5px 24px calc(5px + env(safe-area-inset-bottom, 0px));
   box-shadow: 0 -3px 18px #30284906;
 }
 .portable-desktop .remote-mini-track {
@@ -861,29 +869,27 @@
   display: none;
 }
 .portable-desktop .remote-mini-track .remote-cover {
-  flex-basis: 44px;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
 }
-.portable-desktop .remote-mini-track > button {
+.portable-mini-track-content {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto;
+  grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 52px;
-  padding: 4px 7px;
-  border: 0;
+  min-height: 46px;
+  padding: 3px 7px;
+}
+.portable-info-toggle {
+  justify-self: end;
+  width: 44px;
   border-radius: 8px;
-  text-align: left;
-  background: transparent;
-}
-.portable-desktop .remote-mini-track > button:hover,
-.portable-desktop .remote-mini-track > button[aria-expanded='true'] {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-.portable-desktop .remote-mini-track > button > svg {
   color: var(--accent);
+}
+.portable-info-toggle:hover,
+.portable-info-toggle[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .portable-desktop .remote-mini-track strong,
 .portable-desktop .remote-mini-track small {
@@ -910,8 +916,8 @@
   gap: 6px;
 }
 .portable-desktop .remote-player .remote-icon {
-  min-width: 36px;
-  min-height: 32px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 4px;
 }
 .portable-desktop .remote-player .remote-play {
@@ -964,32 +970,37 @@
   padding: 3px 6px;
   white-space: nowrap;
 }
-.portable-desktop .remote-player .portable-desktop-countdown-settings {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-}
-.portable-desktop .remote-player .remote-adjustments {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: stretch;
-  padding-left: 12px;
-  border-left: 1px solid var(--line);
-  gap: 0;
-}
-.portable-desktop .remote-speed {
-  justify-content: center;
-}
-.portable-desktop .remote-speed > span {
+.portable-info-controls .remote-speed > span {
   display: block;
   font-size: 11px;
   color: var(--muted);
   margin-right: 6px;
 }
-.portable-desktop .remote-volume {
-  flex: none;
-  width: 100%;
+.portable-info-controls {
+  display: grid;
+  gap: 10px;
+}
+.portable-info-controls .remote-transport {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.portable-info-controls
+  :is(.remote-transport-main, .remote-transport-secondary) {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.portable-info-controls .remote-transport .remote-icon {
+  flex: 0 1 44px;
+  width: 44px;
+  min-width: 0;
+  padding: 0;
+}
+.portable-info-controls .remote-play {
+  flex-shrink: 0;
+}
+.portable-info-controls .remote-seek {
+  margin: 0;
+  gap: 4px;
 }
 .portable-desktop .portable-player-info {
   z-index: 24;
@@ -998,7 +1009,6 @@
   width: var(--portable-info-width);
   height: auto;
   border-left: 1px solid var(--line);
-  background: #fff;
 }
 .portable-player-info > header {
   min-height: 58px;
@@ -1016,15 +1026,17 @@
   padding: 20px 18px;
 }
 .portable-player-info .remote-player-detail-jacket {
-  width: min(100%, 220px, 36dvh);
+  width: min(100%, 200px, 25dvh);
   margin-inline: auto;
+}
+.portable-player-info .remote-player-detail-jacket > .remote-cover {
+  width: 100%;
 }
 .portable-player-info .remote-player-detail-art h3 {
   font-size: 19px;
 }
 @media (prefers-color-scheme: dark) {
   .portable-sidebar,
-  .portable-desktop .portable-player-info,
   .portable-shell .remote-album-back,
   .portable-desktop .portable-header {
     background: #242130;
@@ -1457,46 +1469,6 @@
 .portable-edit-memo {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.portable-track-tag-priority .remote-track-title strong {
-  font-size: 16px;
-}
-
-.portable-track-tag-priority .portable-track-original-title {
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.portable-shell .remote-track-title .track-tag-line {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.portable-shell .track-tag-line > .track-tag-name {
-  max-width: 100%;
-}
-
-.portable-shell .track-tag-line .track-other-tags {
-  max-width: 100%;
-  flex-wrap: wrap;
-}
-
-.portable-shell .remote-track-title .track-other-tags .track-other-tag {
-  max-width: 100%;
-  font-size: 11px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.portable-track-tag-priority .remote-duration {
-  display: block;
-  flex-shrink: 0;
-  color: inherit;
-  font-size: 16px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .portable-batch-import {

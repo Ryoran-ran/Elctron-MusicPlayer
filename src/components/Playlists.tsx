@@ -25,7 +25,7 @@ import type { Playlist, PlaylistDetails } from '../../shared/playlists'
 import { resolvePlaylist } from '../../shared/playlists'
 import { moveQueueEntry, MAX_QUEUE_LENGTH } from '../../shared/queue'
 import { playlistDetailsSchema } from '../../shared/validation'
-import { danceStyle, otherTrackTags, trackTagHeading } from '../../shared/tags'
+import { otherTrackTags, trackTagHeading } from '../../shared/tags'
 import { errorMessage } from '../utils/errors'
 import { TrackMenu, type TrackMenuItem } from './TrackMenu'
 import { TrackBpm } from './TrackBpm'
@@ -337,12 +337,7 @@ export function PlaylistView({
                   <span className="sr-only">並べ替え</span>
                 </th>
                 <th className="number-column">#</th>
-                <th>
-                  {tagPriority &&
-                  resolved.some(({ track }) => track.tags.some(danceStyle))
-                    ? 'タグ / 曲名'
-                    : '曲名 / アルバム'}
-                </th>
+                <th>{tagPriority ? 'タグ / 曲名' : '曲名 / アルバム'}</th>
                 <th className="time-column">時間</th>
                 <th className="action-column">
                   <span className="sr-only">操作</span>
@@ -355,12 +350,17 @@ export function PlaylistView({
                   entry.track.tags,
                   tagPriority,
                 )
-                const unavailable =
-                  entry.track.missing || !!entry.track.deletedAt
+                const unavailableStatus = entry.track.deletedAt
+                  ? 'ライブラリから削除済み'
+                  : entry.track.missing
+                    ? 'ファイルが見つかりません'
+                    : null
+                const unavailable = unavailableStatus !== null
                 return (
                   <tr
                     key={entry.id}
                     className={`${unavailable ? 'missing' : ''}${tagHeading ? ' track-tag-priority' : ''}`}
+                    data-tag-priority={tagPriority || undefined}
                     {...reorder.rowProps(entry.id)}
                   >
                     <td className="reorder-column">
@@ -377,6 +377,7 @@ export function PlaylistView({
                         className="track-title"
                         data-playback-shortcut
                         aria-keyshortcuts="Space"
+                        title={tagPriority ? entry.album.title : undefined}
                         aria-label={
                           selectOnly ? `${index + 1}番目の曲を選択` : undefined
                         }
@@ -387,21 +388,28 @@ export function PlaylistView({
                           )
                         }
                       >
-                        {tagHeading && <strong>{tagHeading}</strong>}
+                        {tagHeading && (
+                          <strong title={tagHeading}>{tagHeading}</strong>
+                        )}
                         <TrackTagTitle
                           title={entry.track.title}
-                          tags={
-                            tagPriority ? otherTrackTags(entry.track.tags) : []
+                          otherTagCount={
+                            tagPriority
+                              ? otherTrackTags(entry.track.tags).length
+                              : 0
                           }
                           primary={!tagHeading}
+                          status={tagPriority ? unavailableStatus : null}
                         />
-                        <span>{entry.album.title}</span>
-                        {unavailable && (
-                          <span className="playlist-unavailable">
-                            {entry.track.deletedAt
-                              ? 'ライブラリから削除済み'
-                              : 'ファイルが見つかりません'}
-                          </span>
+                        {!tagPriority && (
+                          <>
+                            <span>{entry.album.title}</span>
+                            {unavailableStatus && (
+                              <span className="playlist-unavailable">
+                                {unavailableStatus}
+                              </span>
+                            )}
+                          </>
                         )}
                       </button>
                     </td>

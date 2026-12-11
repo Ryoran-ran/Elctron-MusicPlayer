@@ -64,6 +64,7 @@ import {
 import type { AlbumGroup, AlbumGroupDetails } from '../shared/groups'
 import type { AudioImportDraft, ImportProgress } from '../shared/import'
 import { Player, formatTime } from './components/Player'
+import { PlaybackSettingsDialog } from './components/PlaybackSettings'
 import { usePlayer } from './features/player/usePlayer'
 import { usePlaybackShortcuts } from './features/player/usePlaybackShortcuts'
 import { useRemoteHost } from './features/player/useRemoteHost'
@@ -95,7 +96,6 @@ import { errorMessage } from './utils/errors'
 import { TagFilter, TagList } from './components/Tags'
 import {
   albumMatchesTags,
-  danceStyle,
   otherTrackTags,
   trackMatchesTags,
   trackTagHeading,
@@ -129,6 +129,7 @@ export default function App() {
   )
   const [showBackup, setShowBackup] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showPlaybackSettings, setShowPlaybackSettings] = useState(false)
   const [showUpdates, setShowUpdates] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   useEffect(() => {
@@ -211,6 +212,7 @@ export default function App() {
     if (!remote.status.controlled) return
     setShowBackup(false)
     setShowSettings(false)
+    setShowPlaybackSettings(false)
     setShowHistory(false)
     setEnlarged(false)
     setEditingAlbum(null)
@@ -1276,12 +1278,7 @@ export default function App() {
                       )}
                       <th className="number-column">#</th>
                       <th>
-                        {tagPriority &&
-                        filteredTracks.some((track) =>
-                          track.tags.some(danceStyle),
-                        )
-                          ? 'タグ / 曲名'
-                          : '曲名 / アーティスト'}
+                        {tagPriority ? 'タグ / 曲名' : '曲名 / アーティスト'}
                       </th>
                       <th className="time-column">時間</th>
                       <th className="action-column">
@@ -1295,9 +1292,9 @@ export default function App() {
                         track.tags,
                         tagPriority,
                       )
-                      const otherTags = tagPriority
-                        ? otherTrackTags(track.tags)
-                        : []
+                      const missingStatus = track.missing
+                        ? 'ファイルが見つかりません'
+                        : null
                       const current =
                         player.selection?.track.id === track.id &&
                         player.selection.token === library.token
@@ -1305,6 +1302,7 @@ export default function App() {
                         <tr
                           key={track.id}
                           className={`${current ? 'current' : ''} ${track.missing ? 'missing' : ''} ${selectingTracks && selectedTrackIds.includes(track.id) ? 'track-selected' : ''}${tagHeading ? ' track-tag-priority' : ''}`}
+                          data-tag-priority={tagPriority || undefined}
                         >
                           {selectingTracks && (
                             <td className="selection-column">
@@ -1351,26 +1349,34 @@ export default function App() {
                                 )
                               }
                             >
-                              {tagHeading && <strong>{tagHeading}</strong>}
+                              {tagHeading && (
+                                <strong title={tagHeading}>{tagHeading}</strong>
+                              )}
                               <TrackTagTitle
                                 title={track.title}
-                                tags={otherTags}
+                                otherTagCount={
+                                  tagPriority
+                                    ? otherTrackTags(track.tags).length
+                                    : 0
+                                }
                                 primary={!tagHeading}
+                                status={tagPriority ? missingStatus : null}
                               />
-                              {(!tagHeading || track.missing) && (
-                                <span>
-                                  {track.missing
-                                    ? 'ファイルが見つかりません'
-                                    : track.artist || '—'}
-                                </span>
-                              )}
-                              {track.memo && (
-                                <span className="track-memo" title={track.memo}>
-                                  {track.memo}
-                                </span>
-                              )}
-                              {!tagHeading && !otherTags.length && (
-                                <TagList tags={track.tags} />
+                              {!tagPriority && (
+                                <>
+                                  <span>
+                                    {missingStatus ?? (track.artist || '—')}
+                                  </span>
+                                  {track.memo && (
+                                    <span
+                                      className="track-memo"
+                                      title={track.memo}
+                                    >
+                                      {track.memo}
+                                    </span>
+                                  )}
+                                  <TagList tags={track.tags} />
+                                </>
                               )}
                             </button>
                           </td>
@@ -1551,12 +1557,10 @@ export default function App() {
                   )}
                   {matchingTracks.map(({ album, track }) => {
                     const tagHeading = trackTagHeading(track.tags, tagPriority)
-                    const otherTags = tagPriority
-                      ? otherTrackTags(track.tags)
-                      : []
                     return (
                       <div
                         className={`tag-result${tagHeading ? ' track-tag-priority' : ''}`}
+                        data-tag-priority={tagPriority || undefined}
                         key={track.id}
                       >
                         <button
@@ -1568,30 +1572,39 @@ export default function App() {
                             player.selectTrack(album, track, library.token)
                           }
                         >
-                          {tagHeading && <strong>{tagHeading}</strong>}
+                          {tagHeading && (
+                            <strong title={tagHeading}>{tagHeading}</strong>
+                          )}
                           <TrackTagTitle
                             title={track.title}
-                            tags={otherTags}
+                            otherTagCount={
+                              tagPriority
+                                ? otherTrackTags(track.tags).length
+                                : 0
+                            }
                             primary={!tagHeading}
+                            status={
+                              tagPriority && track.missing
+                                ? 'ファイルが見つかりません'
+                                : null
+                            }
                           />
-                          {(!tagHeading || track.missing) && (
-                            <span>
-                              {!tagHeading && (track.artist || '—')}
-                              {track.missing &&
-                                (!tagHeading
-                                  ? ' · ファイルが見つかりません'
-                                  : 'ファイルが見つかりません')}
-                            </span>
-                          )}
-                          {!tagHeading && !otherTags.length && (
-                            <TagList tags={track.tags} />
+                          {!tagPriority && (
+                            <>
+                              <span>
+                                {track.artist || '—'}
+                                {track.missing && ' · ファイルが見つかりません'}
+                              </span>
+                              <TagList tags={track.tags} />
+                            </>
                           )}
                         </button>
                         <button
                           className="tag-album-link"
+                          title={tagPriority ? album.title : undefined}
                           onClick={() => openAlbum(album)}
                         >
-                          {album.title}
+                          <span>{album.title}</span>
                           <ArrowUpRight size={14} />
                         </button>
                         <span className="track-result-duration">
@@ -1640,7 +1653,8 @@ export default function App() {
       <Player
         player={player}
         onOpenAlbum={openPlayingAlbum}
-        locked={remote.status.controlled}
+        tagPriority={tagPriority}
+        onOpenPlaybackSettings={() => setShowPlaybackSettings(true)}
       />
       {groupDraft && library && (
         <GroupEditor
@@ -1669,6 +1683,7 @@ export default function App() {
           tagPriority={tagPriority}
           showOtherTagSuggestions={showOtherTagSuggestions}
           displayDisabled={!ready}
+          onPlaybackSettings={() => setShowPlaybackSettings(true)}
           onTagPriorityChange={async (enabled) => {
             await window.libraryApi.saveTagPriority(enabled)
             setTagPriority(enabled)
@@ -1686,6 +1701,19 @@ export default function App() {
             setShowHistory(true)
           }}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+      {showPlaybackSettings && !remote.status.controlled && (
+        <PlaybackSettingsDialog
+          startDelay={player.startDelay}
+          trackGap={player.trackGap}
+          startDelayEnabled={player.startDelayEnabled}
+          trackGapEnabled={player.trackGapEnabled}
+          selectOnly={player.selectOnly}
+          fadeOutEnabled={player.fadeOutEnabled}
+          fadeOutAfter={player.fadeOutAfter}
+          onSave={player.setSettings}
+          onClose={() => setShowPlaybackSettings(false)}
         />
       )}
       {showBackup && (

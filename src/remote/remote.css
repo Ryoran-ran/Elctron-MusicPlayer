@@ -39,6 +39,10 @@ summary:focus-visible {
   outline: 3px solid #b8a9ef;
   outline-offset: 2px;
 }
+.remote-player-details h2[tabindex='-1']:focus,
+.remote-settings h2[tabindex='-1']:focus {
+  outline: none;
+}
 button,
 summary {
   -webkit-tap-highlight-color: transparent;
@@ -733,6 +737,29 @@ select {
   color: #9a92a6;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.remote-track[data-tag-priority] .remote-track-title strong {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.portable-track-tag-priority .remote-track-title strong {
+  font-size: 16px;
+}
+.remote-track[data-tag-priority] .remote-track-title span.track-tag-name {
+  color: var(--muted);
+  font-size: 12px;
+}
+.remote-track[data-tag-priority] .remote-duration {
+  display: block;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.portable-track-tag-priority .remote-duration {
+  color: inherit;
+  font-size: 16px;
+  font-weight: 600;
 }
 .remote-row-play {
   border: 0;
@@ -1865,6 +1892,8 @@ input[type='range'] {
 .remote-player-detail-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  min-width: 44px;
   gap: 4px;
   flex-shrink: 0;
 }
@@ -2046,14 +2075,11 @@ input[type='range'] {
 .remote-player-detail-controls .remote-player-top > span {
   display: block;
 }
-.remote-player-detail-controls .remote-mode-chip {
-  min-height: 40px;
-  max-width: none;
-  font-size: 11px;
-  padding: 8px;
-}
-.remote-player-detail-controls .remote-mode-chip svg {
-  display: block;
+.remote-player-timeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
 }
 .remote-player-detail-controls .remote-play {
   width: 64px;
@@ -2093,8 +2119,8 @@ input[type='range'] {
   }
 }
 
-/* Settings stay beside the transport controls, with the mode in the tooltip. */
-.remote-transport .remote-transport-options {
+.remote-transport .remote-transport-options,
+.remote-player-timeline .remote-transport-options {
   width: 44px;
   height: 44px;
   min-height: 44px;
@@ -2102,7 +2128,8 @@ input[type='range'] {
   justify-content: center;
   color: var(--accent);
 }
-.remote-transport .remote-transport-options svg {
+.remote-transport .remote-transport-options svg,
+.remote-player-timeline .remote-transport-options svg {
   display: block;
 }
 /* Keep text fields above Safari's focus-zoom threshold on touch screens. */
