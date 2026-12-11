@@ -1,11 +1,6 @@
 import {
-  ChevronDown,
-  ListEnd,
-  ListMusic,
   Pause,
   Play,
-  Repeat,
-  Repeat1,
   Square,
   Volume2,
   VolumeX,
@@ -23,22 +18,15 @@ import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import { Cover } from './Cover'
 import { SeekIcon } from './SeekIcon'
 import { SPEED_STEP } from '../../shared/playback'
-import type { PlaybackMode } from '../../shared/playback'
 import { useId, useState } from 'react'
 import {
   playerInfoButtonProps,
   preventPlaybackButtonFocus,
 } from '../features/player/usePlaybackShortcuts'
 import { PlaybackNext } from './PlaybackNext'
+import { PlaybackModeSelect } from './PlaybackModeSelect'
 import { TagList } from './Tags'
 import { TrackBpm } from './TrackBpm'
-
-const playbackModeIcons = {
-  single: ListEnd,
-  continuous: ListMusic,
-  'repeat-track': Repeat1,
-  'repeat-album': Repeat,
-}
 
 export function formatTime(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds)) return '—'
@@ -75,7 +63,6 @@ export function Player({
         ? 'プレイリストループ'
         : 'アルバムループ',
   }
-  const PlaybackModeIcon = playbackModeIcons[player.playbackMode]
   const playbackSettingsActive =
     player.fadeOutEnabled ||
     player.selectOnly ||
@@ -169,30 +156,12 @@ export function Player({
             >
               <SkipForward size={18} />
             </button>
-            <label
+            <PlaybackModeSelect
               className="mode"
-              title={playbackModeLabels[player.playbackMode]}
-              data-looping={
-                player.playbackMode === 'repeat-track' ||
-                player.playbackMode === 'repeat-album'
-              }
-            >
-              <PlaybackModeIcon size={17} aria-hidden="true" />
-              <ChevronDown size={10} aria-hidden="true" />
-              <select
-                aria-label="再生モード"
-                value={player.playbackMode}
-                onChange={(event) =>
-                  player.setPlaybackMode(event.target.value as PlaybackMode)
-                }
-              >
-                {Object.entries(playbackModeLabels).map(([value, text]) => (
-                  <option key={value} value={value}>
-                    {text}
-                  </option>
-                ))}
-              </select>
-            </label>
+              mode={player.playbackMode}
+              labels={playbackModeLabels}
+              onChange={player.setPlaybackMode}
+            />
           </>
         )}
       </div>

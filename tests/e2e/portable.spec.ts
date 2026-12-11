@@ -3072,6 +3072,17 @@ test('portable song rows use source icons and player titles scroll automatically
     await expect(tagDetails.locator('.remote-player-detail-tags')).toHaveCount(
       0,
     )
+    await closePlayer(page)
+    await page.setViewportSize({ width: 1194, height: 834 })
+    const desktopMini = page
+      .getByRole('contentinfo', { name: '再生操作', exact: true })
+      .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
+    await expect(desktopMini.locator('strong')).toHaveText('ワルツ')
+    await expect(desktopMini.locator('small')).toHaveText(longTitle)
+    await expect(desktopMini.locator('small')).toHaveCSS(
+      'text-overflow',
+      'ellipsis',
+    )
   } finally {
     await app.close()
     await stopServer(host)
@@ -3889,6 +3900,23 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       path: '.test-data/portable-remote.png',
       fullPage: true,
     })
+    await claim(page)
+    await page.setViewportSize({ width: 1100, height: 720 })
+    const remoteFooter = page.getByRole('contentinfo', { name: '再生操作' })
+    const remoteMode = remoteFooter.getByRole('combobox', {
+      name: '再生モード',
+    })
+    await expect(remoteMode).toBeEnabled()
+    await remoteMode.selectOption('repeat-album')
+    await expect(remoteMode).toHaveValue('repeat-album')
+    await expect
+      .poll(() =>
+        pc.evaluate(
+          async () =>
+            (await window.libraryApi.initialize()).preferences.playbackMode,
+        ),
+      )
+      .toBe('repeat-album')
     const otherDevice = await portable(
       app,
       false,
@@ -4821,6 +4849,19 @@ test('device playlists and album groups edit offline, persist per browser, prese
       .locator('audio')
       .evaluate((audio) => (audio as HTMLAudioElement).currentSrc)
     await deviceLists(page, 'プレイリスト')
+    await page.setViewportSize({ width: 1194, height: 834 })
+    const playbackTarget = page.getByRole('navigation', { name: '再生先' })
+    const listSource = page.getByRole('group', { name: 'リストの保存先' })
+    await expect
+      .poll(async () => {
+        const [target, source] = await Promise.all([
+          playbackTarget.boundingBox(),
+          listSource.boundingBox(),
+        ])
+        return source!.y - target!.y - target!.height
+      })
+      .toBeGreaterThanOrEqual(12)
+    await page.setViewportSize({ width: 430, height: 932 })
     await page
       .getByRole('button', { name: 'プレイリストを作成', exact: true })
       .click()
@@ -5953,8 +5994,27 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await settings.getByRole('button', { name: '保存する' }).click()
     await page.setViewportSize({ width: 1100, height: 720 })
     await page.emulateMedia({ colorScheme: 'light' })
-    await trackTitle(page, 'Practice').click()
     const footer = page.getByRole('contentinfo', { name: '再生操作' })
+    const footerMode = footer.getByRole('combobox', { name: '再生モード' })
+    const footerSettings = footer.getByRole('button', {
+      name: '再生バーから再生設定を開く',
+    })
+    await expect(footerMode).toHaveValue('single')
+    await expect(footerSettings).toBeEnabled()
+    await footerMode.selectOption('repeat-track')
+    await expect(footerMode.locator('..')).toHaveAttribute('title', '1曲ループ')
+    await footerSettings.click()
+    await expect(
+      settings.getByRole('combobox', { name: '再生モード' }),
+    ).toHaveValue('repeat-track')
+    await settings
+      .getByRole('combobox', { name: '再生モード' })
+      .selectOption('single')
+    await settings.getByRole('button', { name: '保存する' }).click()
+    await expect(footerMode).toHaveValue('single')
+    await trackTitle(page, 'Practice').click()
+    await expect(footerMode).toBeVisible()
+    await expect(footerSettings).toBeVisible()
     const trigger = footer.getByRole('button', { name: '再生詳細を開く' })
     const panel = page.getByRole('dialog', { name: '曲の情報' })
     const search = page.getByRole('searchbox', { name: '曲・アルバムを検索' })
@@ -6081,11 +6141,19 @@ test('the desktop Portable player stays slim and opens track information alongsi
       .toBeGreaterThan(oldPosition)
     await panel.getByRole('button', { name: 'パネルで停止' }).click()
     await expect(bottomSeek).toHaveValue('0')
-    const [triggerBounds, seekBounds] = await Promise.all([
-      trigger.boundingBox(),
-      bottomSeek.boundingBox(),
-    ])
+    const [triggerBounds, seekBounds, modeBounds, settingsBounds] =
+      await Promise.all([
+        trigger.boundingBox(),
+        bottomSeek.boundingBox(),
+        footerMode.boundingBox(),
+        footerSettings.boundingBox(),
+      ])
     expect(seekBounds!.width).toBeLessThan(380)
+    expect(seekBounds!.x + seekBounds!.width).toBeLessThan(modeBounds!.x)
+    expect(modeBounds!.x + modeBounds!.width).toBeLessThan(settingsBounds!.x)
+    expect(settingsBounds!.x + settingsBounds!.width).toBeLessThan(
+      triggerBounds!.x,
+    )
     expect(
       footerBounds!.x +
         footerBounds!.width -
@@ -6165,7 +6233,12 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await expect(page.locator('.portable-desktop')).toBeVisible()
     await expect(miniProgress).toBeVisible()
     await openDetails.locator('strong').click()
-    await expect(details).toBeVisible()
+    await expect(panel).toBeVisible()
+    await expect(details).toHaveCount(0)
+    await expect(miniProgress).toBeVisible()
+    await expect(panel.getByRole('slider', { name: '音量' })).toBeEnabled()
+    expect((await panel.boundingBox())!.width).toBeGreaterThan(330)
+    await openDetails.locator('strong').click()
     await expect(panel).toHaveCount(0)
     await touch.detach()
   } finally {
@@ -6273,6 +6346,9 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await expect(desktopCountdown).toBeVisible()
     await expect(
       info.getByRole('button', { name: '再生設定', exact: true }),
+    ).toBeEnabled()
+    await expect(
+      player.getByRole('button', { name: '再生バーから再生設定を開く' }),
     ).toBeEnabled()
     await expect(
       player.getByRole('slider', { name: '再生位置' }),
