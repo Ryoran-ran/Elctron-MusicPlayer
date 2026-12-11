@@ -1721,6 +1721,7 @@ test('Portable imports folders and manages directly imported albums offline', as
       buffer: jacket,
     })
     await expect(cover).toBeVisible()
+    const registeredCover = (await cover.getAttribute('src'))!
     await (
       await albumMenu(page, 'Lesson')
     )
@@ -1730,8 +1731,16 @@ test('Portable imports folders and manages directly imported albums offline', as
     await adjust
       .getByRole('spinbutton', { name: '傾きを数値で入力' })
       .fill('25')
+    await adjust
+      .getByRole('spinbutton', { name: '拡大率を数値で入力' })
+      .fill('175')
+    const adjustedStyle = /rotate\(25deg\).*scale\(1\.75\)/
+    await expect(adjust.locator('img')).toHaveAttribute('style', adjustedStyle)
     await adjust.getByRole('button', { name: '保存する' }).click()
-    await expect(cover).toHaveCSS('transform', /.+/)
+    await expect(adjust).toHaveCount(0)
+    await expect(cover).toHaveAttribute('style', adjustedStyle)
+    await expect(cover).toHaveAttribute('src', registeredCover)
+    await expect(cover).toHaveJSProperty('naturalWidth', 32)
 
     await (
       await trackMenu(page, 'Waltz')
@@ -1892,8 +1901,8 @@ test('Portable imports folders and manages directly imported albums offline', as
 
     await page.reload()
     await expect(page.getByRole('heading', { name: 'Lesson' })).toBeVisible()
-    await expect(cover).toBeVisible()
-    await expect(cover).toHaveAttribute('style', /rotate\(25deg\)/)
+    await expect(cover).toHaveAttribute('style', adjustedStyle)
+    await expect(cover).toHaveJSProperty('naturalWidth', 32)
     const openDeleted = async () => {
       await (
         await albumMenu(page, 'Lesson')

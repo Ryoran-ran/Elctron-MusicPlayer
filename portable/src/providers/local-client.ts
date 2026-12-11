@@ -15,7 +15,7 @@ import {
   setSetting,
   type SavedTrack,
 } from '../storage/library'
-import { listAlbumEdits } from '../storage/album-edits'
+import { listAlbumEdits, type AlbumEdit } from '../storage/album-edits'
 import { remoteSettingsSchema } from '../../../shared/remote'
 import { normalizeSpeed } from '../../../shared/playback'
 import { LocalPlayback, type LocalPlaybackContext } from './local'
@@ -26,6 +26,12 @@ const session: RemoteSession = {
   controlId: 'local-control',
   enabled: true,
 }
+
+interface CoverSource {
+  url: string
+  editRevision?: string | null
+}
+
 export class LocalClient implements MusicClient {
   readonly target = 'local' as const
   private library: RemoteLibrary = {
@@ -38,7 +44,7 @@ export class LocalClient implements MusicClient {
   private albumKeys = new Map<number, string>()
   private ids = new Map<string, number>()
   private nextId = 1
-  private covers: string[] = []
+  private covers = new Map<string, CoverSource>()
   private listeners = new Set<() => void>()
   private state: MusicSnapshot
   private unsubscribe: () => void
@@ -184,8 +190,24 @@ export class LocalClient implements MusicClient {
     const [saved, edits] = await Promise.all([listTracks(), listAlbumEdits()])
     if (reload !== this.reload) return
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
-    const covers: string[] = []
+    const covers = new Map<string, CoverSource>()
     const tracks = new Map<number, SavedTrack>()
+    const coverUrl = (key: string, edit?: AlbumEdit, savedCover?: Blob) => {
+      const cover = edit?.cover ?? savedCover
+      if (!cover) return null
+      // IndexedDB returns a new Blob on every read. Reuse the URL for the
+      // same registered image, including covers stored before revisions existed.
+      const editRevision = edit?.cover
+        ? (edit.coverRevision ?? null)
+        : undefined
+      const previous = this.covers.get(key)
+      const url =
+        editRevision !== undefined && previous?.editRevision === editRevision
+          ? previous.url
+          : URL.createObjectURL(cover)
+      covers.set(key, { url, editRevision })
+      return url
+    }
     for (const track of saved) {
       let id = this.ids.get(track.key)
       if (!id) {
@@ -196,9 +218,6 @@ export class LocalClient implements MusicClient {
       const edit = edits.get(key)
       let album = albums.get(key)
       if (!album) {
-        const cover = edit?.cover ?? track.cover
-        const coverUrl = cover ? URL.createObjectURL(cover) : null
-        if (coverUrl) covers.push(coverUrl)
         album = {
           id: albums.size + 1,
           title: track.album,
@@ -210,7 +229,7 @@ export class LocalClient implements MusicClient {
             edit?.adjustment ??
             track.metadata?.album.coverAdjustment ??
             DEFAULT_COVER_ADJUSTMENT,
-          coverUrl,
+          coverUrl: coverUrl(key, edit, track.cover),
           tracks: [],
         }
         albums.set(key, album)
@@ -241,8 +260,6 @@ export class LocalClient implements MusicClient {
       )
     for (const [key, edit] of edits) {
       if (albums.has(key) || !edit.title) continue
-      const coverUrl = edit.cover ? URL.createObjectURL(edit.cover) : null
-      if (coverUrl) covers.push(coverUrl)
       albums.set(key, {
         id: albums.size + 1,
         title: edit.title,
@@ -250,11 +267,13 @@ export class LocalClient implements MusicClient {
         tags: [],
         ...edit.details,
         coverAdjustment: edit.adjustment ?? DEFAULT_COVER_ADJUSTMENT,
-        coverUrl,
+        coverUrl: coverUrl(key, edit),
         tracks: [],
       })
     }
-    for (const url of this.covers) URL.revokeObjectURL(url)
+    for (const [key, { url }] of this.covers) {
+      if (covers.get(key)?.url !== url) URL.revokeObjectURL(url)
+    }
     this.covers = covers
     this.tracks = tracks
     this.albumKeys = new Map([...albums].map(([key, album]) => [album.id, key]))
@@ -360,8 +379,8 @@ export class LocalClient implements MusicClient {
     this.disposed = true
     this.reload++
     this.unsubscribe()
-    for (const url of this.covers) URL.revokeObjectURL(url)
-    this.covers = []
+    for (const { url } of this.covers.values()) URL.revokeObjectURL(url)
+    this.covers.clear()
     this.listeners.clear()
   }
 }
