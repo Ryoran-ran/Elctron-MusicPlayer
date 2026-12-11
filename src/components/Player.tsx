@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import type { PlayerState } from '../features/player/usePlayer'
+import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import { Cover } from './Cover'
 import { SeekIcon } from './SeekIcon'
 import { SPEED_STEP } from '../../shared/playback'
@@ -57,7 +58,9 @@ export function Player({
   onOpenPlaybackSettings: () => void
 }) {
   const [speedDraft, setSpeedDraft] = useState<string | null>(null)
-  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = usePlayerDetails(
+    'dance-desktop-player-details-open',
+  )
   const detailsId = useId()
   const closeDetails = () => setDetailsOpen(false)
   const { selection, playing, position, duration, speed, volume, muted } =

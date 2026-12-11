@@ -79,6 +79,7 @@ import type { CollectionKind } from './collections'
 import { ScrollingTrackTitle } from './ScrollingTrackTitle'
 import { useRemoteActionMenu } from './useRemoteActionMenu'
 import { useSwipe } from './useSwipe'
+import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import {
   playerInfoButtonProps,
   preventPlaybackButtonFocus,
@@ -296,12 +297,15 @@ export function RemoteApp({
         '(max-width: 600px), (max-width: 899px) and (max-height: 500px)',
       ).matches,
   )
-  const [playerExpanded, setPlayerExpanded] = useState(false)
+  const [playerExpanded, setPlayerExpanded] = usePlayerDetails(
+    sharedLibrary ? 'dance-portable-player-details-open' : undefined,
+  )
   const nextLabelId = useId()
   const compactTrackLabelId = useId()
   const playerDetailsId = useId()
   const playerDetailsTrigger = useRef<HTMLButtonElement>(null)
   const compactPlayer = compactPlayerOverride ?? phone
+  const previousCompactPlayer = useRef(compactPlayer)
   const dockedPlayer = sharedLibrary && desktopLayout && !compactPlayer
   const playerPanel = useRef<HTMLElement>(null)
   const scrollPanel = useRef<HTMLDivElement>(null)
@@ -469,7 +473,7 @@ export function RemoteApp({
       window.removeEventListener('offline', offline)
       window.removeEventListener('online', online)
     }
-  }, [retry, client, api, connectionManaged])
+  }, [retry, client, api, connectionManaged, setPlayerExpanded])
 
   useEffect(() => {
     const media = matchMedia(
@@ -483,8 +487,10 @@ export function RemoteApp({
   }, [])
 
   useLayoutEffect(() => {
+    if (previousCompactPlayer.current === compactPlayer) return
+    previousCompactPlayer.current = compactPlayer
     setPlayerExpanded(false)
-  }, [compactPlayer])
+  }, [compactPlayer, setPlayerExpanded])
 
   useEffect(() => {
     const element = playerPanel.current

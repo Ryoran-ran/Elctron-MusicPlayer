@@ -202,16 +202,24 @@ const position = (pc: Page) =>
     .locator('audio')
     .evaluate((audio) => (audio as HTMLAudioElement).currentTime)
 
-test('desktop and LAN remote reload restore library navigation without playing a song', async () => {
+test('desktop reload restores track information and both desktop and LAN remote restore library navigation', async () => {
   const { root, app, pc } = await setup()
   try {
     await pc.getByRole('button', { name: 'Waltz' }).click()
     await expect(pc.locator('.album-detail')).toBeVisible()
+    const info = await openNativePlayerInfo(pc)
     await pc.reload()
     await expect(
       pc.getByRole('heading', { name: 'Waltz', exact: true }),
     ).toBeVisible()
+    await expect(info).toBeVisible()
     expect(await paused(pc)).toBe(true)
+    await info.getByRole('button', { name: '再生詳細を閉じる' }).click()
+    await pc.reload()
+    await expect(
+      pc.getByRole('button', { name: '再生詳細を開く', exact: true }),
+    ).toHaveAttribute('aria-expanded', 'false')
+    await expect(info).toHaveCount(0)
 
     const remote = await tablet(app, await showQR(pc))
     await remote.getByRole('button', { name: 'グループ', exact: true }).click()

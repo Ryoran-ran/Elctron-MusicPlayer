@@ -6039,9 +6039,16 @@ test('the desktop Portable player stays slim and opens track information alongsi
         triggerBounds!.width,
     ).toBeLessThan(30)
     expect((await footer.boundingBox())!.height).toBeCloseTo(height, 0)
+    await page.reload()
+    await expect(panel.getByRole('heading', { name: 'Practice' })).toBeVisible()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(await paused(page)).toBe(true)
     await closeInfo.press('Escape')
     await expect(panel).toHaveCount(0)
     await expect(trigger).not.toBeFocused()
+    await page.reload()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(panel).toHaveCount(0)
     await trigger.click()
     await page.setViewportSize({ width: 820, height: 720 })
     await expect(panel).toHaveCount(0)
@@ -6078,6 +6085,22 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await expect(details.getByRole('slider', { name: '音量' })).toBeVisible()
     await expect(details).toContainText('105%')
     expect(await paused(page)).toBe(true)
+    await app.evaluate(({ session }) =>
+      session
+        .fromPartition('persist:portable-proof')
+        .enableNetworkEmulation({ offline: true }),
+    )
+    await page.reload()
+    await expect(
+      details.getByRole('heading', { name: 'Practice' }),
+    ).toBeVisible()
+    expect(await paused(page)).toBe(true)
+    await closePlayer(page)
+    await page.reload()
+    await expect(
+      mini.getByRole('button', { name: '再生詳細を開く', exact: true }),
+    ).toHaveAttribute('aria-expanded', 'false')
+    await expect(details).toHaveCount(0)
   } finally {
     await app.close()
     await stopServer(host)
