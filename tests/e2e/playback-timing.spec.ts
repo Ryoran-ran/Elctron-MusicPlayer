@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { openNativePlayerInfo } from '../helpers/player-info'
 const require = createRequire(import.meta.url)
 
 function tone() {
@@ -79,6 +80,7 @@ async function setup() {
   await expect(page.locator('.album-card')).toHaveCount(2)
   const library = (await page.evaluate(() => window.libraryApi.initialize()))
     .library!
+  await openNativePlayerInfo(page)
   return { root, profile, app, page, library, launch }
 }
 async function timing(page: Page, initial: number, gap: number) {
@@ -149,12 +151,27 @@ test('initial timer counts down before playing, supports immediate start, stop a
     page.on('pageerror', (error) => errors.push(error.message))
     await page.setViewportSize({ width: 920, height: 640 })
     await page
-      .getByRole('button', { name: '再生設定を開く', exact: true })
+      .locator('.sidebar')
+      .getByRole('button', { name: '設定', exact: true })
       .click()
+    const settings = page.getByRole('dialog', { name: '設定', exact: true })
+    const playbackShortcut = settings.getByRole('button', {
+      name: '再生設定',
+      exact: true,
+    })
+    await playbackShortcut.click()
     const dialog = page.getByRole('dialog', {
       name: '再生設定',
       exact: true,
     })
+    await expect(dialog).toBeVisible()
+    await expect(
+      dialog.getByRole('heading', { name: '再生設定' }),
+    ).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(playbackShortcut).toBeFocused()
+    await playbackShortcut.click()
     for (const viewport of [
       { width: 1280, height: 860 },
       { width: 920, height: 640 },
@@ -227,11 +244,40 @@ test('initial timer counts down before playing, supports immediate start, stop a
       fullPage: true,
     })
     await dialog.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(playbackShortcut).toBeFocused()
+    await settings.getByRole('button', { name: '設定を閉じる' }).click()
+    await page
+      .getByRole('button', { name: '再生詳細を閉じる', exact: true })
+      .click()
+    const footer = page.getByRole('contentinfo', { name: '音楽プレーヤー' })
+    const footerSettings = footer.getByRole('button', {
+      name: '再生バーから再生設定を開く',
+      exact: true,
+    })
+    await expect(footerSettings).toBeInViewport({ ratio: 1 })
+    await expect(footerSettings).toHaveText('')
+    const seekBounds = (await footer.locator('.seek').boundingBox())!
+    const settingsBounds = (await footerSettings.boundingBox())!
+    expect(settingsBounds.x - seekBounds.x - seekBounds.width).toBeCloseTo(
+      12,
+      0,
+    )
+    await footerSettings.click()
+    await expect(dialog).toBeVisible()
+    await expect(input).toHaveValue('2')
+    await dialog
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(footerSettings).toBeFocused()
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
+    const footerHeight = (await footer.boundingBox())!.height
+    expect(footerHeight).toBeLessThan(115)
     await page
       .getByRole('button', { name: '01 Firstを再生', exact: true })
       .click()
     await expect(countdown(page)).toContainText('01 First / Waltz')
+    expect((await footer.boundingBox())!.height).toBeCloseTo(footerHeight, 0)
     expect(await paused(page)).toBe(true)
     await expect(countdown(page).getByRole('timer')).toHaveText('2')
     await page.screenshot({
@@ -302,6 +348,7 @@ test('initial timer counts down before playing, supports immediate start, stop a
     await app.close()
     app = await context.launch()
     page = await app.firstWindow()
+    await openNativePlayerInfo(page)
     await expect(page.locator('.album-card')).toHaveCount(2)
     await page.waitForTimeout(2200)
     expect(await page.locator('audio').getAttribute('src')).toBeNull()
@@ -349,7 +396,7 @@ test('initial timer counts down before playing, supports immediate start, stop a
 test('gaps apply to album, loop and playlist transitions and final reservations still stop after one play', async () => {
   const { root, app, page, library } = await setup()
   try {
-    const next = page.locator('.now-playing .playback-next')
+    const next = page.locator('.player-info .playback-next')
     await expect(next).toHaveCount(0)
     await timing(page, 0, 1)
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
@@ -503,6 +550,7 @@ test('waiting survives harmless edits but cancels on deletion, missing audio and
       .click()
     await expect(countdown(page)).toBeVisible()
     await page.reload()
+    await openNativePlayerInfo(page)
     await expect(
       page.getByRole('heading', { name: 'Rumba', exact: true }),
     ).toBeVisible()
@@ -601,6 +649,7 @@ test('independent timer switches retain seconds and persist, and countdowns neve
       )
       .toBe(false)
     await page.reload()
+    await openNativePlayerInfo(page)
     await expect(page.locator('.album-card')).toHaveCount(2)
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
     const mode = page.getByRole('combobox', { name: '再生モード', exact: true })
@@ -629,6 +678,13 @@ test('independent timer switches retain seconds and persist, and countdowns neve
       expect(await geometry()).toEqual(before)
       const banner = await countdown(page).boundingBox()
       const footer = await page.locator('.player').boundingBox()
+      const settingsButton = await page
+        .getByRole('button', {
+          name: '再生バーから再生設定を開く',
+          exact: true,
+        })
+        .boundingBox()
+      expect(banner!.x + banner!.width).toBeLessThan(settingsButton!.x)
       const buttons = await countdown(page)
         .locator('.countdown-actions button')
         .evaluateAll((elements) =>
@@ -648,10 +704,23 @@ test('independent timer switches retain seconds and persist, and countdowns neve
       expect(buttons[1].height).toBe(30)
       expect(buttons[0].top).toBe(buttons[1].top)
       expect(buttons[0].bottom).toBeLessThan(banner!.y + banner!.height - 2)
-      expect(
-        (await countdown(page).locator('.countdown-settings').boundingBox())!
-          .width,
-      ).toBe(24)
+      const info = page.getByRole('complementary', { name: '曲の情報' })
+      const panelSettings = info.getByRole('button', {
+        name: '再生設定を開く',
+        exact: true,
+      })
+      await expect(panelSettings).toBeInViewport({ ratio: 1 })
+      const [timeline, seek, gear] = await Promise.all([
+        info.locator('.seek').boundingBox(),
+        info.getByRole('slider', { name: 'パネルの再生位置' }).boundingBox(),
+        panelSettings.boundingBox(),
+      ])
+      expect(timeline!.x + timeline!.width).toBeLessThan(gear!.x)
+      expect(seek!.y + seek!.height / 2).toBeCloseTo(
+        gear!.y + gear!.height / 2,
+        0,
+      )
+      expect(seek!.width).toBeGreaterThan(100)
       expect(banner!.y).toBeGreaterThanOrEqual(footer!.y)
       expect(banner!.y + banner!.height).toBeLessThanOrEqual(
         footer!.y + footer!.height,
@@ -708,6 +777,7 @@ test('independent timer switches retain seconds and persist, and countdowns neve
     await app.close()
     app = await context.launch()
     page = await app.firstWindow()
+    await openNativePlayerInfo(page)
     await expect(page.locator('.album-card')).toHaveCount(2)
     await page
       .getByRole('button', { name: '再生設定を開く', exact: true })
@@ -862,6 +932,7 @@ test('select-only album titles stop the current track, cancel old timers and res
     await app.close()
     app = await context.launch()
     page = await app.firstWindow()
+    await openNativePlayerInfo(page)
     await expect(page.locator('.album-card')).toHaveCount(2)
     expect(await page.locator('audio').getAttribute('src')).toBeNull()
     await page
@@ -932,7 +1003,7 @@ test('select-only is shared by tag results and duplicate playlist entries while 
       .getByRole('button', { name: '1番目の曲を選択', exact: true })
       .click()
     expect(await paused(page)).toBe(true)
-    await expect(page.locator('.now-playing .playback-next')).toHaveText(
+    await expect(page.locator('.player-info .playback-next')).toHaveText(
       '次に再生：01 First',
     )
     await page.getByRole('button', { name: '再生', exact: true }).click()
@@ -945,7 +1016,7 @@ test('select-only is shared by tag results and duplicate playlist entries while 
       .getByRole('button', { name: '3番目の曲を選択', exact: true })
       .click()
     expect(await paused(page)).toBe(true)
-    await expect(page.locator('.now-playing .playback-next')).toHaveText(
+    await expect(page.locator('.player-info .playback-next')).toHaveText(
       'この曲で停止',
     )
     await page
@@ -957,7 +1028,7 @@ test('select-only is shared by tag results and duplicate playlist entries while 
       .getByRole('button', { name: '2番目の曲を選択', exact: true })
       .click()
     await expect(page.locator('.now-playing strong')).toHaveText('01 First')
-    await expect(page.locator('.now-playing .muted')).toHaveText('Rumba')
+    await expect(page.locator('.player-info-album')).toHaveText('Rumba')
     expect(await paused(page)).toBe(true)
     await expect(countdown(page)).toHaveCount(0)
     expect(
@@ -996,6 +1067,19 @@ async function focusPlaybackBackground(page: Page) {
 test('Space pauses and resumes, Shift+Space stops and resets position, both cancel waits and key repeat never causes a native double click', async () => {
   const { root, app, page } = await setup()
   try {
+    const info = page.getByRole('complementary', { name: '曲の情報' })
+    const infoToggle = page.getByRole('button', {
+      name: '再生詳細を開く',
+      exact: true,
+    })
+    const closeInfo = info.getByRole('button', { name: '再生詳細を閉じる' })
+    await closeInfo.click()
+    await expect(infoToggle).not.toBeFocused()
+    await infoToggle.press('Space')
+    await expect(info).toHaveCount(0)
+    await infoToggle.press('Enter')
+    await expect(info).toBeVisible()
+    await expect(closeInfo).not.toBeFocused()
     await focusPlaybackBackground(page)
     await page.keyboard.press('Space')
     expect(await page.locator('audio').getAttribute('src')).toBeNull()
@@ -1018,6 +1102,17 @@ test('Space pauses and resumes, Shift+Space stops and resets position, both canc
       .click()
     await page.keyboard.press('Space')
     await expect.poll(() => paused(page)).toBe(false)
+    await infoToggle.click()
+    await expect(info).toHaveCount(0)
+    await expect(infoToggle).not.toBeFocused()
+    await page.keyboard.press('Space')
+    await expect.poll(() => paused(page)).toBe(true)
+    await expect(info).toHaveCount(0)
+    await infoToggle.click()
+    await expect(closeInfo).not.toBeFocused()
+    await infoToggle.press('Space')
+    await expect.poll(() => paused(page)).toBe(false)
+    await expect(info).toBeVisible()
     await page.getByRole('slider', { name: '再生位置', exact: true }).fill('3')
     await page.getByRole('button', { name: '一時停止', exact: true }).focus()
     await page.keyboard.down('Space')
@@ -1284,6 +1379,7 @@ test('Space and Shift+Space preserve typing, IME, other modifiers, settings, men
     await page.keyboard.press('Space')
     await expect.poll(() => paused(page)).toBe(true)
     await page.reload()
+    await openNativePlayerInfo(page)
     await expect(
       page.getByRole('heading', { name: 'Waltz', exact: true }),
     ).toBeVisible()
@@ -1640,6 +1736,7 @@ test('timed fade excludes start waits, cancels on off, stop and track change, sc
     await app.close()
     app = await context.launch()
     page = await app.firstWindow()
+    await openNativePlayerInfo(page)
     await expect(page.locator('.album-card')).toHaveCount(2)
     expect(await page.locator('audio').getAttribute('src')).toBeNull()
     await page

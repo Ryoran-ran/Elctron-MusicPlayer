@@ -83,6 +83,7 @@ export function usePlayer(
   library: LibrarySnapshot | null,
 ) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const resumePosition = useRef(0)
   const selectionRef = useRef<PlayingSelection | null>(null)
   const playbackVersion = useRef(0)
   const onEndedRef = useRef<(reason: 'natural' | 'fade') => void>(() => {})
@@ -272,7 +273,19 @@ export function usePlayer(
     audio.addEventListener('pause', pause)
     audio.addEventListener('ended', ended)
     audio.addEventListener('error', error)
+    const current = selectionRef.current
+    if (current) {
+      // Fast Refresh can recreate the audio element while keeping the selection.
+      setPlaying(false)
+      audibleHistory.current.logged = false
+      if (!current.track.missing) {
+        audio.src = mediaUrl(current.token, 'track', current.track.id)
+        audio.currentTime = resumePosition.current
+        setPosition(resumePosition.current)
+      }
+    }
     return () => {
+      resumePosition.current = audio.currentTime
       invalidatePlayback()
       audio.pause()
       fade.cancel()

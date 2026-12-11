@@ -20,6 +20,7 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import {
   REMOTE_NEXT_PLAYBACK_QUERY,
+  REMOTE_TAG_PRIORITY_EVENT,
   remoteCommandSchema,
   remoteLibrary,
   remoteDeviceNameSchema,
@@ -105,6 +106,7 @@ export class RemoteServer {
   private nextPlaybackStreams = new WeakSet<ServerResponse>()
   private hosts = new Set<string>()
   private player: RemotePlayback | null = null
+  private tagPriority = false
   private listeners = new Set<(status: RemoteStatus) => void>()
   private pending = new Map<
     string,
@@ -256,6 +258,14 @@ export class RemoteServer {
     const compatible = { ...this.player }
     delete compatible.nextPlayback
     return compatible
+  }
+  publishTagPriority(enabled: boolean) {
+    if (this.tagPriority === enabled) return
+    this.tagPriority = enabled
+    for (const [stream, id] of this.streams) {
+      if (this.portableDevices.has(id))
+        this.send(stream, REMOTE_TAG_PRIORITY_EVENT, enabled)
+    }
   }
   libraryChanged() {
     if (this.streams.size) this.event('library', {})
@@ -886,6 +896,8 @@ export class RemoteServer {
         this.streams.set(response, device.id)
         if (includeNextPlayback) this.nextPlaybackStreams.add(response)
         this.send(response, 'session', this.session(device.id))
+        if (portable)
+          this.send(response, REMOTE_TAG_PRIORITY_EVENT, this.tagPriority)
         this.notify()
         response.on('close', () => {
           this.streams.delete(response)

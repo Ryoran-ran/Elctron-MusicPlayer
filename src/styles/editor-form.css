@@ -1,0 +1,83 @@
+.album-editor.editor-with-footer[open] {
+  --editor-inline-padding: clamp(20px, 4.7vw, 28px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.editor-with-footer > .editor-heading {
+  flex-shrink: 0;
+  padding: 16px var(--editor-inline-padding) 4px;
+}
+.editor-with-footer > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.editor-form-fields {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px var(--editor-inline-padding) 12px;
+}
+.editor-save-footer {
+  flex-shrink: 0;
+  padding: 12px var(--editor-inline-padding) 16px;
+  border-top: 1px solid var(--border, var(--line));
+}
+.album-editor .editor-save-footer .editor-actions {
+  margin-top: 0;
+  flex-wrap: wrap;
+}
+.editor-save-footer .notice {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+
+.album-editor .track-editor-fields {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.track-editor-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(64px, 20%));
+  gap: 10px;
+}
+.track-editor-title {
+  grid-column: 1 / -1;
+}
+.track-editor-field {
+  min-width: 0;
+}
+.album-editor .track-editor-field label,
+.album-editor .track-editor-fields .tag-input > label {
+  display: block;
+  margin: 0 0 5px;
+}
+.album-editor .track-editor-field :is(input, textarea) {
+  display: block;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 10px;
+  line-height: 1.5;
+}
+.album-editor .track-editor-field textarea {
+  min-height: 64px;
+}
+.track-editor-fields > .tag-input {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--border, var(--line));
+}
+.track-editor-fields .tag-input-heading {
+  margin-top: 0;
+}
+.track-editor-fields .dance-tag-options {
+  margin: 0 0 10px;
+}
+.track-editor-fields .tag-list:empty {
+  display: none;
+}

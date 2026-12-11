@@ -17,6 +17,7 @@ import { LibraryService } from '../../electron/main/services/library'
 import { prepareManagedLibrary } from '../../electron/main/services/managed-library'
 import { BACKUP_MANIFEST } from '../../electron/main/services/backup'
 import type { ElectronApplication } from '@playwright/test'
+import { openNativePlayerInfo } from '../helpers/player-info'
 const require = createRequire(import.meta.url)
 
 async function chooseDirectory(
@@ -115,9 +116,11 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
     await page
       .getByRole('button', { name: '01 Original toneを再生', exact: true })
       .click()
-    await page
+    const playerInfo = await openNativePlayerInfo(page)
+    await playerInfo
       .getByRole('combobox', { name: '再生モード', exact: true })
       .selectOption('repeat-track')
+    await playerInfo.getByRole('button', { name: '再生詳細を閉じる' }).click()
     const audioSource = await page.locator('audio').getAttribute('src')
     await page
       .locator('.sidebar')

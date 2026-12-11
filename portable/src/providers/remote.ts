@@ -7,6 +7,7 @@ import {
 import {
   REMOTE_EVENTS_PATH,
   REMOTE_STATE_PATH,
+  REMOTE_TAG_PRIORITY_EVENT,
   remotePlaybackSchema,
   type RemoteCommand,
   type RemoteLibrary,
@@ -26,6 +27,7 @@ export interface RemoteSnapshot extends MusicSnapshot {
   player: RemotePlayback | null
   library: RemoteLibrary | null
   error: string | null
+  tagPriority?: boolean
 }
 const initial = (): RemoteSnapshot => ({
   phase: 'idle',
@@ -243,6 +245,7 @@ export class RemoteProvider implements MusicClient {
         player: playback,
         library,
         connected: true,
+        tagPriority: undefined,
         phase: 'connected',
         error: null,
       })
@@ -314,6 +317,11 @@ export class RemoteProvider implements MusicClient {
               })
             if (type === 'session')
               this.update({ session: JSON.parse(data) as RemoteSession })
+            if (
+              type === REMOTE_TAG_PRIORITY_EVENT &&
+              (data === 'true' || data === 'false')
+            )
+              this.update({ tagPriority: data === 'true' })
             if (type === 'revoked') throw new Error('revoked')
             if (type === 'library') {
               const library = await this.json<RemoteLibrary>('/api/library')

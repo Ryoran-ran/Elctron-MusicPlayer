@@ -7,6 +7,7 @@ import type { RemoteLibrary } from '../../../shared/remote'
 import type { TrackDetails } from '../../../shared/types'
 import { savedMetadata } from './saved-metadata'
 import { deviceCollectionsSchema, type DeviceCollections } from './collections'
+import { readAudioDuration } from '../audio-duration'
 
 export const PREVIEW_SAMPLE_KEY_PREFIX = 'preview-sample-v1:'
 
@@ -24,6 +25,7 @@ export interface SavedTrack {
   coverSource?: string | null
   localAlbumKey?: string
   trackNumber?: number
+  duration?: number
   edits?: Partial<TrackDetails>
   deletedAt?: string | null
 }
@@ -304,6 +306,10 @@ export async function importFile(
   if (!file.size || file.size > PORTABLE_MAX_BYTES)
     throw new Error('技術検証では1曲128MiB以下を使用してください。')
   const mime = await audioType(file, file.name)
+  const duration = await readAudioDuration(
+    new Blob([file], { type: mime }),
+    signal,
+  ).catch(() => null)
   const title = file.name
     .replace(/\.[^.]+$/, '')
     .trim()
@@ -315,6 +321,7 @@ export async function importFile(
       title: title || file.name.slice(0, 200),
       album: album?.title ?? '端末から取り込み',
       mime,
+      duration: duration ?? undefined,
       ...(album && {
         localAlbumKey: album.key,
         trackNumber: album.trackNumber,
@@ -324,6 +331,31 @@ export async function importFile(
     signal,
     true,
   )
+}
+export async function saveImportedDuration(
+  key: string,
+  hash: string,
+  duration: number,
+) {
+  const tx = (await openLibrary()).transaction('tracks', 'readwrite')
+  const done = complete(tx)
+  const tracks = tx.objectStore('tracks')
+  const lookup = tracks.get(key)
+  let changed = false
+  lookup.onsuccess = () => {
+    const track = lookup.result as SavedTrack | undefined
+    if (
+      track?.hash !== hash ||
+      track.metadata ||
+      track.deletedAt ||
+      track.duration
+    )
+      return
+    tracks.put({ ...track, duration })
+    changed = true
+  }
+  await done
+  return changed
 }
 export async function editTracks(
   keys: readonly string[],

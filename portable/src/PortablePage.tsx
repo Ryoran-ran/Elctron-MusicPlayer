@@ -16,6 +16,7 @@ export function PortablePage({
   children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLElement>(null)
   const titleId = useId()
 
   useEffect(() => {
@@ -23,6 +24,7 @@ export function PortablePage({
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     element.showModal()
+    heading.current?.focus({ preventScroll: true })
     return () => {
       element.close()
       document.body.style.overflow = previousOverflow
@@ -40,14 +42,13 @@ export function PortablePage({
         onClose()
       }}
     >
-      <header className="portable-page-header">
+      <header ref={heading} className="portable-page-header" tabIndex={-1}>
         <div>
           <button
             type="button"
             className="remote-icon"
             aria-label={backLabel}
             onClick={onClose}
-            autoFocus
           >
             <ArrowLeft size={21} />
           </button>

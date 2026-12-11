@@ -70,6 +70,7 @@ export async function portableAudio(
         memo: track.memo,
         tags: track.tags,
         duration: track.duration,
+        bpm: track.bpm,
         trackNumber: track.trackNumber,
       },
     })

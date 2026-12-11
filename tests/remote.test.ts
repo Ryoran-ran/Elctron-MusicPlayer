@@ -95,6 +95,7 @@ const library: LibrarySnapshot = {
           trackNumber: 1,
           filePath: 'PRIVATE_AUDIO_PATH',
           duration: 60,
+          bpm: 92.5,
           missing: false,
           memo: '',
           deletedAt: null,
@@ -1362,6 +1363,7 @@ test('portable bridge is opt-in, uses origin-bound bearer registration, preserve
     const savedMetadata = await (await get('/api/library')).json()
     assert.equal(savedMetadata.albums[0].memo, 'PRIVATE_MEMO')
     assert.equal(savedMetadata.albums[0].tracks[0].trackNumber, 1)
+    assert.equal(savedMetadata.albums[0].tracks[0].bpm, 92.5)
     assert.equal(typeof savedMetadata.albums[0].tracks[0].memo, 'string')
     assert.doesNotMatch(
       JSON.stringify(savedMetadata),
@@ -1388,6 +1390,7 @@ test('portable bridge is opt-in, uses origin-bound bearer registration, preserve
     const metadata = await (await get('/api/portable/audio/1/metadata')).json()
     assert.equal(metadata.hostId, identity.hostId)
     assert.equal(metadata.track.id, 1)
+    assert.equal(metadata.track.bpm, 92.5)
     assert.equal(
       JSON.stringify(metadata).includes('PRIVATE_MEDIA_TOKEN'),
       false,

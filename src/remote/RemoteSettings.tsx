@@ -38,6 +38,7 @@ export function RemoteSettingsDialog({
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [draft, setDraft] = useState(settings)
   const [leadIn, setLeadIn] = useState(leadInEnabled)
   const [initial, setInitial] = useState(String(settings.startDelay))
@@ -47,6 +48,7 @@ export function RemoteSettingsDialog({
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
+    heading.current?.focus({ preventScroll: true })
     return () => element?.close()
   }, [])
   const toggle = (
@@ -90,7 +92,9 @@ export function RemoteSettingsDialog({
         <header>
           <div>
             <span>PLAYBACK</span>
-            <h2 id="remote-settings-title">再生設定</h2>
+            <h2 ref={heading} id="remote-settings-title" tabIndex={-1}>
+              再生設定
+            </h2>
           </div>
           <button
             type="button"

@@ -10,6 +10,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { openNativePlayerInfo } from '../helpers/player-info'
 const require = createRequire(import.meta.url)
 
 async function openGroups(page: Page) {
@@ -296,9 +297,11 @@ test('group UI creates shared album shelves, filters by album and track tags, re
     await page
       .getByRole('button', { name: '01 Original toneを再生', exact: true })
       .click()
-    await page
+    const playerInfo = await openNativePlayerInfo(page)
+    await playerInfo
       .getByRole('combobox', { name: '再生モード', exact: true })
       .selectOption('repeat-track')
+    await playerInfo.getByRole('button', { name: '再生詳細を閉じる' }).click()
     const audioSource = await page.locator('audio').getAttribute('src')
     await createGroup(page, 'パーティ用', [waltz.title, rumba.title])
     await expect(page.locator('.group-album-card')).toHaveCount(2)
@@ -428,9 +431,11 @@ test('group UI keeps drafts on duplicate errors, cancels edits and confirms grou
         exact: true,
       })
       .click()
-    await page
+    const playerInfo = await openNativePlayerInfo(page)
+    await playerInfo
       .getByRole('combobox', { name: '再生モード', exact: true })
       .selectOption('repeat-track')
+    await playerInfo.getByRole('button', { name: '再生詳細を閉じる' }).click()
     const audioSource = await page.locator('audio').getAttribute('src')
     await openGroups(page)
     await page.getByRole('button', { name: 'A', exact: true }).click()

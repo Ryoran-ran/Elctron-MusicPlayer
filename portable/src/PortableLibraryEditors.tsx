@@ -38,6 +38,7 @@ export function PortableLibraryEditors({
   editor,
   client,
   busy,
+  showOtherTagSuggestions,
   run,
   onClose,
   onComplete,
@@ -45,6 +46,7 @@ export function PortableLibraryEditors({
   editor: LibraryEditor
   client: PortableClient
   busy: boolean
+  showOtherTagSuggestions: boolean
   run: (save: () => Promise<void>) => Promise<void>
   onClose: () => void
   onComplete: (message: string) => void
@@ -74,6 +76,7 @@ export function PortableLibraryEditors({
         <AlbumEditor
           album={{ ...album, memo: album.memo ?? '' }}
           tagSuggestions={[...tags]}
+          showOtherTagSuggestions={showOtherTagSuggestions}
           onSave={(details) =>
             saveAlbum((previous) => ({ ...previous, details }))
           }
@@ -145,6 +148,7 @@ export function PortableLibraryEditors({
           <TrackEditor
             track={trackDetails(track)}
             tagSuggestions={[...tags]}
+            showOtherTagSuggestions={showOtherTagSuggestions}
             onSave={(details) =>
               run(() =>
                 editTracks([keyFor(track.id)], (stored) => ({

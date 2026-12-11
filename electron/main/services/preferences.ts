@@ -30,13 +30,30 @@ export class PreferenceStore {
   }
 
   save(): Promise<void> {
-    const contents = JSON.stringify(this.values, null, 2)
-    const operation = this.writes.then(async () => {
-      await mkdir(this.directory, { recursive: true })
-      const target = path.join(this.directory, 'preferences.json')
-      await writeFile(`${target}.tmp`, contents, { mode: 0o600 })
-      await rename(`${target}.tmp`, target)
+    return this.enqueue(() => this.write(this.values))
+  }
+
+  updateDisplay(
+    values: Partial<
+      Pick<Preferences, 'tagPriority' | 'showOtherTagSuggestions'>
+    >,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      await this.write({ ...this.values, ...values })
+      Object.assign(this.values, values)
     })
+  }
+
+  private async write(values: Preferences) {
+    const contents = JSON.stringify(values, null, 2)
+    await mkdir(this.directory, { recursive: true })
+    const target = path.join(this.directory, 'preferences.json')
+    await writeFile(`${target}.tmp`, contents, { mode: 0o600 })
+    await rename(`${target}.tmp`, target)
+  }
+
+  private enqueue(write: () => Promise<void>) {
+    const operation = this.writes.then(write)
     this.writes = operation.catch(() => {})
     return operation
   }

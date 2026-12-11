@@ -39,6 +39,10 @@ summary:focus-visible {
   outline: 3px solid #b8a9ef;
   outline-offset: 2px;
 }
+.remote-player-details h2[tabindex='-1']:focus,
+.remote-settings h2[tabindex='-1']:focus {
+  outline: none;
+}
 button,
 summary {
   -webkit-tap-highlight-color: transparent;
@@ -733,6 +737,29 @@ select {
   color: #9a92a6;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.remote-track[data-tag-priority] .remote-track-title strong {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.portable-track-tag-priority .remote-track-title strong {
+  font-size: 16px;
+}
+.remote-track[data-tag-priority] .remote-track-title span.track-tag-name {
+  color: var(--muted);
+  font-size: 12px;
+}
+.remote-track[data-tag-priority] .remote-duration {
+  display: block;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.portable-track-tag-priority .remote-duration {
+  color: inherit;
+  font-size: 16px;
+  font-weight: 600;
 }
 .remote-row-play {
   border: 0;
@@ -1865,6 +1892,8 @@ input[type='range'] {
 .remote-player-detail-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  min-width: 44px;
   gap: 4px;
   flex-shrink: 0;
 }
@@ -1881,6 +1910,33 @@ input[type='range'] {
 }
 .remote-player-detail-art {
   margin-bottom: 20px;
+}
+/* Fit the extra information line into the existing gaps. */
+.remote-player-detail-art:has(
+  .remote-player-detail-tags,
+  .remote-player-detail-original-title
+) {
+  margin-bottom: 8px;
+}
+.remote-player-detail-art:has(
+    .remote-player-detail-tags,
+    .remote-player-detail-original-title
+  )
+  .remote-player-detail-jacket {
+  margin-bottom: 12px;
+}
+.remote-player-detail-tags {
+  container-type: inline-size;
+}
+.remote-player-detail-tags .track-other-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  overflow: hidden;
+}
+.remote-player-detail-tags .track-other-tag {
+  font-size: 11px;
 }
 .remote-player-detail-jacket {
   position: relative;
@@ -1935,6 +1991,18 @@ input[type='range'] {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.remote-player-detail-art .remote-player-detail-tag-heading,
+.remote-player-detail-original-title {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.remote-player-detail-original-title {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
 .remote-scrolling-title {
   display: block;
   min-width: 0;
@@ -1974,13 +2042,21 @@ input[type='range'] {
     display: inline;
   }
 }
-.remote-player-detail-art > button {
+.remote-player-detail-meta[data-tag-priority]:has(.remote-player-detail-tags) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+  align-items: center;
+  gap: 8px;
+}
+.remote-player-detail-meta > button {
   display: block;
+  min-width: 0;
   max-width: 100%;
   min-height: 32px;
   padding: 6px 0;
   border: 0;
   color: var(--muted);
+  text-align: left;
   background: transparent;
   font-size: 13px;
   overflow: hidden;
@@ -1999,14 +2075,11 @@ input[type='range'] {
 .remote-player-detail-controls .remote-player-top > span {
   display: block;
 }
-.remote-player-detail-controls .remote-mode-chip {
-  min-height: 40px;
-  max-width: none;
-  font-size: 11px;
-  padding: 8px;
-}
-.remote-player-detail-controls .remote-mode-chip svg {
-  display: block;
+.remote-player-timeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
 }
 .remote-player-detail-controls .remote-play {
   width: 64px;
@@ -2046,8 +2119,8 @@ input[type='range'] {
   }
 }
 
-/* Settings stay beside the transport controls, with the mode in the tooltip. */
-.remote-transport .remote-transport-options {
+.remote-transport .remote-transport-options,
+.remote-player-timeline .remote-transport-options {
   width: 44px;
   height: 44px;
   min-height: 44px;
@@ -2055,7 +2128,8 @@ input[type='range'] {
   justify-content: center;
   color: var(--accent);
 }
-.remote-transport .remote-transport-options svg {
+.remote-transport .remote-transport-options svg,
+.remote-player-timeline .remote-transport-options svg {
   display: block;
 }
 /* Keep text fields above Safari's focus-zoom threshold on touch screens. */

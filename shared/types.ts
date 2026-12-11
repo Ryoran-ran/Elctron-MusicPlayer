@@ -23,6 +23,7 @@ export interface Track {
   trackNumber: number
   filePath: string
   duration: number | null
+  bpm?: number | null
   missing: boolean
   memo: string
   deletedAt: string | null
@@ -53,6 +54,7 @@ export interface TrackDetails {
   title: string
   artist: string
   trackNumber: number
+  bpm?: number | null
   memo: string
   tags?: string[]
 }
@@ -73,6 +75,8 @@ export interface Preferences extends PlaybackSettings {
   volume: number
   speed: number
   playbackMode: PlaybackMode
+  tagPriority: boolean
+  showOtherTagSuggestions: boolean
   width: number
   height: number
 }
@@ -164,6 +168,8 @@ export interface LibraryApi {
     values: Pick<Preferences, 'volume' | 'speed' | 'playbackMode'> &
       Partial<PlaybackSettings>,
   ): Promise<void>
+  saveTagPriority(enabled: boolean): Promise<void>
+  saveOtherTagSuggestions(enabled: boolean): Promise<void>
 }
 
 export function mediaUrl(

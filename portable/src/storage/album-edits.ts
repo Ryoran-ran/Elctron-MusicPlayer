@@ -8,6 +8,7 @@ export interface AlbumEdit {
   title?: string
   details?: Partial<AlbumDetails>
   cover?: Blob
+  coverRevision?: string
   adjustment?: CoverAdjustment
 }
 
@@ -41,7 +42,11 @@ export async function editAlbum(
       reject(tx.error ?? new Error('アルバム情報を保存できませんでした。'))
     const request = store.get(key)
     request.onsuccess = () => {
-      store.put({ key, value: edit(request.result?.value ?? {}) })
+      const previous: AlbumEdit = request.result?.value ?? {}
+      const value = edit(previous)
+      if (value.cover !== previous.cover)
+        value.coverRevision = value.cover ? crypto.randomUUID() : undefined
+      store.put({ key, value })
     }
   })
 }

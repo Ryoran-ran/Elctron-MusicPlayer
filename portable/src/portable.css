@@ -184,6 +184,7 @@
   .portable-panel,
   .portable-panel input,
   .portable-modal > section,
+  .track-tags-dialog,
   .remote-player-details {
     background: #242130;
   }
@@ -230,6 +231,14 @@
 }
 .portable-compact-timeline {
   min-height: 26px;
+}
+.portable-compact-timeline .remote-seek {
+  width: 100%;
+  margin: 0;
+}
+.portable-compact-timeline .remote-seek input {
+  pointer-events: auto;
+  margin: 0;
 }
 .portable-compact-timer {
   display: flex;
@@ -288,7 +297,7 @@
   max-height: none;
   border: 0;
   border-radius: 0 18px 18px 0;
-  padding: 0 18px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 0 18px calc(16px + env(safe-area-inset-bottom, 0px));
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -299,6 +308,10 @@
 .portable-drawer[open] {
   display: flex;
   flex-direction: column;
+}
+.portable-drawer-heading:focus,
+.portable-page-header:focus {
+  outline: none;
 }
 .portable-drawer::backdrop {
   background: #25293980;
@@ -317,14 +330,7 @@
 .portable-drawer h2 {
   font-size: 20px;
 }
-.portable-drawer h3 {
-  font-size: 13px;
-  color: var(--muted);
-  font-weight: 600;
-  margin: 12px 0;
-}
 .portable-drawer > section,
-.portable-drawer > details,
 .portable-drawer > footer {
   flex-shrink: 0;
 }
@@ -339,37 +345,81 @@
 .portable-drawer button {
   max-width: 100%;
 }
-.portable-menu-connection > button,
-.portable-menu-actions > button {
+.portable-menu-section + .portable-menu-section {
+  margin-top: 14px;
+}
+.portable-menu-section h3 {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.portable-menu-connection .portable-toolbar-meta {
+  margin-top: 0;
+}
+.portable-menu-connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.portable-menu-connection-actions > button,
+.portable-menu-list > button {
   display: flex;
   align-items: center;
   gap: 10px;
   text-align: left;
-  width: 100%;
-  margin-top: 8px;
 }
-.portable-device-info,
-.portable-menu-actions > p {
+.portable-menu-connection-actions > button {
+  flex: 1 1 120px;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  font-size: 13px;
+}
+.portable-menu-list {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.portable-menu-list > button {
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 14px;
+}
+.portable-menu-list > button + button {
+  border-top: 1px solid var(--line);
+}
+.portable-menu-list > button:focus-visible {
+  outline-offset: -4px;
+}
+@media (hover: hover) {
+  .portable-menu-list > button:enabled:hover {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+}
+.portable-device-info {
   font-size: 12px;
   line-height: 1.7;
   color: var(--muted);
 }
-.portable-menu-actions {
-  margin-top: 12px;
-}
 .portable-menu-footer {
   margin-top: auto;
-  padding-top: 28px;
+  padding-top: 16px;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.7;
 }
 .portable-menu-footer > small {
   display: block;
-  margin-top: 16px;
+  margin-top: 4px;
 }
 .portable-menu-footer button {
-  margin: 12px 0 0;
+  margin: 8px 0;
   font-size: 12px;
 }
 .portable-drawer .toast-viewport {
@@ -515,7 +565,8 @@
   .portable-drawer {
     background: #171520;
   }
-  .portable-drawer .remote-ownership {
+  .portable-drawer .remote-ownership,
+  .portable-menu-list {
     background: #242130;
   }
 }
@@ -524,10 +575,17 @@
    with the narrow layout; only navigation placement and presentation change. */
 .remote-shell.portable-desktop {
   --portable-sidebar-width: 230px;
+  --portable-info-width: clamp(272px, 25vw, 340px);
   max-width: none;
   margin: 0 0 0 var(--portable-sidebar-width);
-  padding: 0 40px calc(var(--remote-player-height, 180px) + 32px);
+  padding: 0 40px calc(var(--remote-player-height, 78px) + 32px);
   font-size: 14px;
+}
+.remote-shell.portable-desktop.portable-player-open {
+  padding-right: calc(40px + var(--portable-info-width));
+}
+.portable-player-open .portable-library-intro {
+  flex-wrap: wrap;
 }
 .remote-shell.portable-desktop.portable-sidebar-closed {
   --portable-sidebar-width: 0px;
@@ -537,7 +595,7 @@
   z-index: 21;
   top: 0;
   left: 0;
-  bottom: var(--remote-player-height, 180px);
+  bottom: var(--remote-player-height, 78px);
   width: var(--portable-sidebar-width);
   background: #fff;
   border-right: 1px solid var(--line);
@@ -787,39 +845,66 @@
   width: 100%;
   border-radius: 0;
   display: grid;
-  grid-template-columns: minmax(190px, 0.85fr) minmax(320px, 1.35fr) minmax(
-      230px,
-      0.8fr
+  grid-template-columns: minmax(170px, 1fr) minmax(360px, 480px) minmax(
+      44px,
+      1fr
     );
   align-items: center;
-  gap: 24px;
-  padding: 20px 28px calc(20px + env(safe-area-inset-bottom, 0px));
+  gap: 16px;
+  padding: 5px 24px calc(5px + env(safe-area-inset-bottom, 0px));
   box-shadow: 0 -3px 18px #30284906;
 }
 .portable-desktop .remote-mini-track {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  display: block;
   min-width: 0;
   padding: 0;
-  gap: 8px;
 }
-.portable-desktop .remote-mini-track > .remote-play-status {
-  order: -1;
-  max-width: none;
-  text-align: left;
-  padding-left: 66px;
+.portable-desktop .remote-mini-track .remote-play-status {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.portable-desktop .remote-mini-track > .remote-play-status small {
+.portable-desktop .remote-mini-track .remote-cover-placeholder > span {
   display: none;
 }
 .portable-desktop .remote-mini-track .remote-cover {
-  flex-basis: 56px;
-  width: 56px;
-  height: 56px;
+  width: 40px;
+  height: 40px;
 }
-.portable-desktop .remote-mini-track > button {
-  flex: none;
+.portable-desktop .remote-mini-track > .portable-mini-track-content {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 46px;
+  padding: 3px 7px;
+  border-radius: 8px;
+}
+.portable-shell .remote-compact-track:disabled,
+.portable-mini-track-content:disabled {
+  opacity: 1;
+}
+.portable-shell .remote-compact-track:hover:not(:disabled),
+.portable-desktop
+  .remote-mini-track
+  > .portable-mini-track-content:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.portable-info-toggle {
+  justify-self: end;
+  width: 44px;
+  border-radius: 8px;
+  color: var(--accent);
+}
+.portable-info-toggle:hover,
+.portable-info-toggle[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.portable-desktop .remote-mini-track strong,
+.portable-desktop .remote-mini-track small {
+  margin: 0;
 }
 .portable-desktop .remote-control-main {
   min-width: 0;
@@ -830,8 +915,29 @@
 .portable-desktop .remote-player-top > span {
   display: none;
 }
-.portable-desktop .remote-seek {
-  margin: 6px 0 0;
+.portable-desktop .remote-player .remote-transport-area {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  min-height: 46px;
+}
+.portable-desktop .remote-player .remote-transport {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.portable-desktop .remote-player .remote-icon {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
+}
+.portable-desktop .remote-player .remote-play {
+  width: 44px;
+  height: 44px;
+}
+.portable-desktop .remote-player .remote-seek {
+  margin: 0;
+  gap: 4px;
 }
 .portable-desktop-waiting {
   position: relative;
@@ -843,8 +949,8 @@
 .remote-countdown.portable-desktop-countdown {
   position: absolute;
   inset: 0;
-  flex-direction: column;
-  gap: 5px;
+  flex-direction: row;
+  gap: 8px;
   margin: 0;
   padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
@@ -855,6 +961,7 @@
   align-items: center;
   gap: 6px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .portable-desktop-countdown-label strong {
   font-size: 20px;
@@ -862,10 +969,8 @@
   font-variant-numeric: tabular-nums;
 }
 .portable-desktop-countdown-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: min(244px, 100%);
-  gap: 8px;
+  display: flex;
+  gap: 5px;
 }
 .portable-desktop-countdown-actions button {
   display: flex;
@@ -876,40 +981,70 @@
   padding: 3px 6px;
   white-space: nowrap;
 }
-.portable-desktop-countdown .portable-desktop-countdown-settings {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
-  padding: 4px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-}
-.portable-desktop .remote-adjustments {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: stretch;
-  min-height: 100px;
-  padding-left: 24px;
-  border-left: 1px solid var(--line);
-  gap: 10px;
-}
-.portable-desktop .remote-speed {
-  justify-content: center;
-}
-.portable-desktop .remote-speed > span {
+.portable-info-controls .remote-speed > span {
   display: block;
   font-size: 11px;
   color: var(--muted);
   margin-right: 6px;
 }
-.portable-desktop .remote-volume {
-  flex: none;
+.portable-info-controls {
+  display: grid;
+  gap: 10px;
+}
+.portable-info-controls .remote-transport {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.portable-info-controls
+  :is(.remote-transport-main, .remote-transport-secondary) {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.portable-info-controls .remote-transport .remote-icon {
+  flex: 0 1 44px;
+  width: 44px;
+  min-width: 0;
+  padding: 0;
+}
+.portable-info-controls .remote-play {
+  flex-shrink: 0;
+}
+.portable-info-controls .remote-seek {
+  margin: 0;
+  gap: 4px;
+}
+.portable-desktop .portable-player-info {
+  z-index: 24;
+  inset: 0 0 var(--remote-player-height, 78px) auto;
+  margin: 0;
+  width: var(--portable-info-width);
+  height: auto;
+  border-left: 1px solid var(--line);
+}
+.portable-player-info > header {
+  min-height: 58px;
+  padding: 6px 14px 6px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.portable-player-info > header h2 {
+  text-align: left;
+  font-size: 15px;
+}
+.portable-player-info > header > button {
+  order: 1;
+}
+.portable-player-info .remote-player-details-body {
+  padding: 20px 18px;
+}
+.portable-player-info .remote-player-detail-jacket {
+  width: min(100%, 200px, 25dvh);
+  margin-inline: auto;
+}
+.portable-player-info .remote-player-detail-jacket > .remote-cover {
   width: 100%;
+}
+.portable-player-info .remote-player-detail-art h3 {
+  font-size: 19px;
 }
 @media (prefers-color-scheme: dark) {
   .portable-sidebar,
@@ -1130,6 +1265,57 @@
 .portable-page-content h2 {
   font-size: 16px;
 }
+.portable-display-settings {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.portable-track-display,
+.portable-tag-suggestion-toggle {
+  padding: 12px 14px;
+}
+.portable-track-display .remote-album-filter {
+  margin-top: 8px;
+}
+.portable-track-display .remote-album-filter button {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  white-space: normal;
+}
+.portable-track-display .remote-album-filter button[aria-pressed='true'] {
+  font-weight: 600;
+  opacity: 1;
+}
+.portable-track-display p,
+.portable-tag-suggestion-toggle small {
+  color: color-mix(in srgb, currentColor 40%, var(--muted));
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.portable-track-display p {
+  margin-top: 8px;
+}
+#portable-track-display-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#portable-track-display-source svg {
+  flex-shrink: 0;
+}
+.portable-tag-suggestion-toggle {
+  border-top: 1px solid var(--line);
+}
+.portable-tag-suggestion-toggle:has(input:enabled) {
+  cursor: pointer;
+}
+.portable-tag-suggestion-toggle > span {
+  display: grid;
+  gap: 3px;
+}
 .portable-page-content form > button {
   margin-block: 8px;
 }
@@ -1147,6 +1333,9 @@
 @media (prefers-color-scheme: dark) {
   .portable-page {
     background: #171520;
+  }
+  .portable-display-settings {
+    background: #242130;
   }
 }
 

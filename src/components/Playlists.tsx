@@ -25,8 +25,11 @@ import type { Playlist, PlaylistDetails } from '../../shared/playlists'
 import { resolvePlaylist } from '../../shared/playlists'
 import { moveQueueEntry, MAX_QUEUE_LENGTH } from '../../shared/queue'
 import { playlistDetailsSchema } from '../../shared/validation'
+import { otherTrackTags, trackTagHeading } from '../../shared/tags'
 import { errorMessage } from '../utils/errors'
 import { TrackMenu, type TrackMenuItem } from './TrackMenu'
+import { TrackBpm } from './TrackBpm'
+import { TrackTagTitle } from './TrackOtherTags'
 import { Cover } from './Cover'
 import { formatTime } from './Player'
 import { ReorderGrip, useTrackReorder } from './useTrackReorder'
@@ -134,6 +137,7 @@ export function PlaylistView({
   onSave,
   onPlay,
   selectOnly,
+  tagPriority,
   onBack,
   trackMenuItems,
 }: {
@@ -148,6 +152,7 @@ export function PlaylistView({
   onSave: (id: number | null, details: PlaylistDetails) => Promise<void>
   onPlay: (playlist: Playlist, entryId?: string, autoplay?: boolean) => void
   selectOnly: boolean
+  tagPriority: boolean
   onBack: () => void
   trackMenuItems: (track: Track) => TrackMenuItem[]
 }) {
@@ -332,7 +337,7 @@ export function PlaylistView({
                   <span className="sr-only">並べ替え</span>
                 </th>
                 <th className="number-column">#</th>
-                <th>曲名 / アルバム</th>
+                <th>{tagPriority ? 'タグ / 曲名' : '曲名 / アルバム'}</th>
                 <th className="time-column">時間</th>
                 <th className="action-column">
                   <span className="sr-only">操作</span>
@@ -341,12 +346,21 @@ export function PlaylistView({
             </thead>
             <tbody ref={reorder.containerRef}>
               {resolved.map((entry, index) => {
-                const unavailable =
-                  entry.track.missing || !!entry.track.deletedAt
+                const tagHeading = trackTagHeading(
+                  entry.track.tags,
+                  tagPriority,
+                )
+                const unavailableStatus = entry.track.deletedAt
+                  ? 'ライブラリから削除済み'
+                  : entry.track.missing
+                    ? 'ファイルが見つかりません'
+                    : null
+                const unavailable = unavailableStatus !== null
                 return (
                   <tr
                     key={entry.id}
-                    className={unavailable ? 'missing' : ''}
+                    className={`${unavailable ? 'missing' : ''}${tagHeading ? ' track-tag-priority' : ''}`}
+                    data-tag-priority={tagPriority || undefined}
                     {...reorder.rowProps(entry.id)}
                   >
                     <td className="reorder-column">
@@ -363,6 +377,7 @@ export function PlaylistView({
                         className="track-title"
                         data-playback-shortcut
                         aria-keyshortcuts="Space"
+                        title={tagPriority ? entry.album.title : undefined}
                         aria-label={
                           selectOnly ? `${index + 1}番目の曲を選択` : undefined
                         }
@@ -373,18 +388,35 @@ export function PlaylistView({
                           )
                         }
                       >
-                        <strong>{entry.track.title}</strong>
-                        <span>{entry.album.title}</span>
-                        {unavailable && (
-                          <span className="playlist-unavailable">
-                            {entry.track.deletedAt
-                              ? 'ライブラリから削除済み'
-                              : 'ファイルが見つかりません'}
-                          </span>
+                        {tagHeading && (
+                          <strong title={tagHeading}>{tagHeading}</strong>
+                        )}
+                        <TrackTagTitle
+                          title={entry.track.title}
+                          otherTagCount={
+                            tagPriority
+                              ? otherTrackTags(entry.track.tags).length
+                              : 0
+                          }
+                          primary={!tagHeading}
+                          status={tagPriority ? unavailableStatus : null}
+                        />
+                        {!tagPriority && (
+                          <>
+                            <span>{entry.album.title}</span>
+                            {unavailableStatus && (
+                              <span className="playlist-unavailable">
+                                {unavailableStatus}
+                              </span>
+                            )}
+                          </>
                         )}
                       </button>
                     </td>
                     <td className="time-column">
+                      <TrackBpm
+                        value={tagHeading ? entry.track.bpm : undefined}
+                      />
                       {formatTime(entry.track.duration)}
                     </td>
                     <td>

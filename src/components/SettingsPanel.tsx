@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { Archive, History, ExternalLink, Settings, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import {
+  Archive,
+  ChevronRight,
+  History,
+  ExternalLink,
+  Settings,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react'
 import { PREVIEW_VIEWPORTS, type PreviewViewport } from '../../shared/preview'
 import { errorMessage } from '../utils/errors'
 import '../styles/settings.css'
@@ -8,17 +16,31 @@ export function SettingsPanel({
   backupDisabled,
   onBackup,
   onHistory,
+  onPlaybackSettings,
+  tagPriority,
+  showOtherTagSuggestions,
+  displayDisabled,
+  onTagPriorityChange,
+  onOtherTagSuggestionsChange,
   onClose,
 }: {
   backupDisabled: boolean
   onBackup: () => void
   onHistory: () => void
+  onPlaybackSettings: () => void
+  tagPriority: boolean
+  showOtherTagSuggestions: boolean
+  displayDisabled: boolean
+  onTagPriorityChange: (enabled: boolean) => Promise<void>
+  onOtherTagSuggestionsChange: (enabled: boolean) => Promise<void>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [viewport, setViewport] = useState<PreviewViewport>('phone')
   const [working, setWorking] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [savingDisplay, setSavingDisplay] = useState(false)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const [displayError, setDisplayError] = useState<string | null>(null)
   useEffect(() => {
     const focus = document.activeElement
     const element = dialog.current
@@ -31,13 +53,24 @@ export function SettingsPanel({
   async function openPreview() {
     if (working) return
     setWorking(true)
-    setError(null)
+    setPreviewError(null)
     try {
       await window.libraryApi.openPortablePreview(viewport)
     } catch (error) {
-      setError(errorMessage(error))
+      setPreviewError(errorMessage(error))
     } finally {
       setWorking(false)
+    }
+  }
+  async function saveDisplay(save: () => Promise<void>) {
+    setSavingDisplay(true)
+    setDisplayError(null)
+    try {
+      await save()
+    } catch (failure) {
+      setDisplayError(errorMessage(failure))
+    } finally {
+      setSavingDisplay(false)
     }
   }
   return (
@@ -50,9 +83,11 @@ export function SettingsPanel({
         if (!working) onClose()
       }}
     >
-      <header className="editor-heading">
+      <header className="settings-heading">
         <h2 id="settings-title">
-          <Settings size={23} />
+          <span className="settings-heading-icon">
+            <Settings size={20} aria-hidden="true" />
+          </span>
           設定
         </h2>
         <button
@@ -64,65 +99,171 @@ export function SettingsPanel({
           <X size={22} />
         </button>
       </header>
-      <div className="settings-choices">
-        <button
-          aria-label="バックアップ"
-          disabled={working || backupDisabled}
-          onClick={onBackup}
-        >
-          <Archive size={22} />
-          <span>
-            <strong>バックアップ</strong>
-            <small>ライブラリの保存・復元</small>
-          </span>
-        </button>
-        <button aria-label="使用履歴" disabled={working} onClick={onHistory}>
-          <History size={22} />
-          <span>
-            <strong>使用履歴</strong>
-            <small>再生・操作の記録</small>
-          </span>
-        </button>
-      </div>
-      <section className="settings-preview" aria-labelledby="preview-title">
-        <h3 id="preview-title">Portable版のテスト画面</h3>
-        <p>別ウィンドウで表示します。保存曲・端末登録はテスト画面専用です。</p>
-        <div>
-          <label>
-            表示サイズ
-            <select
-              aria-label="テスト画面の表示サイズ"
-              value={viewport}
-              disabled={working}
-              onChange={(event) =>
-                setViewport(event.target.value as PreviewViewport)
-              }
-            >
-              {Object.entries(PREVIEW_VIEWPORTS).map(([key, size]) => (
-                <option key={key} value={key}>
-                  {size.label}（幅{size.width}px）
-                </option>
-              ))}
-            </select>
-          </label>
+      <div className="settings-body">
+        <div className="settings-choices">
           <button
-            className="button primary"
+            type="button"
+            aria-label="再生設定"
             disabled={working}
-            onClick={() => void openPreview()}
+            onClick={onPlaybackSettings}
           >
-            <ExternalLink size={17} />
-            {working ? '開いています…' : 'テスト画面を開く'}
+            <SlidersHorizontal size={20} aria-hidden="true" />
+            <span>
+              <strong>再生設定</strong>
+              <small>曲の選択、タイマー、フェードアウト</small>
+            </span>
+            <ChevronRight
+              size={16}
+              aria-hidden="true"
+              className="settings-choice-arrow"
+            />
           </button>
         </div>
-        <small>
-          開いている場合は同じウィンドウのサイズを変更します。iPhone固有の動作は実機で確認してください。
-        </small>
-        {error && (
-          <p className="notice error" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
+        <section aria-labelledby="display-title">
+          <h3 id="display-title">表示設定</h3>
+          <div className="settings-switches">
+            <SettingSwitch
+              label="タグを優先"
+              description="曲一覧のダンス種目と再生時間を強調し、接続中のPortable版にも反映します。"
+              checked={tagPriority}
+              disabled={working || savingDisplay || displayDisabled}
+              onChange={(enabled) =>
+                void saveDisplay(() => onTagPriorityChange(enabled))
+              }
+            />
+            <SettingSwitch
+              label="その他のタグ候補を表示"
+              description="曲・アルバムの編集画面に候補ボタンを表示します。"
+              checked={showOtherTagSuggestions}
+              disabled={working || savingDisplay || displayDisabled}
+              onChange={(enabled) =>
+                void saveDisplay(() => onOtherTagSuggestionsChange(enabled))
+              }
+            />
+          </div>
+          {displayError && (
+            <p className="notice error" role="alert">
+              {displayError}
+            </p>
+          )}
+        </section>
+        <section aria-labelledby="settings-library-title">
+          <h3 id="settings-library-title">ライブラリ管理</h3>
+          <div className="settings-choices">
+            <button
+              type="button"
+              aria-label="バックアップ"
+              disabled={working || backupDisabled}
+              onClick={onBackup}
+            >
+              <Archive size={20} aria-hidden="true" />
+              <span>
+                <strong>バックアップ</strong>
+                <small>ライブラリの保存・復元</small>
+              </span>
+              <ChevronRight
+                size={16}
+                aria-hidden="true"
+                className="settings-choice-arrow"
+              />
+            </button>
+            <button
+              type="button"
+              aria-label="使用履歴"
+              disabled={working}
+              onClick={onHistory}
+            >
+              <History size={20} aria-hidden="true" />
+              <span>
+                <strong>使用履歴</strong>
+                <small>再生・操作の記録</small>
+              </span>
+              <ChevronRight
+                size={16}
+                aria-hidden="true"
+                className="settings-choice-arrow"
+              />
+            </button>
+          </div>
+        </section>
+        <section aria-labelledby="preview-title">
+          <h3 id="preview-title">Portable版のテスト画面</h3>
+          <div className="settings-preview">
+            <div className="settings-preview-controls">
+              <label>
+                表示サイズ
+                <select
+                  aria-label="テスト画面の表示サイズ"
+                  value={viewport}
+                  disabled={working}
+                  onChange={(event) =>
+                    setViewport(event.target.value as PreviewViewport)
+                  }
+                >
+                  {Object.entries(PREVIEW_VIEWPORTS).map(([key, size]) => (
+                    <option key={key} value={key}>
+                      {size.label}（幅{size.width}px）
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="button primary"
+                disabled={working}
+                onClick={() => void openPreview()}
+              >
+                <ExternalLink size={16} aria-hidden="true" />
+                {working ? '開いています…' : 'テスト画面を開く'}
+              </button>
+            </div>
+            <p>
+              保存曲・端末登録はテスト専用です。起動中の画面は選んだサイズに変わります。
+            </p>
+            {previewError && (
+              <p className="notice error" role="alert">
+                {previewError}
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
     </dialog>
+  )
+}
+
+function SettingSwitch({
+  label,
+  description,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string
+  description: string
+  checked: boolean
+  disabled: boolean
+  onChange: (enabled: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <label className="settings-switch-row">
+      <span className="settings-switch-copy">
+        <strong id={id}>{label}</strong>
+        <small id={`${id}-description`}>{description}</small>
+      </span>
+      <span className="settings-switch">
+        <input
+          type="checkbox"
+          role="switch"
+          aria-labelledby={id}
+          aria-describedby={`${id}-description`}
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span className="settings-switch-track" aria-hidden="true" />
+      </span>
+    </label>
   )
 }
