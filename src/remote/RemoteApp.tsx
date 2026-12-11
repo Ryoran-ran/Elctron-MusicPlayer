@@ -29,6 +29,7 @@ import {
   VolumeX,
   Timer,
   ChevronDown,
+  ChevronRight,
   RotateCw,
   RotateCcw,
   SkipForward,
@@ -1126,25 +1127,17 @@ export function RemoteApp({
             status={tagPriority ? unavailable : null}
           />
           {!tagPriority && (
-            <>
-              <small>
-                {details}
-                <span className="remote-track-time">
-                  {details && ' · '}
-                  {time(item.track.duration)}
-                </span>
-              </small>
-              {actions && item.track.memo && (
-                <small className="portable-edit-memo">{item.track.memo}</small>
-              )}
-              {actions && !!item.track.tags.length && (
-                <span className="portable-edit-tags">
-                  {item.track.tags.map((tag) => (
-                    <span key={tag}>{tag}</span>
-                  ))}
+            <small className="remote-track-details">
+              {details && (
+                <span className="remote-track-detail-label" title={details}>
+                  {details}
                 </span>
               )}
-            </>
+              <span className="remote-track-time">
+                {details && ' · '}
+                {time(item.track.duration)}
+              </span>
+            </small>
           )}
         </button>
         <TrackBpm value={tagHeading ? item.track.bpm : undefined} />
@@ -2578,9 +2571,6 @@ export function RemoteApp({
                     docked={dockedPlayer}
                     trigger={playerDetailsTrigger}
                     onClose={() => setPlayerExpanded(false)}
-                    onOpenAlbum={
-                      sharedLibrary && current ? openPlayingAlbum : undefined
-                    }
                     onShowTags={
                       detailTags.length
                         ? () =>
@@ -2629,12 +2619,29 @@ export function RemoteApp({
                         className="remote-player-detail-meta"
                         data-tag-priority={currentTagHeading ? true : undefined}
                       >
-                        <button disabled={!current} onClick={openPlayingAlbum}>
-                          {current?.album.title ??
-                            (local
-                              ? '音楽はこの端末から再生します'
-                              : '音楽はPCから再生します')}
-                        </button>
+                        {sharedLibrary && current ? (
+                          <button
+                            type="button"
+                            className="portable-player-album-link"
+                            aria-label={`${current.album.title}を開く`}
+                            title={`${current.album.title}を開く`}
+                            onMouseDown={preventPlaybackButtonFocus}
+                            onClick={openPlayingAlbum}
+                          >
+                            <span>{current.album.title}</span>
+                            <ChevronRight size={16} aria-hidden="true" />
+                          </button>
+                        ) : (
+                          <button
+                            disabled={!current}
+                            onClick={openPlayingAlbum}
+                          >
+                            {current?.album.title ??
+                              (local
+                                ? '音楽はこの端末から再生します'
+                                : '音楽はPCから再生します')}
+                          </button>
+                        )}
                         {detailPreviewTags.length > 0 && (
                           <div
                             className="remote-player-detail-tags"
@@ -2768,7 +2775,6 @@ function PlayerDetails({
   trigger,
   children,
   onClose,
-  onOpenAlbum,
   onShowTags,
 }: {
   id: string
@@ -2776,7 +2782,6 @@ function PlayerDetails({
   trigger: RefObject<HTMLButtonElement | null>
   children: ReactNode
   onClose: () => void
-  onOpenAlbum?: () => void
   onShowTags?: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -2837,7 +2842,7 @@ function PlayerDetails({
           {docked ? '曲の情報' : '再生コントロール'}
         </h2>
         <div className="remote-player-detail-actions">
-          {onOpenAlbum && (
+          {onShowTags && (
             <details
               ref={actions}
               className="remote-track-actions"
@@ -2855,36 +2860,19 @@ function PlayerDetails({
               </summary>
               <div className="remote-track-menu">
                 <button
-                  onClick={(event) => {
+                  type="button"
+                  onClick={() => {
                     const menu = actions.current!
                     menu.open = false
-                    if (docked && event.detail === 0) {
-                      menu
-                        .querySelector('summary')
-                        ?.focus({ preventScroll: true })
-                    }
-                    onOpenAlbum()
+                    menu
+                      .querySelector('summary')
+                      ?.focus({ preventScroll: true })
+                    onShowTags()
                   }}
                 >
-                  <Library size={18} />
-                  アルバムを開く
+                  <Tag size={18} />
+                  タグ一覧
                 </button>
-                {onShowTags && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const menu = actions.current!
-                      menu.open = false
-                      menu
-                        .querySelector('summary')
-                        ?.focus({ preventScroll: true })
-                      onShowTags()
-                    }}
-                  >
-                    <Tag size={18} />
-                    タグ一覧
-                  </button>
-                )}
               </div>
             </details>
           )}

@@ -1605,6 +1605,23 @@ button.portable-update-button {
   overflow-wrap: anywhere;
 }
 
+.portable-shell .remote-track-title .remote-track-details {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 0;
+}
+.remote-track-detail-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.remote-track-details .remote-track-time {
+  flex-shrink: 0;
+  white-space: pre;
+}
+
 .portable-batch-import {
   margin-top: 10px;
 }

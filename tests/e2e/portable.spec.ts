@@ -1816,6 +1816,9 @@ test('Portable imports folders and manages directly imported albums offline', as
     await expectFixedEditorFooter(albumEditor)
     await albumEditor.getByLabel('アルバム名').fill('Lesson')
     await albumEditor.getByLabel('アーティスト名').fill('My band')
+    await albumEditor
+      .getByRole('textbox', { name: 'その他のタグ' })
+      .fill('パーティ')
     await albumEditor.getByLabel('メモ').fill('レッスン用')
     await albumEditor.getByRole('button', { name: '保存する' }).click()
     await expect(page.getByRole('heading', { name: 'Lesson' })).toBeVisible()
@@ -1880,13 +1883,21 @@ test('Portable imports folders and manages directly imported albums offline', as
     await trackEditor
       .getByRole('textbox', { name: 'その他のタグ' })
       .fill('デモ, レッスン, 予備')
+    await expect(
+      trackEditor.getByRole('button', { name: 'タグ「デモ」を外す' }),
+    ).toBeVisible()
     await trackEditor.getByLabel('曲名').fill('Waltz Edited')
     await trackEditor.getByRole('spinbutton', { name: 'BPM' }).fill('93.5')
+    await trackEditor.getByLabel('メモ').fill('レッスンの最後に再生')
     await trackEditor.getByRole('button', { name: '保存する' }).click()
-    await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
-    const waltzTime = trackTitle(page, 'Waltz Edited').locator(
-      '.remote-track-time',
-    )
+    const waltz = trackTitle(page, 'Waltz Edited')
+    await expect(waltz).toBeVisible()
+    await expect(
+      waltz.locator('.portable-edit-tags, .portable-edit-memo'),
+    ).toHaveCount(0)
+    await expect(waltz.locator('strong')).toHaveCSS('white-space', 'nowrap')
+    await expect(waltz.locator('.remote-track-details')).toHaveCount(1)
+    const waltzTime = waltz.locator('.remote-track-time')
     await expect(waltzTime).toHaveText('0:30')
     await (
       await menu(page)
@@ -1895,7 +1906,7 @@ test('Portable imports folders and manages directly imported albums offline', as
       .click()
     const display = page.getByRole('dialog', { name: '表示設定', exact: true })
     const otherSuggestions = display.getByRole('switch', {
-      name: 'その他のタグ候補を表示',
+      name: 'その他のタグボタンを表示',
     })
     await otherSuggestions.click()
     await expect(otherSuggestions).not.toBeChecked()
@@ -1932,6 +1943,9 @@ test('Portable imports folders and manages directly imported albums offline', as
       trackEditor.getByRole('group', { name: 'その他のタグ候補' }),
     ).toHaveCount(0)
     await expect(
+      trackEditor.getByRole('button', { name: 'タグ「デモ」を外す' }),
+    ).toHaveCount(0)
+    await expect(
       trackEditor.getByRole('textbox', { name: 'その他のタグ' }),
     ).toHaveValue('デモ, レッスン, 予備')
     await expect(
@@ -1943,6 +1957,21 @@ test('Portable imports folders and manages directly imported albums offline', as
         .getByRole('button', { name: 'ワルツ', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
     await trackEditor.getByRole('button', { name: 'キャンセル' }).click()
+    await (
+      await albumMenu(page, 'Lesson')
+    )
+      .getByRole('button', { name: 'アルバム情報を編集' })
+      .click()
+    await expect(
+      albumEditor.getByRole('group', { name: 'その他のタグ候補' }),
+    ).toHaveCount(0)
+    await expect(
+      albumEditor.getByRole('button', { name: 'タグ「パーティ」を外す' }),
+    ).toHaveCount(0)
+    await expect(
+      albumEditor.getByRole('textbox', { name: 'その他のタグ' }),
+    ).toHaveValue('パーティ')
+    await albumEditor.getByRole('button', { name: 'キャンセル' }).click()
     await (
       await albumMenu(page, 'Lesson')
     )
@@ -1993,10 +2022,23 @@ test('Portable imports folders and manages directly imported albums offline', as
     const playerMenu = playerDetails.getByRole('button', {
       name: '再生中の曲のメニュー',
     })
+    const tagMenuItem = playerDetails.getByRole('button', {
+      name: 'タグ一覧',
+      exact: true,
+    })
     await playerMenu.click()
-    await playerDetails
-      .getByRole('button', { name: 'タグ一覧', exact: true })
-      .click()
+    await expect(tagMenuItem).toBeVisible()
+    await expect(
+      playerDetails.getByRole('button', {
+        name: 'アルバムを開く',
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await playerMenu.press('Escape')
+    await expect(tagMenuItem).not.toBeVisible()
+    await expect(playerDetails).toBeVisible()
+    await playerMenu.click()
+    await tagMenuItem.click()
     const playerTags = page.getByRole('dialog', { name: 'タグ', exact: true })
     await expect(playerTags.getByRole('listitem')).toHaveText([
       'ワルツ',
@@ -3046,26 +3088,18 @@ test('portable song rows use source icons and player titles scroll automatically
           .locator('audio')
           .evaluate((audio) => (audio as HTMLAudioElement).currentSrc),
       ).toBe(source)
-      const actions = details.getByRole('button', {
-        name: '再生中の曲のメニュー',
-        exact: true,
-      })
       const openAlbum = details.getByRole('button', {
-        name: 'アルバムを開く',
+        name: '端末から取り込みを開く',
         exact: true,
       })
-      await actions.click()
       await expect(openAlbum).toBeVisible()
-      await actions.press('Escape')
-      await expect(openAlbum).not.toBeVisible()
-      await expect(details).toBeVisible()
-      await actions.click()
+      await expect(openAlbum.locator('.lucide-chevron-right')).toBeVisible()
       const bounds = await openAlbum.boundingBox()
       expect(bounds).not.toBeNull()
       expect(bounds!.x).toBeGreaterThanOrEqual(0)
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
       await page.screenshot({
-        path: `.test-data/portable-player-menu-${width}.png`,
+        path: `.test-data/portable-player-album-${width}.png`,
       })
       await openAlbum.click()
       await expect(details).not.toBeVisible()
@@ -6094,6 +6128,17 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await expect(footerMode).toHaveValue('single')
     const trigger = footer.getByRole('button', { name: '再生詳細を開く' })
     const panel = page.getByRole('dialog', { name: '曲の情報' })
+    const closeInfo = panel.getByRole('button', { name: '再生詳細を閉じる' })
+    const openAlbum = panel.getByRole('button', {
+      name: '端末から取り込みを開く',
+      exact: true,
+    })
+    await trigger.click()
+    await expect(
+      panel.getByRole('heading', { name: '曲を選択してください' }),
+    ).toBeVisible()
+    await expect(openAlbum).toHaveCount(0)
+    await closeInfo.click()
     const search = page.getByRole('searchbox', { name: '曲・アルバムを検索' })
     const height = (await footer.boundingBox())!.height
     expect(height).toBeLessThan(90)
@@ -6131,9 +6176,13 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await expect(footerSettings).toBeVisible()
     await trigger.click()
     await expect(footer).toBeHidden()
-    const closeInfo = panel.getByRole('button', { name: '再生詳細を閉じる' })
     await expect(closeInfo).not.toBeFocused()
     await expect(panel.getByRole('heading', { name: 'Practice' })).toBeVisible()
+    await expect(openAlbum).toBeEnabled()
+    await expect(openAlbum.locator('.lucide-chevron-right')).toBeVisible()
+    await expect(
+      panel.getByRole('button', { name: 'アルバムを開く', exact: true }),
+    ).toHaveCount(0)
     await expect(footer.getByRole('slider', { name: '音量' })).toHaveCount(0)
     await expect(footer.getByRole('button', { name: '次の曲' })).toHaveCount(0)
     await expect(panel.getByRole('slider', { name: '音量' })).toBeVisible()
@@ -6202,15 +6251,11 @@ test('the desktop Portable player stays slim and opens track information alongsi
       exact: true,
     })
     await expect(albumHeading).toHaveCount(0)
-    await panel.getByRole('button', { name: '再生中の曲のメニュー' }).click()
-    const openAlbum = panel.getByRole('button', {
-      name: 'アルバムを開く',
-      exact: true,
-    })
     await openAlbum.click()
-    await expect(openAlbum).not.toBeVisible()
+    await expect(openAlbum).not.toBeFocused()
     await expect(albumHeading).toBeVisible()
     await expect(panel).toBeVisible()
+    expect(await paused(page)).toBe(false)
     await page
       .getByRole('button', { name: 'アルバム一覧', exact: true })
       .click()

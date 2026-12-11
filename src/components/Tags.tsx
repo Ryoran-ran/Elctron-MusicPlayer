@@ -47,11 +47,13 @@ export function TagInput({
   onChange,
   suggestions,
   showOtherSuggestions,
+  showSelectedOtherTags = true,
 }: {
   value: TagDraft
   onChange: (value: TagDraft) => void
   suggestions: readonly string[]
   showOtherSuggestions: boolean
+  showSelectedOtherTags?: boolean
 }) {
   const id = useId()
   const tags = tagDraftValues(value)
@@ -112,27 +114,29 @@ export function TagInput({
         カンマ「,」「、」で区切って入力。1つ{MAX_TAG_LENGTH}文字、種目と合わせて
         {MAX_TAGS}個まで。
       </p>
-      <div className="tag-list">
-        {otherTags.map((tag) => (
-          <button
-            type="button"
-            className="tag-chip"
-            key={tagKey(tag)}
-            aria-label={`タグ「${tag}」を外す`}
-            onClick={() =>
-              onChange({
-                ...value,
-                other: splitTags(value.other)
-                  .filter((item) => tagKey(item) !== tagKey(tag))
-                  .join(', '),
-              })
-            }
-          >
-            {tag}
-            <X size={12} />
-          </button>
-        ))}
-      </div>
+      {showSelectedOtherTags && otherTags.length > 0 && (
+        <div className="tag-list">
+          {otherTags.map((tag) => (
+            <button
+              type="button"
+              className="tag-chip"
+              key={tagKey(tag)}
+              aria-label={`タグ「${tag}」を外す`}
+              onClick={() =>
+                onChange({
+                  ...value,
+                  other: splitTags(value.other)
+                    .filter((item) => tagKey(item) !== tagKey(tag))
+                    .join(', '),
+                })
+              }
+            >
+              {tag}
+              <X size={12} />
+            </button>
+          ))}
+        </div>
+      )}
       {otherSuggestions.length > 0 && (
         <div
           className="tag-suggestions other-tag-options"

@@ -1502,10 +1502,10 @@ function App() {
                   <label className="remote-setting-heading portable-tag-suggestion-toggle">
                     <span>
                       <strong id="portable-tag-suggestion-label">
-                        その他のタグ候補を表示
+                        その他のタグボタンを表示
                       </strong>
                       <small id="portable-tag-suggestion-description">
-                        曲・アルバムの編集画面に候補ボタンを表示します。
+                        曲・アルバムの編集画面で、タグ候補と追加済みのタグを外すボタンを表示します。
                       </small>
                     </span>
                     <input

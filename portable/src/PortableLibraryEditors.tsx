@@ -77,6 +77,7 @@ export function PortableLibraryEditors({
           album={{ ...album, memo: album.memo ?? '' }}
           tagSuggestions={[...tags]}
           showOtherTagSuggestions={showOtherTagSuggestions}
+          showSelectedOtherTags={showOtherTagSuggestions}
           onSave={(details) =>
             saveAlbum((previous) => ({ ...previous, details }))
           }
@@ -149,6 +150,7 @@ export function PortableLibraryEditors({
             track={trackDetails(track)}
             tagSuggestions={[...tags]}
             showOtherTagSuggestions={showOtherTagSuggestions}
+            showSelectedOtherTags={showOtherTagSuggestions}
             onSave={(details) =>
               run(() =>
                 editTracks([keyFor(track.id)], (stored) => ({

@@ -1,3 +1,4 @@
+.portable-shell .remote-track-title,
 [data-tag-priority] :is(.track-title, .remote-track-title) {
   display: flex;
   flex-direction: column;

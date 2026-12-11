@@ -12,6 +12,7 @@ interface AlbumEditorProps {
   onClose: () => void
   tagSuggestions: string[]
   showOtherTagSuggestions: boolean
+  showSelectedOtherTags?: boolean
 }
 
 export function AlbumEditor({
@@ -20,6 +21,7 @@ export function AlbumEditor({
   onClose,
   tagSuggestions,
   showOtherTagSuggestions,
+  showSelectedOtherTags,
 }: AlbumEditorProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleInput = useRef<HTMLInputElement>(null)
@@ -117,6 +119,7 @@ export function AlbumEditor({
               onChange={setTags}
               suggestions={tagSuggestions}
               showOtherSuggestions={showOtherTagSuggestions}
+              showSelectedOtherTags={showSelectedOtherTags}
             />
             <label htmlFor="album-memo">メモ</label>
             <textarea

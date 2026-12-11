@@ -2063,6 +2063,20 @@ input[type='range'] {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.remote-player-detail-meta > .portable-player-album-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+.portable-player-album-link > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.portable-player-album-link > svg {
+  flex-shrink: 0;
+}
 .remote-player-detail-art > p {
   margin-top: 10px;
   font-size: 12px;
