@@ -2778,6 +2778,7 @@ test('continuous playback, track and album loops, live mode changes and mode per
     await chooseImport(app, page, [path.join(library, '01 Waltz Practice')])
     await page.getByRole('button', { name: '01 Waltz Practice' }).click()
     const mode = page.getByRole('combobox', { name: '再生モード' })
+    const footerMode = page.getByRole('combobox', { name: '再生バーのモード' })
     const title = page.locator('.now-playing strong')
     const audio = page.locator('audio')
     const finishTrack = async () => {
@@ -2796,7 +2797,8 @@ test('continuous playback, track and album loops, live mode changes and mode per
           }),
       )
     }
-    await mode.selectOption('continuous')
+    await footerMode.selectOption('continuous')
+    await expect(mode).toHaveValue('continuous')
     await page
       .getByRole('button', { name: '01 Original toneを再生', exact: true })
       .click()
@@ -2872,6 +2874,7 @@ test('continuous playback, track and album loops, live mode changes and mode per
     ).toBeVisible()
     await expect(title).toHaveText('01 Original tone')
     await mode.selectOption('repeat-album')
+    await expect(footerMode).toHaveValue('repeat-album')
     await expect
       .poll(
         async () =>
@@ -2887,6 +2890,9 @@ test('continuous playback, track and album loops, live mode changes and mode per
     await openNativePlayerInfo(page)
     await expect(
       page.getByRole('combobox', { name: '再生モード' }),
+    ).toHaveValue('repeat-album')
+    await expect(
+      page.getByRole('combobox', { name: '再生バーのモード' }),
     ).toHaveValue('repeat-album')
     await expect(
       page.getByRole('spinbutton', { name: '再生速度（%）' }),

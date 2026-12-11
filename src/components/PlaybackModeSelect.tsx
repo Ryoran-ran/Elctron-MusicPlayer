@@ -10,12 +10,14 @@ const modeIcons = {
 
 export function PlaybackModeSelect({
   className,
+  ariaLabel = '再生モード',
   mode,
   labels,
   disabled,
   onChange,
 }: {
   className: string
+  ariaLabel?: string
   mode: PlaybackMode
   labels: Record<PlaybackMode, string>
   disabled?: boolean
@@ -31,7 +33,7 @@ export function PlaybackModeSelect({
       <Icon size={17} aria-hidden="true" />
       <ChevronDown size={10} aria-hidden="true" />
       <select
-        aria-label="再生モード"
+        aria-label={ariaLabel}
         value={mode}
         disabled={disabled}
         onChange={(event) =>

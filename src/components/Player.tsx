@@ -157,7 +157,7 @@ export function Player({
               <SkipForward size={18} />
             </button>
             <PlaybackModeSelect
-              className="mode"
+              className="player-mode-select"
               mode={player.playbackMode}
               labels={playbackModeLabels}
               onChange={player.setPlaybackMode}
@@ -253,7 +253,16 @@ export function Player({
 
           {transport()}
           {seekBar()}
-          {settingsButton('再生バーから再生設定を開く')}
+          <div className="player-options">
+            <PlaybackModeSelect
+              className="player-mode-select"
+              ariaLabel="再生バーのモード"
+              mode={player.playbackMode}
+              labels={playbackModeLabels}
+              onChange={player.setPlaybackMode}
+            />
+            {settingsButton('再生バーから再生設定を開く')}
+          </div>
         </div>
         <button
           {...playerInfoButtonProps}

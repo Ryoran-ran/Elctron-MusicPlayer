@@ -257,12 +257,17 @@ test('initial timer counts down before playing, supports immediate start, stop a
     })
     await expect(footerSettings).toBeInViewport({ ratio: 1 })
     await expect(footerSettings).toHaveText('')
+    const footerMode = footer.getByRole('combobox', {
+      name: '再生バーのモード',
+    })
+    await expect(footerMode).toBeEnabled()
     const seekBounds = (await footer.locator('.seek').boundingBox())!
+    const modeBounds = (await footer
+      .locator('.player-mode-select')
+      .boundingBox())!
     const settingsBounds = (await footerSettings.boundingBox())!
-    expect(settingsBounds.x - seekBounds.x - seekBounds.width).toBeCloseTo(
-      12,
-      0,
-    )
+    expect(modeBounds.x - seekBounds.x - seekBounds.width).toBeCloseTo(12, 0)
+    expect(settingsBounds.x - modeBounds.x - modeBounds.width).toBeCloseTo(6, 0)
     await footerSettings.click()
     await expect(dialog).toBeVisible()
     await expect(input).toHaveValue('2')
