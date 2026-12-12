@@ -13,6 +13,11 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import sharp from 'sharp'
 import QRCode from 'qrcode'
+import {
+  BlobWriter,
+  Uint8ArrayReader,
+  ZipWriter,
+} from '@zip.js/zip.js/lib/zip-core-native.js'
 import { portableLaunchUrl, readPortableLaunch } from '../../shared/portable'
 import { X509Certificate, createHash } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
@@ -279,14 +284,14 @@ async function importMusic(page: Page) {
   return screen
 }
 const audioInput = (screen: Locator) =>
-  screen.locator('input[type=file][accept=".mp3,.m4a,.wav"]')
+  screen.locator('input[type=file][accept^=".mp3,.m4a,.wav"]')
 async function importAudioFiles(
   page: Page,
   files: Parameters<Locator['setInputFiles']>[0],
 ) {
   const screen = await importMusic(page)
   const picker = screen.getByRole('button', {
-    name: 'ファイルを選ぶ',
+    name: '音源・ZIPを選ぶ',
     exact: true,
   })
   await expect(picker).toBeEnabled()
@@ -1748,7 +1753,7 @@ test('Portable lets the same file picker save several songs to either destinatio
     const page = await portable(app)
     await page.setViewportSize({ width: 390, height: 760 })
     const importer = await importMusic(page)
-    const pickFiles = importer.getByRole('button', { name: 'ファイルを選ぶ' })
+    const pickFiles = importer.getByRole('button', { name: '音源・ZIPを選ぶ' })
     const destination = importer.getByRole('combobox', {
       name: '保存先',
       exact: true,
@@ -1759,7 +1764,7 @@ test('Portable lets the same file picker save several songs to either destinatio
     })
     await expect(pickFiles).toBeVisible()
     await expect(
-      importer.getByRole('button', { name: 'フォルダを選ぶ' }),
+      importer.getByRole('button', { name: 'フォルダごと取り込む' }),
     ).toBeVisible()
     await expect(destination).toHaveCount(0)
     const files = ['01 Waltz', '02 Tango'].map((title, index) => {
@@ -1882,7 +1887,7 @@ test('a phone can import its first song directly from the empty album shelf', as
       exact: true,
     })
     await expect(
-      importer.getByRole('button', { name: 'ファイルを選ぶ' }),
+      importer.getByRole('button', { name: '音源・ZIPを選ぶ' }),
     ).toBeEnabled()
     const back = importer.getByRole('button', { name: 'ライブラリに戻る' })
     await back.click()
@@ -1909,6 +1914,80 @@ test('a phone can import its first song directly from the empty album shelf', as
       library.getByText('一致するアルバムがありません。', { exact: false }),
     ).toBeVisible()
     await expect(start).toHaveCount(0)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Portable previews a ZIP as one album and plays its saved songs offline', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-audio-zip-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const importer = await importMusic(page)
+    const input = audioInput(importer)
+    await input.setInputFiles({
+      name: '壊れた.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from('invalid archive'),
+    })
+    await expect(importer.getByRole('alert')).toContainText(
+      'ZIPを読み込めませんでした',
+    )
+    await expect(
+      importer.getByRole('button', { name: '取り込む', exact: true }),
+    ).toHaveCount(0)
+
+    const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false })
+    const second = silence()
+    second[200] = 1
+    await zip.add('別フォルダ/02 タンゴ.wav', new Uint8ArrayReader(second), {
+      level: 0,
+    })
+    await zip.add('音源/01 ワルツ.wav', new Uint8ArrayReader(silence()))
+    await zip.add('__MACOSX/._01 ワルツ.wav', new Uint8ArrayReader(silence()))
+    await zip.add('案内.txt', new Uint8ArrayReader(Buffer.from('案内')))
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      importer.getByRole('button', { name: '音源・ZIPを選ぶ' }).click(),
+    ])
+    await chooser.setFiles({
+      name: 'レッスン.ZIP',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await (await zip.close()).arrayBuffer()),
+    })
+    const albumName = importer.getByRole('textbox', { name: 'アルバム名' })
+    await expect(albumName).toHaveValue('レッスン')
+    await expect(importer.getByText('2曲を選択中')).toBeVisible()
+    expect(await counts(page)).toEqual({ tracks: 0, media: 0 })
+    await albumName.fill('クラスの音源')
+    await importer
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 2 })
+    await importer.getByRole('button', { name: 'ライブラリに戻る' }).click()
+    const album = page.getByRole('button', {
+      name: 'クラスの音源 2曲',
+      exact: true,
+    })
+    await expect(album).toBeVisible()
+    await app.evaluate(({ session }) =>
+      session
+        .fromPartition('persist:portable-proof')
+        .enableNetworkEmulation({ offline: true }),
+    )
+    await page.reload()
+    await album.click()
+    await expect(page.locator('.remote-track-title strong')).toHaveText([
+      '01 ワルツ',
+      '02 タンゴ',
+    ])
+    await trackTitle(page, '01 ワルツ').click()
+    await expect.poll(() => paused(page)).toBe(false)
   } finally {
     await app.close()
     await stopServer(host)
@@ -2018,7 +2097,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     const importer = await importMusic(page)
     const [folderChooser] = await Promise.all([
       page.waitForEvent('filechooser'),
-      importer.getByRole('button', { name: 'フォルダを選ぶ' }).click(),
+      importer.getByRole('button', { name: 'フォルダごと取り込む' }).click(),
     ])
     await folderChooser.setFiles(folder)
     await expect(
@@ -2751,15 +2830,25 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
     }
     await page.setViewportSize({ width: 430, height: 932 })
     const importer = await importMusic(page)
-    const filePicker = importer.getByRole('button', { name: 'ファイルを選ぶ' })
+    const filePicker = importer.getByRole('button', { name: '音源・ZIPを選ぶ' })
+    const folderPicker = importer.getByRole('button', {
+      name: 'フォルダごと取り込む',
+    })
     for (const width of [320, 430, 1440]) {
       await page.setViewportSize({ width, height: 932 })
       await expect(filePicker).toBeVisible()
       await expect(filePicker).toHaveCSS('min-height', '44px')
       await expect(audioInput(importer)).not.toBeVisible()
-      await expect(
-        importer.getByRole('button', { name: 'フォルダを選ぶ' }),
-      ).toBeVisible()
+      await expect(folderPicker).toBeVisible()
+      const files = (await filePicker.boundingBox())!
+      const folder = (await folderPicker.boundingBox())!
+      if (width < 600) {
+        expect(files.y + files.height).toBeLessThan(folder.y)
+        expect(files.width).toBeGreaterThan(folder.width)
+      } else {
+        expect(files.y).toBeCloseTo(folder.y)
+        expect(files.x + files.width).toBeLessThan(folder.x)
+      }
       await expect
         .poll(() =>
           importer.evaluate(

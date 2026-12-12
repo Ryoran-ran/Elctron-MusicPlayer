@@ -99,7 +99,7 @@ export class PortablePreview {
           request.method !== 'GET' ||
           (url.search &&
             !(url.pathname === '/' && url.search === EMPTY_PREVIEW_QUERY)) ||
-          !/^(?:index\.html|sw\.js|manifest\.webmanifest|jsqr-LICENSE\.txt|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png|woff2))$/.test(
+          !/^(?:index\.html|sw\.js|manifest\.webmanifest|(?:jsqr|zipjs)-LICENSE\.txt|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png|woff2))$/.test(
             file,
           )
         ) {

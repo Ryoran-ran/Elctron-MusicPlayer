@@ -32,6 +32,7 @@
     "test:packaged": "node scripts/test-packaged.mjs"
   },
   "dependencies": {
+    "@zip.js/zip.js": "^2.25.1",
     "better-sqlite3": "^13.2.0",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.468.0",
