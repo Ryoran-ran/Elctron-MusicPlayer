@@ -22,6 +22,7 @@ import {
   savePlaybackSelection,
 } from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
+import { EMPTY_PREVIEW_QUERY } from '../../shared/preview'
 import {
   ALBUM_CSV_EXPORT,
   ALBUM_CSV_IMPORT,
@@ -552,7 +553,10 @@ function App() {
     }
     window.addEventListener('pagehide', saveSelection)
     void (async () => {
-      if (document.documentElement.dataset.portablePreview === 'true') {
+      if (
+        document.documentElement.dataset.portablePreview === 'true' &&
+        location.search !== EMPTY_PREVIEW_QUERY
+      ) {
         try {
           const { seedPreviewSamples } = await import('./preview/samples')
           const added = await seedPreviewSamples()

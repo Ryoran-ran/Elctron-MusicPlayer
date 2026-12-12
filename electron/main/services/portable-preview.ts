@@ -2,9 +2,11 @@ import { BrowserWindow, screen, session } from 'electron'
 import { access, readFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
+  EMPTY_PREVIEW_QUERY,
   PREVIEW_VIEWPORTS,
+  type PreviewMode,
   type PreviewViewport,
 } from '../../../shared/preview'
 
@@ -21,7 +23,7 @@ const types: Record<string, string> = {
 // A dedicated loopback origin and partition keep the built PWA independent of
 // both the desktop renderer and the user's browser. No desktop preload is used.
 export class PortablePreview {
-  private window: BrowserWindow | null = null
+  private readonly windows = new Map<PreviewMode, BrowserWindow>()
   private server: Server | null = null
   private opening: Promise<void> | null = null
   private closing = Promise.resolve()
@@ -42,17 +44,22 @@ export class PortablePreview {
     return this.server ? this.origin : null
   }
 
-  async open(viewport: PreviewViewport, parent: BrowserWindow): Promise<void> {
+  async open(
+    viewport: PreviewViewport,
+    parent: BrowserWindow,
+    mode: PreviewMode,
+  ): Promise<void> {
     await this.closing
-    if (this.opening) await this.opening
+    while (this.opening) await this.opening
     if (parent.isDestroyed()) throw new Error('アプリの画面が閉じられました。')
-    if (this.window && !this.window.isDestroyed()) {
-      this.resize(this.window, viewport, parent)
-      if (this.window.isMinimized()) this.window.restore()
-      this.window.focus()
+    const window = this.windows.get(mode)
+    if (window && !window.isDestroyed()) {
+      this.resize(window, viewport, parent, mode)
+      if (window.isMinimized()) window.restore()
+      window.focus()
       return
     }
-    this.opening = this.create(viewport, parent)
+    this.opening = this.create(viewport, parent, mode)
     try {
       await this.opening
     } finally {
@@ -64,6 +71,7 @@ export class PortablePreview {
     window: BrowserWindow,
     viewport: PreviewViewport,
     parent: BrowserWindow,
+    mode: PreviewMode,
   ) {
     const size = PREVIEW_VIEWPORTS[viewport]
     const area = screen.getDisplayMatching(parent.getBounds()).workArea
@@ -71,7 +79,8 @@ export class PortablePreview {
       Math.min(size.width, area.width),
       Math.min(size.height, Math.max(480, area.height - 60)),
     )
-    window.setTitle(`Portable版 テスト画面 · ${size.label}`)
+    const label = mode === 'empty' ? '空のテスト画面' : 'テスト画面'
+    window.setTitle(`Portable版 ${label} · ${size.label}`)
   }
 
   private async start() {
@@ -88,7 +97,8 @@ export class PortablePreview {
         if (
           request.headers.host !== new URL(this.origin).host ||
           request.method !== 'GET' ||
-          url.search ||
+          (url.search &&
+            !(url.pathname === '/' && url.search === EMPTY_PREVIEW_QUERY)) ||
           !/^(?:index\.html|sw\.js|manifest\.webmanifest|jsqr-LICENSE\.txt|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png|woff2))$/.test(
             file,
           )
@@ -129,15 +139,23 @@ export class PortablePreview {
     this.server = server
   }
 
-  private async create(viewport: PreviewViewport, parent: BrowserWindow) {
+  private async create(
+    viewport: PreviewViewport,
+    parent: BrowserWindow,
+    mode: PreviewMode,
+  ) {
     const generation = this.generation
-    const previewURL = `${this.origin}/`
+    const previewURL = `${this.origin}/${mode === 'empty' ? EMPTY_PREVIEW_QUERY : ''}`
     await this.start()
     if (generation !== this.generation || parent.isDestroyed()) {
       await this.close()
       return
     }
-    const previewSession = session.fromPartition('persist:portable-preview')
+    const previewSession = session.fromPartition(
+      mode === 'empty'
+        ? `portable-empty-preview-${randomUUID()}`
+        : 'persist:portable-preview',
+    )
     const networkPermissions = new Set([
       'local-network-access',
       'local-network',
@@ -171,9 +189,9 @@ export class PortablePreview {
         webSecurity: true,
       },
     })
-    this.window = window
+    this.windows.set(mode, window)
     window.on('page-title-updated', (event) => event.preventDefault())
-    this.resize(window, viewport, parent)
+    this.resize(window, viewport, parent, mode)
     window.setMenuBarVisibility(false)
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event) => {
@@ -183,21 +201,26 @@ export class PortablePreview {
       event.preventDefault(),
     )
     window.on('closed', () => {
-      if (this.window === window) this.window = null
+      if (this.windows.get(mode) === window) this.windows.delete(mode)
+      if (mode === 'empty')
+        void previewSession.clearStorageData().catch(() => {})
     })
     try {
       await window.loadURL(previewURL)
       if (!window.isDestroyed()) window.show()
     } catch {
-      await this.close()
+      if (!window.isDestroyed()) window.destroy()
+      if (!this.windows.size) await this.close()
       throw new Error('Portable版のテスト画面を開けませんでした。')
     }
   }
 
   close(): Promise<void> {
     this.generation++
-    if (this.window && !this.window.isDestroyed()) this.window.destroy()
-    this.window = null
+    for (const window of this.windows.values()) {
+      if (!window.isDestroyed()) window.destroy()
+    }
+    this.windows.clear()
     const server = this.server
     this.server = null
     this.closing = this.closing.then(

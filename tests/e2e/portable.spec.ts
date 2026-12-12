@@ -1737,6 +1737,67 @@ test('Portable lets the same file picker save several songs to either destinatio
   }
 })
 
+test('the empty Portable preview isolates first-run testing from saved preview songs', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-empty-preview-'))
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const pc = await app.firstWindow()
+    await pc.getByRole('button', { name: '設定', exact: true }).click()
+    const settings = pc.getByRole('dialog', { name: '設定', exact: true })
+    const openPreview = async (name: string) => {
+      await pc.bringToFront()
+      const [preview] = await Promise.all([
+        app.waitForEvent('window'),
+        settings.getByRole('button', { name, exact: true }).click(),
+      ])
+      return preview
+    }
+    const standard = await openPreview('テスト画面を開く')
+    const sampleAlbum = standard.getByRole('button', {
+      name: 'サンプル・スタンダード 3曲',
+      exact: true,
+    })
+    await expect(sampleAlbum).toBeVisible()
+    const empty = await openPreview('空のテスト画面を開く')
+    const start = (page: Page) =>
+      page
+        .getByRole('main')
+        .getByRole('button', { name: '音源を取り込む', exact: true })
+    await expect(start(empty)).toBeInViewport()
+    await expect(empty.locator('.remote-albums > button')).toHaveCount(0)
+    await empty.reload()
+    await expect(start(empty)).toBeVisible()
+    await empty.screenshot({
+      path: test.info().outputPath('empty-library.png'),
+    })
+
+    await start(empty).click()
+    await importAudioFiles(empty, {
+      name: 'First.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await empty
+      .getByRole('button', { name: 'ライブラリに戻る', exact: true })
+      .click()
+    const importedAlbum = { name: '端末から取り込み 1曲', exact: true }
+    await expect(empty.getByRole('button', importedAlbum)).toBeVisible()
+    await empty.reload()
+    await expect(empty.getByRole('button', importedAlbum)).toBeVisible()
+    await expect(standard.getByRole('button', importedAlbum)).toHaveCount(0)
+    await expect(sampleAlbum).toBeVisible()
+
+    await empty.close()
+    const reopened = await openPreview('空のテスト画面を開く')
+    await expect(start(reopened)).toBeVisible()
+    await expect(reopened.getByRole('button', importedAlbum)).toHaveCount(0)
+    await expect(sampleAlbum).toBeVisible()
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a phone can import its first song directly from the empty album shelf', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-empty-shelf-'))
   const host = await server()
