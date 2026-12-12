@@ -1,6 +1,6 @@
 # Dance Music Library
 
-社交ダンス教室のCD棚をローカルで管理するmacOS向け音楽プレーヤー。**v0.1.12 / テスト配布向け**。
+社交ダンス教室のCD棚をローカルで管理するmacOS向け音楽プレーヤー。**v0.2.0 / テスト配布向け**。
 
 Electron・React・TypeScript（strict）・Vite・SQLite（better-sqlite3）を使用します。バックエンドサーバーは不要です。
 
@@ -51,7 +51,7 @@ npm run portable:serve
 
 PCで`http://localhost:4174/`を開いて開発確認できます。スマホ実機にはHTTPS配信が必要です。配信方法・信頼済み証明書・PC側の明示許可・機内モードの確認手順は[統合PWAの実装計画](docs/portable-implementation-plan.md)、未検証項目は[タスク一覧](docs/portable-tasks.md)を参照してください。追加指示に従いUI統合を先に進めていますが、iPhone/iPad/Androidの実機確認は未完了です。
 
-現在のソースはPC版 **0.1.12**／Portable版 **0.0.19** です。`main`へのマージ後、Portable版は「Portable PWA preview」がLint・型チェック・ビルドの成功後にGitHub Pagesへ自動公開します。PC版は未作成のバージョンのタグとRelease下書きを自動作成し、同じバージョンのタグがある場合は配布ビルドをスキップします。Portable版の手動実行では、`deploy`をオンにすると公開まで行います。[更新履歴](CHANGELOG.md)
+現在のソースはPC版 **0.2.0**／Portable版 **0.0.20** です。`main`へのマージ後、Portable版は「Portable PWA preview」がLint・型チェック・ビルドの成功後にGitHub Pagesへ自動公開します。PC版は未作成のバージョンのタグとRelease下書きを自動作成し、同じバージョンのタグがある場合は配布ビルドをスキップします。Portable版の手動実行では、`deploy`をオンにすると公開まで行います。[更新履歴](CHANGELOG.md)
 
 Portable版の「音源を取り込む」では、ファイルやフォルダから端末に保存できます。端末で取り込んだアルバムは情報やジャケット、曲を編集できます。「保存管理」と「再生の診断」はメニューから専用画面で開きます。
 

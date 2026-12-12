@@ -616,8 +616,13 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .click()
     // Selection and search still use the original song.
     await preview
-      .getByRole('searchbox', { name: '曲・アルバムを検索' })
-      .fill('01 ワルツ')
+      .getByRole('button', { name: '曲名・種目で絞り込む', exact: true })
+      .click()
+    const albumSearch = preview.getByRole('dialog', {
+      name: 'アルバム内を絞り込む',
+    })
+    await albumSearch.getByRole('searchbox').fill('01 ワルツ')
+    await albumSearch.getByRole('button', { name: '適用', exact: true }).click()
     await expect(preview.locator('.remote-track')).toHaveCount(1)
     const setPreviewOffline = (offline: boolean) =>
       app.evaluate(
