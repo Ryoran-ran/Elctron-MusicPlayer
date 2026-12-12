@@ -30,6 +30,22 @@
 .tag-input .dance-tag-options {
   margin-bottom: 14px;
 }
+.dance-style-groups {
+  display: grid;
+  gap: 10px;
+}
+.dance-style-group-label {
+  display: block;
+  margin-bottom: 4px;
+  color: #655384;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.dance-style-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
 .dance-tag-options button {
   min-height: 40px;
   padding: 6px 10px;
@@ -50,6 +66,7 @@
   color: #655384;
 }
 @media (pointer: coarse) {
+  .tag-input .dance-tag-options button,
   .tag-input .tag-suggestions button,
   .tag-input .tag-chip {
     min-height: 44px;

@@ -512,7 +512,11 @@ function App() {
       if (restoringSelection && !playback.track) return
       savePlaybackSelection(
         playback.track
-          ? { trackKey: playback.track.key, entryId: playback.queueEntryId }
+          ? {
+              trackKey: playback.track.key,
+              entryId: playback.queueEntryId,
+              albumTrackKeys: playback.filteredAlbumTrackKeys,
+            }
           : null,
       )
     }

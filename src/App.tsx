@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -70,6 +71,7 @@ import { usePlaybackShortcuts } from './features/player/usePlaybackShortcuts'
 import { useRemoteHost } from './features/player/useRemoteHost'
 import { RemoteConnection } from './components/RemoteConnection'
 import { AlbumEditor } from './components/AlbumEditor'
+import { AlbumSearch } from './components/AlbumSearch'
 import { CoverEditor } from './components/CoverEditor'
 import {
   PlaylistAddDialog,
@@ -95,11 +97,14 @@ import {
 import { errorMessage } from './utils/errors'
 import { TagFilter, TagList } from './components/Tags'
 import {
+  albumDanceStyles,
   albumMatchesTags,
+  matchesAlbumTrack,
   otherTrackTags,
   trackMatchesTags,
   trackTagHeading,
   uniqueTags,
+  type DanceStyle,
 } from '../shared/tags'
 
 import {
@@ -191,6 +196,10 @@ export default function App() {
   const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([])
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
+  const [albumSearch, setAlbumSearch] = useState<{
+    query: string
+    styles: DanceStyle[]
+  }>({ query: '', styles: [] })
   const [tagPriority, setTagPriority] = useState(false)
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   const scrollRef = useRef<HTMLElement | null>(null)
@@ -268,10 +277,35 @@ export default function App() {
   ).sort((a, b) => a.localeCompare(b, 'ja'))
   const filteredAlbums =
     library?.albums.filter((album) => albumMatchesTags(album, tagFilters)) ?? []
-  const filteredTracks =
-    selected?.tracks.filter((track) =>
-      trackMatchesTags(selected, track, tagFilters),
-    ) ?? []
+  const styleOptions = useMemo(
+    () => albumDanceStyles(selected?.tracks ?? []),
+    [selected],
+  )
+  const selectedStyles = useMemo(
+    () => albumSearch.styles.filter((style) => styleOptions.includes(style)),
+    [albumSearch.styles, styleOptions],
+  )
+  const albumQuery = albumSearch.query.normalize('NFKC').toLowerCase().trim()
+  const filteredTracks = useMemo(
+    () =>
+      selected?.tracks.filter(
+        (track) =>
+          matchesAlbumTrack(
+            track,
+            selected.title,
+            albumQuery,
+            selectedStyles,
+          ) && trackMatchesTags(selected, track, tagFilters),
+      ) ?? [],
+    [selected, albumQuery, selectedStyles, tagFilters],
+  )
+  const albumTrackIds = useMemo(
+    () =>
+      selectedStyles.length
+        ? new Set(filteredTracks.map((track) => track.id))
+        : undefined,
+    [filteredTracks, selectedStyles.length],
+  )
   const matchingTracks = tagFilters.length
     ? filteredAlbums.flatMap((album) =>
         album.tracks
@@ -596,6 +630,8 @@ export default function App() {
     if (!fromGroup) setSelectedGroupId(null)
     setSelectingTracks(false)
     setSelectedTrackIds([])
+    if (selectedId !== album.id || showPlaylists || showGroups)
+      setAlbumSearch({ query: '', styles: [] })
     setSelectedId(album.id)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }
@@ -1218,10 +1254,17 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <TagFilter
-                  tags={allTags}
-                  selected={tagFilters}
-                  onChange={setTagFilters}
+                <AlbumSearch
+                  key={selected.id}
+                  query={albumSearch.query}
+                  styles={selectedStyles}
+                  options={styleOptions}
+                  tags={tagFilters}
+                  tagOptions={allTags}
+                  onApply={({ tags, ...search }) => {
+                    setAlbumSearch(search)
+                    setTagFilters(tags)
+                  }}
                 />
                 {selectingTracks && (
                   <div
@@ -1346,6 +1389,7 @@ export default function App() {
                                   selected,
                                   track,
                                   library.token,
+                                  albumTrackIds,
                                 )
                               }
                             >
@@ -1398,6 +1442,7 @@ export default function App() {
                                     selected,
                                     track,
                                     library.token,
+                                    albumTrackIds,
                                   )
                                 }
                               >
@@ -1417,9 +1462,7 @@ export default function App() {
                   </p>
                 )}
                 {selected.tracks.length > 0 && !filteredTracks.length && (
-                  <p className="empty-tracks">
-                    選んだタグに一致する曲がありません。絞り込みをクリアするとすべての収録曲を表示します。
-                  </p>
+                  <p className="empty-tracks">一致する曲がありません。</p>
                 )}
               </AudioDropZone>
             </>

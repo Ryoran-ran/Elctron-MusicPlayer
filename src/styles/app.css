@@ -1655,6 +1655,9 @@ svg {
 .track-heading h2 {
   font-size: 14px;
 }
+.track-heading + .album-search {
+  margin-bottom: 16px;
+}
 .track-heading > span {
   font-size: 10px;
   color: #a4a0b2;

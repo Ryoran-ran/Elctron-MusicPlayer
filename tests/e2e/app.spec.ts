@@ -118,6 +118,110 @@ test('the album return bar stays above the scrollable track list', async () => {
   }
 })
 
+test('Electron album search combines dance styles and scopes album playback', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-album-search-'))
+  const source = path.join(workspace, 'source')
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  const folder = path.join(source, '01 Waltz Practice')
+  const audioFile = await readFile(path.join(folder, '01 Original tone.wav'))
+  audioFile[200] ^= 1
+  await writeFile(path.join(folder, '03 Tango tone.wav'), audioFile)
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${path.join(workspace, 'profile')}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await chooseImport(app, page, [folder])
+    await page.evaluate(async () => {
+      await window.libraryApi.savePreferences({
+        speed: 100,
+        volume: 0,
+        playbackMode: 'continuous',
+        selectOnly: true,
+      })
+      const album = (await window.libraryApi.initialize()).library!.albums[0]
+      for (const track of album.tracks.filter(
+        (item) => item.trackNumber !== 2,
+      )) {
+        await window.libraryApi.updateTrack(track.id, {
+          title: track.title,
+          artist: track.artist,
+          memo: track.memo,
+          trackNumber: track.trackNumber,
+          tags: track.trackNumber === 1 ? ['Waltz'] : ['タンゴ', 'Mambo'],
+        })
+      }
+    })
+    await page.reload()
+    await page.getByRole('button', { name: '01 Waltz Practice' }).click()
+    const search = page.getByRole('button', {
+      name: '曲名・種目で絞り込む',
+      exact: true,
+    })
+    const dialog = page.getByRole('dialog', { name: 'アルバム内を絞り込む' })
+    const apply = dialog.getByRole('button', { name: '適用', exact: true })
+    const rows = page.locator('.track-table tbody tr')
+    await search.click()
+    await dialog
+      .getByRole('group', { name: 'スタンダード', exact: true })
+      .getByRole('checkbox', { name: 'ワルツ', exact: true })
+      .check()
+    await dialog
+      .getByRole('group', { name: 'パーティダンス', exact: true })
+      .getByRole('checkbox', { name: 'マンボ', exact: true })
+      .check()
+    await dialog.getByRole('searchbox').fill('ｔａｎｇｏ')
+    await apply.click()
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('03 Tango tone')
+    await search.click()
+    await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(2)
+    await dialog.getByRole('searchbox').fill('')
+    await apply.click()
+    await expect(search.getByText('2種目')).toBeVisible()
+    await expect(rows).toHaveCount(2)
+
+    const mode = page.getByRole('combobox', { name: '再生バーのモード' })
+    const play = page.getByRole('button', { name: '再生', exact: true })
+    const title = page.locator('.now-playing strong')
+    const finishTrack = async () => {
+      await expect(
+        page.getByRole('button', { name: '一時停止', exact: true }),
+      ).toBeVisible()
+      await page.locator('audio').evaluate((element) => {
+        const audio = element as HTMLAudioElement
+        audio.currentTime = audio.duration - 0.1
+      })
+    }
+    await mode.selectOption('continuous')
+    await page
+      .getByRole('button', { name: '01 Original toneを選択', exact: true })
+      .click()
+    await play.click()
+    await finishTrack()
+    await expect(title).toHaveText('03 Tango tone')
+    await finishTrack()
+    await expect(play).toBeVisible()
+    await expect(title).toHaveText('03 Tango tone')
+
+    await mode.selectOption('repeat-album')
+    await page
+      .getByRole('button', { name: '03 Tango toneを再生', exact: true })
+      .click()
+    await finishTrack()
+    await expect(title).toHaveText('01 Original tone')
+    await search.click()
+    await dialog.getByRole('button', { name: 'クリア', exact: true }).click()
+    await apply.click()
+    await expect(rows).toHaveCount(3)
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('Electron shelf, playback, pitch, seek, persistence and missing files', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-e2e-'))
   const library = path.join(workspace, 'library')
@@ -2397,6 +2501,21 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await editor
       .getByRole('textbox', { name: 'その他のタグ', exact: true })
       .fill('ﾜﾙﾂ, ワルツ, 練習, 本番')
+    const styles = editor.getByRole('group', {
+      name: 'ダンス種目',
+      exact: true,
+    })
+    for (const [group, count] of [
+      ['スタンダード', 5],
+      ['ラテン', 5],
+      ['パーティダンス', 4],
+    ] as const) {
+      await expect(
+        styles
+          .getByRole('group', { name: group, exact: true })
+          .getByRole('button'),
+      ).toHaveCount(count)
+    }
     await expect(
       editor
         .getByRole('group', { name: 'ダンス種目' })
@@ -2536,8 +2655,20 @@ test('album and track tags edit, filter across albums, preserve playback and per
       .click()
     await expect(page.locator('.track-table tbody tr')).toHaveCount(1)
     await setTagPriority(false)
-    await page
-      .getByRole('button', { name: '絞り込みをクリア', exact: true })
+    const albumSearch = page.getByRole('button', {
+      name: '曲名・種目で絞り込む',
+      exact: true,
+    })
+    await expect(albumSearch.getByText('タグ2件')).toBeVisible()
+    await albumSearch.click()
+    const searchDialog = page.getByRole('dialog', {
+      name: 'アルバム内を絞り込む',
+    })
+    await searchDialog
+      .getByRole('button', { name: 'クリア', exact: true })
+      .click()
+    await searchDialog
+      .getByRole('button', { name: '適用', exact: true })
       .click()
     await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
     await page.getByRole('button', { name: '停止', exact: true }).click()

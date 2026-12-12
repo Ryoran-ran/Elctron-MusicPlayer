@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/types'
 import { mediaUrl } from '../../../shared/types'
 import {
+  albumPlaybackTracks,
   nextTrackAfterEnd,
   normalizeSpeed,
   normalizePlaybackDelay,
@@ -44,11 +45,7 @@ import type {
   ReservationKind,
 } from '../../../shared/reservations'
 
-export interface PlayingSelection {
-  album: Album
-  track: Track
-  token: string
-  queueEntryId: string | null
+export interface PlayingSelection extends PlaybackTarget {
   reservationKind: ReservationKind | null
   resumeAfter: PlaybackAnchor | null
 }
@@ -69,7 +66,7 @@ function nextUnreservedTrack(
     target = next ? { ...next, queueEntryId: next.id } : null
   } else {
     const track = nextTrackAfterEnd(
-      current.album.tracks,
+      albumPlaybackTracks(current.album.tracks, current.albumTrackIds),
       current.track.id,
       mode,
     )
@@ -390,9 +387,17 @@ export function usePlayer(
       track: Track,
       token: string,
       queueEntryId: string | null,
-      reserved?: { kind: ReservationKind; resumeAfter: PlaybackAnchor },
-      delay = startDelayEnabled ? startDelay : 0,
-      autoplay = true,
+      {
+        reserved,
+        delay = startDelayEnabled ? startDelay : 0,
+        autoplay = true,
+        albumTrackIds,
+      }: {
+        reserved?: { kind: ReservationKind; resumeAfter: PlaybackAnchor }
+        delay?: number
+        autoplay?: boolean
+        albumTrackIds?: ReadonlySet<number>
+      } = {},
     ) => {
       const audio = audioRef.current
       if (!audio) return
@@ -412,6 +417,7 @@ export function usePlayer(
         track,
         token,
         queueEntryId,
+        albumTrackIds,
         reservationKind: reserved?.kind ?? null,
         resumeAfter: reserved?.resumeAfter ?? null,
       }
@@ -445,14 +451,19 @@ export function usePlayer(
   )
 
   const playTrack = useCallback(
-    (album: Album, track: Track, token: string) => {
+    (
+      album: Album,
+      track: Track,
+      token: string,
+      albumTrackIds?: ReadonlySet<number>,
+    ) => {
       if (track.missing) {
         onError('この音源ファイルが見つかりません。')
         return
       }
       setPlaylistRun(null)
       setReservation(null)
-      loadTrack(album, track, token, null)
+      loadTrack(album, track, token, null, { albumTrackIds })
     },
     [loadTrack, onError, setReservation],
   )
@@ -469,23 +480,20 @@ export function usePlayer(
       setPlaylistRun({ token: library.token, entries: playlist.entries })
       setPlaybackMode('continuous')
       setReservation(null)
-      loadTrack(
-        entry.album,
-        entry.track,
-        entry.token,
-        entry.id,
-        undefined,
-        undefined,
-        autoplay,
-      )
+      loadTrack(entry.album, entry.track, entry.token, entry.id, { autoplay })
     },
     [library, loadTrack, setReservation],
   )
 
   const selectTrack = useCallback(
-    (album: Album, track: Track, token: string) => {
+    (
+      album: Album,
+      track: Track,
+      token: string,
+      albumTrackIds?: ReadonlySet<number>,
+    ) => {
       if (!selectOnly) {
-        playTrack(album, track, token)
+        playTrack(album, track, token, albumTrackIds)
         return
       }
       if (track.missing) {
@@ -494,7 +502,7 @@ export function usePlayer(
       }
       setPlaylistRun(null)
       setReservation(null)
-      loadTrack(album, track, token, null, undefined, undefined, false)
+      loadTrack(album, track, token, null, { autoplay: false, albumTrackIds })
     },
     [selectOnly, playTrack, onError, setReservation, loadTrack],
   )
@@ -513,6 +521,10 @@ export function usePlayer(
       }
       if (track.missing) {
         onError('この音源ファイルが見つかりません。')
+        return false
+      }
+      if (current.albumTrackIds && !current.albumTrackIds.has(track.id)) {
+        onError('絞り込んだ再生範囲の曲を予約してください。')
         return false
       }
       setReservation({
@@ -619,22 +631,20 @@ export function usePlayer(
         )
         return true
       }
-      loadTrack(
-        target.album,
-        target.track,
-        target.token,
-        null,
-        {
+      loadTrack(target.album, target.track, target.token, null, {
+        reserved: {
           kind: target.kind,
           resumeAfter: current.resumeAfter ?? {
             albumId: current.album.id,
             trackId: current.track.id,
             queueEntryId: current.queueEntryId,
+            albumTrackIds: current.albumTrackIds,
           },
         },
+        albumTrackIds: current.albumTrackIds,
         delay,
         autoplay,
-      )
+      })
       return true
     },
     [
@@ -669,16 +679,14 @@ export function usePlayer(
         playbackMode,
       )
       if (next)
-        loadTrack(
-          next.album,
-          next.track,
-          next.token,
-          next.queueEntryId,
-          next.reservationKind && next.resumeAfter
-            ? { kind: next.reservationKind, resumeAfter: next.resumeAfter }
-            : undefined,
-          gap,
-        )
+        loadTrack(next.album, next.track, next.token, next.queueEntryId, {
+          reserved:
+            next.reservationKind && next.resumeAfter
+              ? { kind: next.reservationKind, resumeAfter: next.resumeAfter }
+              : undefined,
+          delay: gap,
+          albumTrackIds: next.albumTrackIds,
+        })
     }
   }, [
     playbackMode,
@@ -727,16 +735,17 @@ export function usePlayer(
 
   function albumStep(direction: -1 | 1): Track | null {
     if (!selection) return null
-    const index = selection.album.tracks.findIndex(
-      (track) => track.id === selection.track.id,
+    const tracks = albumPlaybackTracks(
+      selection.album.tracks,
+      selection.albumTrackIds,
     )
+    const index = tracks.findIndex((track) => track.id === selection.track.id)
     for (
       let next = index + direction;
-      next >= 0 && next < selection.album.tracks.length;
+      next >= 0 && next < tracks.length;
       next += direction
     )
-      if (!selection.album.tracks[next].missing)
-        return selection.album.tracks[next]
+      if (!tracks[next].missing) return tracks[next]
     return null
   }
 
@@ -790,15 +799,10 @@ export function usePlayer(
             )
       if (next) {
         setReservation(null)
-        loadTrack(
-          next.album,
-          next.track,
-          next.token,
-          next.queueEntryId,
-          undefined,
-          undefined,
+        loadTrack(next.album, next.track, next.token, next.queueEntryId, {
           autoplay,
-        )
+          albumTrackIds: next.albumTrackIds,
+        })
       }
       return
     }
@@ -810,29 +814,16 @@ export function usePlayer(
         direction,
       )
       if (next) {
-        loadTrack(
-          next.album,
-          next.track,
-          next.token,
-          next.id,
-          undefined,
-          undefined,
-          autoplay,
-        )
+        loadTrack(next.album, next.track, next.token, next.id, { autoplay })
       }
       return
     }
     const next = albumStep(direction)
     if (next) {
-      loadTrack(
-        current.album,
-        next,
-        current.token,
-        null,
-        undefined,
-        undefined,
+      loadTrack(current.album, next, current.token, null, {
         autoplay,
-      )
+        albumTrackIds: current.albumTrackIds,
+      })
     }
   }
 

@@ -5,6 +5,7 @@ import {
   MAX_FADE_OUT_AFTER,
 } from './playback'
 import type { Album, LibrarySnapshot, Track } from './types'
+import { danceStyleLabels } from './tags'
 
 export const REMOTE_NEXT_PLAYBACK_QUERY = 'nextPlayback'
 export const REMOTE_STATE_PATH = `/api/state?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
@@ -136,8 +137,27 @@ export const remoteCommandSchema = z.discriminatedUnion('type', [
       direction: z.union([z.literal(-1), z.literal(1)]),
     })
     .strict(),
-  z.object({ type: z.literal('playTrack'), trackId }).strict(),
-  z.object({ type: z.literal('selectTrack'), trackId }).strict(),
+  z
+    .object({
+      type: z.enum(['playTrack', 'selectTrack']),
+      trackId,
+      albumFilter: z
+        .union([
+          z.strictObject({
+            style: z.enum(danceStyleLabels),
+            query: z.string().max(1000),
+          }),
+          z.strictObject({
+            styles: z
+              .array(z.enum(danceStyleLabels))
+              .min(1)
+              .max(danceStyleLabels.length),
+            query: z.string().max(1000),
+          }),
+        ])
+        .optional(),
+    })
+    .strict(),
   z.object({ type: z.literal('playQueue'), entryId: z.uuid() }).strict(),
   z.object({ type: z.literal('selectQueue'), entryId: z.uuid() }).strict(),
   z

@@ -1172,6 +1172,10 @@ test('tag-priority headings show recognized dance styles and keep custom tags ou
     'ワルツ ・ パソドブレ',
   )
   assert.equal(trackTagHeading(['パーティー', '初心者向け'], true), '')
+  assert.equal(
+    trackTagHeading(['スクエア・ルンバ', 'Jitterbug', 'Rumba'], true),
+    'ルンバ ・ ジルバ ・ スクエアルンバ',
+  )
   assert.equal(trackTagHeading(['タンゴ'], false), '')
 })
 

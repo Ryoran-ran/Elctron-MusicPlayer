@@ -1844,8 +1844,13 @@ test('Portable imports folders and manages directly imported albums offline', as
     ).toBeVisible()
     await trackEditor
       .getByRole('group', { name: 'ダンス種目' })
+      .getByRole('group', { name: 'スタンダード', exact: true })
       .getByRole('button', { name: 'ワルツ', exact: true })
       .click()
+    const jitterbug = trackEditor
+      .getByRole('group', { name: 'パーティダンス', exact: true })
+      .getByRole('button', { name: 'ジルバ', exact: true })
+    await jitterbug.click()
     await trackEditor
       .getByRole('textbox', { name: 'その他のタグ' })
       .fill('デモ, レッスン, 予備')
@@ -1922,6 +1927,7 @@ test('Portable imports folders and manages directly imported albums offline', as
         .getByRole('group', { name: 'ダンス種目' })
         .getByRole('button', { name: 'ワルツ', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
+    await expect(jitterbug).toHaveAttribute('aria-pressed', 'true')
     await trackEditor.getByRole('button', { name: 'キャンセル' }).click()
     await (
       await albumMenu(page, 'Lesson')
@@ -1974,10 +1980,10 @@ test('Portable imports folders and manages directly imported albums offline', as
     const tagRow = playerDetails.locator('.remote-player-detail-tags')
     await expect(tagRow.locator('.track-other-tag:visible')).toHaveText([
       'ワルツ',
-      'デモ',
+      'ジルバ',
     ])
     await expect(tagRow.locator('.track-other-tag-count:visible')).toHaveText(
-      '+2',
+      '+3',
     )
     const body = playerDetails.locator('.remote-player-details-body')
     expect(
@@ -2008,6 +2014,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     const playerTags = page.getByRole('dialog', { name: 'タグ', exact: true })
     await expect(playerTags.getByRole('listitem')).toHaveText([
       'ワルツ',
+      'ジルバ',
       'デモ',
       'レッスン',
       '予備',
@@ -4020,6 +4027,217 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
   }
 })
 
+test('album dance-style filtering scopes continuous and repeat playback on the PC and device', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-style-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const pc = await app.firstWindow()
+    const source = path.join(root, 'Style Lesson')
+    await mkdir(source)
+    const titles = ['01 First', '02 Tango', '03 Last', '04 Untagged']
+    for (const [index, title] of titles.entries()) {
+      const audio = silence()
+      audio[200] = index + 1
+      await writeFile(path.join(source, `${title}.wav`), audio)
+    }
+    await app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [folder],
+      })
+    }, source)
+    await pc.getByRole('button', { name: '音源を追加', exact: true }).click()
+    await pc
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    await pc.evaluate(async () => {
+      const album = (await window.libraryApi.initialize()).library!.albums[0]
+      for (const [index, track] of album.tracks.entries()) {
+        const styles = [['Waltz'], ['タンゴ', 'Mambo'], ['ワルツ'], []]
+        await window.libraryApi.updateTrack(track.id, {
+          title: track.title,
+          artist: track.artist,
+          memo: track.memo,
+          trackNumber: track.trackNumber,
+          tags: styles[index],
+        })
+      }
+    })
+    await pc.reload()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    const registration = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      return (await window.libraryApi.setPortableRemoteEnabled(true))
+        .portableConnections[0].url
+    })
+    const link = pcInvitation(registration)
+    link.hostname = '127.0.0.1'
+    const page = await portable(
+      app,
+      false,
+      PORTABLE + new URL(portableLaunchUrl(link.href)).hash,
+    )
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(networkStatus(page)).toContainText('PC接続中')
+    await closeMenu(page)
+    await claim(page)
+    await page
+      .getByRole('button', { name: 'Style Lesson 4曲', exact: true })
+      .click()
+    const filter = page.getByRole('button', { name: '曲名・種目で絞り込む' })
+    const searchDialog = page.getByRole('dialog', {
+      name: 'アルバム内を絞り込む',
+    })
+    const checkbox = (name: string) =>
+      searchDialog.getByRole('checkbox', { name, exact: true })
+    const clear = searchDialog.getByRole('button', {
+      name: 'クリア',
+      exact: true,
+    })
+    const apply = searchDialog.getByRole('button', {
+      name: '適用',
+      exact: true,
+    })
+    const chooseStyles = async (...styles: string[]) => {
+      await filter.click()
+      if (await clear.isEnabled()) await clear.click()
+      for (const style of styles) await checkbox(style).check()
+      await apply.click()
+      await expect(searchDialog).toHaveCount(0)
+    }
+    await page.setViewportSize({ width: 320, height: 568 })
+    await filter.click()
+    await expect(searchDialog.getByRole('checkbox')).toHaveCount(3)
+    await expect(apply).toBeInViewport({ ratio: 1 })
+    await checkbox('ワルツ').check()
+    await searchDialog
+      .getByRole('group', { name: 'パーティダンス', exact: true })
+      .getByRole('checkbox', { name: 'マンボ', exact: true })
+      .check()
+    await searchDialog.getByRole('searchbox').fill('Tango')
+    await apply.click()
+    await expect(filter.getByText('2種目')).toBeVisible()
+    await expect(trackTitle(page, '02 Tango')).toBeVisible()
+    await expect(trackTitle(page, '01 First')).toHaveCount(0)
+    await filter.click()
+    await expect(checkbox('ワルツ')).toBeChecked()
+    await expect(checkbox('マンボ')).toBeChecked()
+    await clear.click()
+    await searchDialog.getByRole('button', { name: '絞り込みを閉じる' }).click()
+    await expect(trackTitle(page, '01 First')).toHaveCount(0)
+    await chooseStyles()
+    await expect(trackTitle(page, '01 First')).toBeVisible()
+    await page.setViewportSize({ width: 430, height: 932 })
+    await downloadAlbum(page, 'Style Lesson')
+    await expect.poll(() => counts(page)).toEqual({ tracks: 4, media: 4 })
+    await page.setViewportSize({ width: 1280, height: 860 })
+
+    const footer = page.getByRole('contentinfo', { name: '再生操作' })
+    const mode = footer.getByRole('combobox', {
+      name: '再生モード',
+      exact: true,
+    })
+    const nowPlaying = footer.locator('.remote-mini-track strong')
+    const waitForCommand = () =>
+      expect(page.locator('.remote-shell')).toHaveAttribute(
+        'aria-busy',
+        'false',
+      )
+    const setMode = async (value: 'continuous' | 'repeat-album') => {
+      await mode.selectOption(value)
+      await expect(mode).toHaveValue(value)
+      await waitForCommand()
+    }
+    const [first, tango, last, untagged] = titles
+    for (const target of [pc, page]) {
+      if (target === page) {
+        await page
+          .getByRole('button', { name: '端末で再生', exact: true })
+          .click()
+        await page
+          .getByRole('dialog', { name: '再生先の切り替え' })
+          .getByRole('button', { name: '停止して切り替え', exact: true })
+          .click()
+        await expect(
+          page.getByRole('button', { name: '端末で再生', exact: true }),
+        ).toHaveAttribute('aria-pressed', 'true')
+      }
+      await setMode('continuous')
+      await chooseStyles('ワルツ')
+      await expect(trackTitle(page, tango)).toHaveCount(0)
+      await expect(trackTitle(page, untagged)).toHaveCount(0)
+      const selection =
+        target === pc
+          ? page.waitForResponse(
+              (response) =>
+                new URL(response.url()).pathname === '/api/command' &&
+                response.request().postDataJSON()?.type === 'selectTrack',
+            )
+          : null
+      await trackTitle(page, first).click()
+      if (selection) {
+        const response = await selection
+        expect(response.ok(), await response.text()).toBe(true)
+      }
+      await expect(nowPlaying).toHaveText(first)
+      await chooseStyles('タンゴ')
+      await expect(trackTitle(page, first)).toHaveCount(0)
+      await expect(nowPlaying).toHaveText(first)
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(last)
+      await finishAudio(page, target)
+      await expect.poll(() => paused(target)).toBe(true)
+      await expect(nowPlaying).toHaveText(last)
+
+      await setMode('repeat-album')
+      await chooseStyles('ワルツ')
+      await trackTitle(page, last).click()
+      await expect.poll(() => paused(target)).toBe(false)
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(first)
+
+      await setMode('continuous')
+      await chooseStyles('ワルツ', 'マンボ')
+      await expect(trackTitle(page, untagged)).toHaveCount(0)
+      await trackTitle(page, first).click()
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(tango)
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(last)
+      await finishAudio(page, target)
+      await expect.poll(() => paused(target)).toBe(true)
+      await expect(nowPlaying).toHaveText(last)
+
+      await chooseStyles()
+      await expect(trackTitle(page, untagged)).toBeVisible()
+      await trackTitle(page, first).click()
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(tango)
+    }
+
+    await setMode('repeat-album')
+    await chooseStyles('ワルツ', 'マンボ')
+    await trackTitle(page, last).click()
+    await expect(nowPlaying).toHaveText(last)
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.reload()
+    await expect(nowPlaying).toHaveText(last)
+    await expect(filter.getByText('2種目')).toHaveCount(0)
+    await footer.getByRole('button', { name: '再生', exact: true }).click()
+    await finishAudio(page)
+    await expect(nowPlaying).toHaveText(first)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('playback modes share the album view and download while connected, without sending local playback to the PC', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-destination-'))
   const host = await server()
@@ -5623,18 +5841,20 @@ async function localSettings(page: Page) {
   await expect(settings).toContainText('この端末だけの設定です')
   return settings
 }
-async function finishAudio(page: Page) {
+async function finishAudio(page: Page, playbackPage = page) {
   await expect(page.locator('.remote-shell')).toHaveAttribute(
     'aria-busy',
     'false',
   )
-  await expect.poll(() => paused(page)).toBe(false)
+  await expect.poll(() => paused(playbackPage)).toBe(false)
   await expect
     .poll(() =>
-      page.locator('audio').evaluate((a) => (a as HTMLAudioElement).duration),
+      playbackPage
+        .locator('audio')
+        .evaluate((a) => (a as HTMLAudioElement).duration),
     )
     .toBeGreaterThan(0)
-  await page.locator('audio').evaluate((element) => {
+  await playbackPage.locator('audio').evaluate((element) => {
     const audio = element as HTMLAudioElement
     audio.currentTime = audio.duration - 0.1
   })

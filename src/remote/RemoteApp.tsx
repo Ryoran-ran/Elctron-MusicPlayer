@@ -48,10 +48,14 @@ import {
   type RemoteSession,
 } from '../../shared/remote'
 import {
+  albumDanceStyles,
   danceStyle,
+  matchesAlbumTrack,
   otherTrackTags,
   trackTagHeading,
   uniqueTags,
+  type AlbumTrackFilter,
+  type DanceStyle,
 } from '../../shared/tags'
 import { TrackBpm } from '../components/TrackBpm'
 import {
@@ -64,6 +68,7 @@ import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
 import { RemoteAlbumActions } from './RemoteAlbumActions'
+import { AlbumSearch } from '../components/AlbumSearch'
 import type { RemoteLibraryAction } from './useRemoteActionMenu'
 import {
   RemoteCollectionActions,
@@ -249,6 +254,7 @@ export function RemoteApp({
   const pendingRef = useRef(false)
   const [tab, setTab] = useState<'albums' | 'groups' | 'playlists'>('albums')
   const [albumId, setAlbumId] = useState<number | null>(null)
+  const [albumStyles, setAlbumStyles] = useState<DanceStyle[]>([])
   const [playlistId, setPlaylistId] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [groupId, setGroupId] = useState(0)
@@ -552,6 +558,29 @@ export function RemoteApp({
   const normalized = query.normalize('NFKC').toLowerCase().trim()
   const matches = (value: string) =>
     value.normalize('NFKC').toLowerCase().includes(normalized)
+  const styleOptions = useMemo(
+    () => albumDanceStyles(album?.tracks ?? []),
+    [album],
+  )
+  const selectedStyles = useMemo(
+    () => albumStyles.filter((style) => styleOptions.includes(style)),
+    [albumStyles, styleOptions],
+  )
+  const albumPlaybackFilter: AlbumTrackFilter | undefined =
+    selectedStyles.length === 0
+      ? undefined
+      : selectedStyles.length === 1
+        ? { style: selectedStyles[0], query: normalized }
+        : { styles: selectedStyles, query: normalized }
+  const visibleAlbumTracks = useMemo(
+    () =>
+      album?.tracks.flatMap((track, index) =>
+        matchesAlbumTrack(track, album.title, normalized, selectedStyles)
+          ? [{ track, index }]
+          : [],
+      ) ?? [],
+    [album, normalized, selectedStyles],
+  )
   function scrollToTop() {
     scrollLibraryTo(scrollPanel.current, 0)
   }
@@ -566,6 +595,7 @@ export function RemoteApp({
     setQuery(albumList.current?.query ?? '')
     albumList.current = null
     setAlbumId(null)
+    setAlbumStyles([])
   }
   function backFromGroup() {
     setSelectedGroupId(null)
@@ -593,6 +623,7 @@ export function RemoteApp({
 
   function openAlbum(id: number, inGroup = false) {
     setSavedView(null)
+    if (id !== albumId) setAlbumStyles([])
     if (tab === (inGroup ? 'groups' : 'albums')) {
       if (!album)
         albumList.current = {
@@ -822,16 +853,17 @@ export function RemoteApp({
     index: number,
     entryId?: string,
     fromPlaylist = false,
+    albumFilter?: AlbumTrackFilter,
   ) {
     const actions = trackActions?.(item.album.id, item.track.id)
     const play: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'playPlaylist', playlistId: playlist.id, entryId }
-        : { type: 'playTrack', trackId: item.track.id }
+        : { type: 'playTrack', trackId: item.track.id, albumFilter }
     const select: RemoteCommand =
       fromPlaylist && playlist && entryId
         ? { type: 'selectPlaylist', playlistId: playlist.id, entryId }
-        : { type: 'selectTrack', trackId: item.track.id }
+        : { type: 'selectTrack', trackId: item.track.id, albumFilter }
     const active = entryId
       ? player?.queueEntryId === entryId
       : player?.trackId === item.track.id
@@ -1485,33 +1517,46 @@ export function RemoteApp({
             )}
             {desktopLayout && tab === 'albums' && !album && libraryIntro}
             <div className="remote-search">
-              <div>
-                <Search size={19} />
-                <input
-                  type="search"
-                  aria-label={
-                    tab === 'groups' && !group
-                      ? 'グループを検索'
-                      : '曲・アルバムを検索'
-                  }
-                  placeholder={
-                    tab === 'groups' && !group
-                      ? 'グループ名で検索'
-                      : '曲名・アルバム名で検索'
-                  }
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+              {album && styleOptions.length > 0 ? (
+                <AlbumSearch
+                  key={album.id}
+                  query={query}
+                  styles={selectedStyles}
+                  options={styleOptions}
+                  onApply={(search) => {
+                    setQuery(search.query)
+                    setAlbumStyles(search.styles)
+                  }}
                 />
-                {query && (
-                  <button
-                    className="remote-icon"
-                    aria-label="検索をクリア"
-                    onClick={() => setQuery('')}
-                  >
-                    <X size={17} />
-                  </button>
-                )}
-              </div>
+              ) : (
+                <div>
+                  <Search size={19} />
+                  <input
+                    type="search"
+                    aria-label={
+                      tab === 'groups' && !group
+                        ? 'グループを検索'
+                        : '曲・アルバムを検索'
+                    }
+                    placeholder={
+                      tab === 'groups' && !group
+                        ? 'グループ名で検索'
+                        : '曲名・アルバム名で検索'
+                    }
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                  {query && (
+                    <button
+                      className="remote-icon"
+                      aria-label="検索をクリア"
+                      onClick={() => setQuery('')}
+                    >
+                      <X size={17} />
+                    </button>
+                  )}
+                </div>
+              )}
               {tab === 'albums' && !album && !!library?.groups.length && (
                 <select
                   aria-label="グループで絞り込み"
@@ -1602,14 +1647,16 @@ export function RemoteApp({
                       />
                     )}
                   </div>
-                  {album.tracks
-                    .filter(
-                      (track) => matches(track.title) || matches(album.title),
-                    )
-                    .map((track, index) => trackRow({ album, track }, index))}
-                  {!album.tracks.some(
-                    (track) => matches(track.title) || matches(album.title),
-                  ) && (
+                  {visibleAlbumTracks.map(({ track, index }, visibleIndex) =>
+                    trackRow(
+                      { album, track },
+                      albumPlaybackFilter ? index : visibleIndex,
+                      undefined,
+                      false,
+                      albumPlaybackFilter,
+                    ),
+                  )}
+                  {!visibleAlbumTracks.length && (
                     <p className="remote-message">一致する曲がありません。</p>
                   )}
                 </>
