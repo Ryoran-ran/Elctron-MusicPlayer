@@ -1278,6 +1278,20 @@ function App() {
             </div>
           </section>
         }
+        emptyAlbumAction={
+          !desktop &&
+          !initializationError && (
+            <button
+              type="button"
+              className="remote-primary"
+              disabled={busy || !!download}
+              onClick={(event) => openPage('import', event.currentTarget)}
+            >
+              <Download size={18} />
+              音源を取り込む
+            </button>
+          )
+        }
         onNotice={toasts.push}
         renderManagement={(controls) => {
           const connectionInfo = (

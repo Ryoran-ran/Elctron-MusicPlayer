@@ -1737,6 +1737,60 @@ test('Portable lets the same file picker save several songs to either destinatio
   }
 })
 
+test('a phone can import its first song directly from the empty album shelf', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-empty-shelf-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const library = page.getByRole('main')
+    const start = library.getByRole('button', {
+      name: '音源を取り込む',
+      exact: true,
+    })
+    await expect(library.getByText('まだ曲がありません。')).toBeVisible()
+    await expect(start).toBeInViewport()
+    await start.click()
+    const importer = page.getByRole('dialog', {
+      name: '音源を取り込む',
+      exact: true,
+    })
+    await expect(
+      importer.getByRole('button', { name: 'ファイルを選ぶ' }),
+    ).toBeEnabled()
+    const back = importer.getByRole('button', { name: 'ライブラリに戻る' })
+    await back.click()
+    await expect(start).toBeFocused()
+
+    await start.click()
+    await importAudioFiles(page, {
+      name: 'First.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await back.click()
+    await expect(
+      library.getByRole('button', {
+        name: '端末から取り込み 1曲',
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(start).toHaveCount(0)
+    await library
+      .getByRole('searchbox', { name: '曲・アルバムを検索' })
+      .fill('一致しない語句')
+    await expect(
+      library.getByText('一致するアルバムがありません。', { exact: false }),
+    ).toBeVisible()
+    await expect(start).toHaveCount(0)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable album overflow exports and updates a device album through CSV', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-album-csv-'))
   const host = await server()

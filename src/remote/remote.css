@@ -1107,6 +1107,14 @@ input[type='range'] {
 .remote-message button {
   margin-top: 18px;
 }
+.remote-empty-albums {
+  text-align: center;
+}
+.remote-empty-albums button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .remote-takeover,
 .remote-settings {
   position: fixed;
