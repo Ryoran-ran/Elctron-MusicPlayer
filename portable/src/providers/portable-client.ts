@@ -16,6 +16,7 @@ import { SavedLibrarySync } from './saved-library'
 import {
   getSetting,
   PREVIEW_SAMPLE_KEY_PREFIX,
+  purgeDeviceAlbum,
   purgeDeviceTrack,
   setSetting,
 } from '../storage/library'
@@ -406,11 +407,19 @@ export class PortableClient implements MusicClient {
   async purgeDeletedDeviceTrack(id: number) {
     const track = this.deviceTrack(id)
     if (!track?.deletedAt) throw new Error('削除した曲が見つかりません。')
+    await this.purgeDeviceRecords(() => purgeDeviceTrack(track.key))
+  }
+  async removeDeviceAlbum(key: string) {
+    await this.purgeDeviceRecords(() => purgeDeviceAlbum(key))
+  }
+  private async purgeDeviceRecords(
+    remove: () => Promise<DeviceCollections | undefined>,
+  ) {
     if (this.collectionWriting)
       throw new Error('リストの保存が終わるまでお待ちください。')
     this.collectionWriting = true
     try {
-      const collections = await purgeDeviceTrack(track.key)
+      const collections = await remove()
       if (collections) this.applyDeviceCollections(collections)
     } finally {
       this.collectionWriting = false

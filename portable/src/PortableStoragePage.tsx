@@ -42,6 +42,7 @@ export function PortableStoragePage({
   disabled,
   onPersist,
   onRemove,
+  onRemoveDeviceAlbum,
   onClose,
   returnFocusRef,
   children,
@@ -55,6 +56,7 @@ export function PortableStoragePage({
     tracks: SavedTrack[],
     album?: { title: string; count: number },
   ) => void
+  onRemoveDeviceAlbum: (key: string, title: string, count: number) => void
   onClose: () => void
   returnFocusRef: RefObject<HTMLElement | null>
   children?: ReactNode
@@ -88,6 +90,7 @@ export function PortableStoragePage({
   } | null>(null)
   const folder = folders.find((item) => item.key === selection?.key)
   const selectedTracks = folder?.tracks ?? []
+  const deviceAlbum = selectedTracks.every((track) => !track.metadata)
   const heading = useRef<HTMLHeadingElement>(null)
   const listTop = useRef(0)
   const returnKey = useRef<string | null>(null)
@@ -164,15 +167,15 @@ export function PortableStoragePage({
               <button
                 className="portable-storage-remove-album"
                 disabled={disabled}
-                onClick={() =>
-                  onRemove(selectedTracks, {
-                    title: folder.album.title,
-                    count: selectedTracks.length,
-                  })
-                }
+                onClick={() => {
+                  const { key, album } = folder
+                  const count = selectedTracks.length
+                  if (deviceAlbum) onRemoveDeviceAlbum(key, album.title, count)
+                  else onRemove(selectedTracks, { title: album.title, count })
+                }}
               >
                 <Trash2 size={17} />
-                アルバムの保存曲を一括削除
+                {deviceAlbum ? 'アルバムを削除' : 'アルバムの保存曲を一括削除'}
               </button>
             </div>
           ) : (

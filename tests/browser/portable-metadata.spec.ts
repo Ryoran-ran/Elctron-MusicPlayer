@@ -184,6 +184,28 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
           playlists: [{ id: crypto.randomUUID(), name: 'Playlist', entries }],
         })
         const afterPurge = await api.purgeDeviceTrack(imported.key)
+        const purged = !(await api.listTracks()).some(
+          (track) => track.key === imported.key,
+        )
+        step = 'purge a device album'
+        await api.importFile(file, album)
+        const editKey = api.ALBUM_EDIT_PREFIX + album.key
+        await api.setSetting(editKey, { title: album.title, cover: blob })
+        await api.setSetting('deviceCollections', {
+          version: 1,
+          playlists: [{ id: crypto.randomUUID(), name: 'Playlist', entries }],
+          groups: [
+            {
+              id: crypto.randomUUID(),
+              name: 'Group',
+              albums: [
+                { key: `album:${album.key}`, title: album.title },
+                { key: 'album:files', title: 'Other album' },
+              ],
+            },
+          ],
+        })
+        const afterAlbumPurge = await api.purgeDeviceAlbum(album.key)
         return {
           changed,
           unchanged,
@@ -203,11 +225,19 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
           })),
           retained,
           duplicateEdit: duplicate.edits?.title,
-          purged: !(await api.listTracks()).some(
-            (track) => track.key === imported.key,
-          ),
+          purged,
           remainingPlaylistKeys: afterPurge?.playlists[0].entries.map(
             (entry) => entry.key,
+          ),
+          tracksAfterAlbumPurge: (await api.listTracks()).map(
+            (track) => track.key,
+          ),
+          albumEditRemoved: (await api.getSetting(editKey)) === undefined,
+          albumPlaylistKeys: afterAlbumPurge?.playlists[0].entries.map(
+            (entry) => entry.key,
+          ),
+          remainingGroupAlbums: afterAlbumPurge?.groups[0].albums.map(
+            (item) => item.key,
           ),
           mediaHash: await api.digest(await api.mediaBlob(hash)),
           hash,
@@ -243,6 +273,10 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
     expect(result.duplicateEdit).toBe('Edited lesson')
     expect(result.purged).toBe(true)
     expect(result.remainingPlaylistKeys).toEqual(['track:B'])
+    expect(result.tracksAfterAlbumPurge).toEqual(['B', 'file'])
+    expect(result.albumEditRemoved).toBe(true)
+    expect(result.albumPlaylistKeys).toEqual(['track:B'])
+    expect(result.remainingGroupAlbums).toEqual(['album:files'])
     expect(result.mediaHash).toBe(result.hash)
   } finally {
     await browser.close()

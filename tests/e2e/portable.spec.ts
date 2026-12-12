@@ -1988,6 +1988,39 @@ test('Portable previews a ZIP as one album and plays its saved songs offline', a
     ])
     await trackTitle(page, '01 ワルツ').click()
     await expect.poll(() => paused(page)).toBe(false)
+    await (
+      await trackMenu(page, '02 タンゴ')
+    )
+      .getByRole('button', { name: '曲を削除', exact: true })
+      .click()
+    await page
+      .getByRole('dialog', { name: '曲を削除しますか？' })
+      .getByRole('button', { name: '削除する', exact: true })
+      .click()
+    await expect(trackTitle(page, '02 タンゴ')).toHaveCount(0)
+    expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
+
+    page.removeAllListeners('dialog')
+    const removeAlbum = async (accept: boolean) => {
+      const menu = await albumMenu(page, 'クラスの音源')
+      const confirmation = page.waitForEvent('dialog')
+      const click = menu
+        .getByRole('button', { name: 'アルバムを削除', exact: true })
+        .click()
+      const dialog = await confirmation
+      expect(dialog.message()).toContain('削除済みの曲を含む2曲')
+      if (accept) await dialog.accept()
+      else await dialog.dismiss()
+      await click
+    }
+    await removeAlbum(false)
+    await expect(trackTitle(page, '01 ワルツ')).toBeVisible()
+    expect(await paused(page)).toBe(false)
+    await removeAlbum(true)
+    await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
+    await expect.poll(() => paused(page)).toBe(true)
+    await page.reload()
+    await expect(page.getByText('まだ曲がありません。')).toBeVisible()
   } finally {
     await app.close()
     await stopServer(host)
@@ -2440,7 +2473,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     ).toBeVisible()
     await expect(savedAlbums.getByText('Solo', { exact: true })).toHaveCount(0)
     await savedAlbums
-      .getByRole('button', { name: 'アルバムの保存曲を一括削除' })
+      .getByRole('button', { name: 'アルバムを削除', exact: true })
       .click()
     await expect(
       savedAlbums.getByText('このアルバムに保存した曲はありません。'),
@@ -2452,6 +2485,8 @@ test('Portable imports folders and manages directly imported albums offline', as
       savedAlbums.getByRole('button', { name: /^Lesson / }),
     ).toHaveCount(0)
     await expect(soloFolder).toBeVisible()
+    await savedAlbums.getByRole('button', { name: 'ライブラリに戻る' }).click()
+    await expect(page.getByRole('button', { name: /^Lesson / })).toHaveCount(0)
   } finally {
     await app.close()
     await stopServer(host)
