@@ -35,6 +35,23 @@ const initial = (): RemoteSnapshot => ({
   library: null,
   error: null,
 })
+const COVER_RETRY_DELAYS = [400, 1200]
+
+function waitForCoverRetry(delay: number, signal: AbortSignal) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }, delay)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
 export class RemoteProvider implements MusicClient {
   readonly target = 'remote' as const
   coverVersion = 0
@@ -272,17 +289,48 @@ export class RemoteProvider implements MusicClient {
     }, 3000)
   }
   loadCover = async (source: string, signal: AbortSignal) => {
-    if (!this.pair || !/^\/api\/cover\/[1-9]\d*\?v=[a-f0-9]{64}$/.test(source))
+    const pair = this.pair
+    if (!pair || !/^\/api\/cover\/[1-9]\d*\?v=[a-f0-9]{64}$/.test(source))
       throw new Error('画像が見つかりません。')
-    const response = await fetch(
-      `${this.pair.base}${source}`,
-      this.options({}, signal),
-    )
-    if (!response.ok) throw new Error('画像を取得できません。')
-    const blob = await response.blob()
-    if (blob.size > 2 * 1024 * 1024 || blob.type !== 'image/png')
-      throw new Error('画像を取得できません。')
-    return blob
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted()
+      if (this.pair !== pair) throw new Error('PCの接続先が変わりました。')
+      try {
+        return await this.fetchCover(`${pair.base}${source}`, signal)
+      } catch (error) {
+        signal.throwIfAborted()
+        const delay = COVER_RETRY_DELAYS[attempt]
+        // The PC also returns 404 when it cannot read an advertised jacket.
+        const retryable =
+          !(error instanceof ApiError) ||
+          error.status === 404 ||
+          error.status === 408 ||
+          error.status === 429 ||
+          error.status >= 500
+        if (delay === undefined || !retryable || this.pair !== pair) throw error
+        await waitForCoverRetry(delay, signal)
+      }
+    }
+  }
+
+  private async fetchCover(url: string, signal: AbortSignal): Promise<Blob> {
+    const controller = new AbortController()
+    const abort = () => controller.abort(signal.reason)
+    signal.throwIfAborted()
+    signal.addEventListener('abort', abort, { once: true })
+    const timer = setTimeout(() => controller.abort(), 6000)
+    try {
+      const response = await fetch(url, this.options({}, controller.signal))
+      if (!response.ok)
+        throw new ApiError(response.status, '画像を取得できません。')
+      const blob = await response.blob()
+      if (blob.size > 2 * 1024 * 1024 || blob.type !== 'image/png')
+        throw new ApiError(422, '画像を取得できません。')
+      return blob
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+    }
   }
   private async watch(
     stream: ReadableStream<Uint8Array>,

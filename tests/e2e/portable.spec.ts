@@ -1545,12 +1545,26 @@ test('Portable album cards keep Japanese title order after saving and reloading 
 
     const albumTitles = page.locator('.remote-albums .remote-card-text strong')
     const expected = ['アルバム2', longTitle, 'バラ', 'ひまわり']
+    await page.route('**/api/session', (route) => route.abort())
+    await page.reload()
+    await expect(networkStatus(page)).toContainText('PC未接続')
+    let coverAttempts = 0
+    await page.route('**/api/cover/**', (route) => {
+      coverAttempts++
+      return coverAttempts === 1 ? route.abort() : route.continue()
+    })
+    await page.unroute('**/api/session')
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(albumTitles).toHaveText(expected)
     await page.setViewportSize({ width: 390, height: 844 })
     const artwork = page.locator('.remote-album-cards img')
-    await expect
-      .poll(() => artwork.evaluate((img: HTMLImageElement) => img.naturalWidth))
-      .toBeGreaterThan(0)
+    const coverWidth = () =>
+      artwork.evaluate((img: HTMLImageElement) => img.naturalWidth)
+    await expect(artwork).toBeVisible()
+    await expect.poll(coverWidth).toBeGreaterThan(0)
+    expect(coverAttempts).toBeGreaterThan(1)
+    await page.unroute('**/api/cover/**')
     const cardSizes = await page
       .locator('.remote-album-cards > button')
       .evaluateAll((cards) =>
@@ -1664,9 +1678,17 @@ test('Portable album cards keep Japanese title order after saving and reloading 
     await page.reload()
     await expect(networkStatus(page)).toContainText('PC未接続')
     await expect(albumTitles).toHaveText(expected)
+    let cachedCoverRequests = 0
+    await page.route('**/api/cover/**', (route) => {
+      cachedCoverRequests++
+      return route.abort()
+    })
     await page.unroute('**/api/**')
     await expect(networkStatus(page)).toContainText('PC接続中')
     await expect(albumTitles).toHaveText(expected)
+    await expect(artwork).toBeVisible()
+    await expect.poll(coverWidth).toBeGreaterThan(0)
+    expect(cachedCoverRequests).toBe(0)
   } finally {
     await app.close()
     await stopServer(host)

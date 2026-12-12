@@ -54,6 +54,7 @@ export class PortableClient implements MusicClient {
   private availableRemoteIds = new Set<number>()
   private albumSaveStatuses = new Map<number, AlbumSaveStatus>()
   private deletedTracks = new Map<number, LibraryAlbum['tracks']>()
+  private savedCovers = new Map<string, Blob>()
   private sourceLibrary: RemoteLibrary | null = null
   private savedLibrary: RemoteLibrary | null = null
   private sourceHost: string | undefined
@@ -150,6 +151,7 @@ export class PortableClient implements MusicClient {
     this.localViewIds.clear()
     this.availableRemoteIds.clear()
     this.deletedTracks.clear()
+    this.savedCovers.clear()
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const albumIds = new Map<number, number>()
     const remoteTotals = new Map<number, number>()
@@ -204,6 +206,8 @@ export class PortableClient implements MusicClient {
         if (!previous || previous.savedAt <= record.savedAt)
           this.localIds.set(id, track.id)
         if (metadata) {
+          if (metadata.hostId === host && record.coverSource && record.cover)
+            this.savedCovers.set(record.coverSource, record.cover)
           albumSources.set(
             destination.id,
             record.key.startsWith(PREVIEW_SAMPLE_KEY_PREFIX) ? 'sample' : 'pc',
@@ -436,8 +440,12 @@ export class PortableClient implements MusicClient {
     return actual
   }
   loadCover = async (source: string, signal: AbortSignal) => {
+    signal.throwIfAborted()
     if (source.startsWith('blob:'))
       return (await fetch(source, { signal })).blob()
+    // The URL includes the PC's jacket revision.
+    const saved = this.savedCovers.get(source)
+    if (saved) return saved
     return this.remote.loadCover(source, signal)
   }
   async saveLocalPlaybackSettings(
