@@ -435,6 +435,32 @@ button.portable-update-button {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 11%, transparent);
 }
+.portable-update-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block: 4px 8px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f1ebfd;
+  color: #554171;
+  box-shadow: 0 2px 8px #3b275914;
+}
+.portable-desktop .portable-update-notice {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.portable-update-notice-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .portable-spin {
   animation: portable-spin 1s linear infinite;
 }
@@ -1645,19 +1671,38 @@ button.portable-update-button {
 .portable-import-pickers {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
 .portable-import-pickers button {
   display: inline-flex;
-  flex: 1 0 auto;
   align-items: center;
   justify-content: center;
   gap: 8px;
 }
 
+.portable-import-files {
+  flex: 1 1 auto;
+}
+
 .portable-import-pickers input[hidden] {
   display: none;
+}
+
+@media (max-width: 600px) {
+  .portable-import-pickers {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .portable-import-pickers .portable-import-folder {
+    align-self: flex-start;
+    border-color: transparent;
+    background: transparent;
+    color: var(--accent);
+    font-size: 13px;
+  }
 }
 
 .portable-batch-import .portable-import-selection {

@@ -2,6 +2,7 @@ export type ImportPhase =
   'discovering' | 'copying' | 'analyzing' | 'committing' | 'cancelling'
 
 export const coverNames = /^(cover|front|folder)\.(jpg|jpeg|png|webp)$/i
+export const audioExtensions = /\.(mp3|m4a|wav)$/i
 
 export interface ImportProgress {
   id: string

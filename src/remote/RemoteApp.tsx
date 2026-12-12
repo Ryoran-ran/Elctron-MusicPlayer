@@ -141,6 +141,7 @@ export function RemoteApp({
   playerDetailsSide = 'right',
   onPlayerDetailsSideChange,
   libraryIntro,
+  emptyAlbumAction,
   renderManagement,
   onNotice,
   onDownload,
@@ -171,6 +172,7 @@ export function RemoteApp({
   playerDetailsSide?: PlayerDetailsSide
   onPlayerDetailsSideChange?: (side: PlayerDetailsSide) => void
   libraryIntro?: ReactNode
+  emptyAlbumAction?: ReactNode
   renderManagement: (controls: {
     ownership: ReactNode
     openSettings: () => void
@@ -750,6 +752,11 @@ export function RemoteApp({
     ) ?? []
   const visibleAlbums =
     tab === 'groups' ? groupAlbums.filter(matchesAlbum) : filteredAlbums
+  const showEmptyAlbumAction =
+    !!emptyAlbumAction &&
+    libraryViewReady &&
+    tab === 'albums' &&
+    library?.albums.length === 0
   const filteredGroups =
     library?.groups.filter((item) => matches(item.name)) ?? []
   function matchesAlbum(item: RemoteLibrary['albums'][number]) {
@@ -1711,7 +1718,12 @@ export function RemoteApp({
                     <span>{visibleAlbums.length}枚</span>
                   </div>
                   {albumCards(visibleAlbums, tab === 'groups')}
-                  {tab === 'groups' && !groupAlbums.length ? (
+                  {showEmptyAlbumAction ? (
+                    <div className="remote-message remote-empty-albums">
+                      <p>まだ曲がありません。</p>
+                      {emptyAlbumAction}
+                    </div>
+                  ) : tab === 'groups' && !groupAlbums.length ? (
                     <p className="remote-message">
                       {deviceLists &&
                       collections?.groups.find((item) => item.id === group?.id)

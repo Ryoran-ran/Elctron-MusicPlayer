@@ -26,7 +26,7 @@ const listener = (request, response) => {
     const file = relative === '' ? 'index.html' : relative
     if (
       request.method !== 'GET' ||
-      !/^(?:index\.html|sw\.js|jsqr-LICENSE\.txt|manifest\.webmanifest|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png))$/.test(
+      !/^(?:index\.html|sw\.js|(?:jsqr|zipjs)-LICENSE\.txt|manifest\.webmanifest|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png))$/.test(
         file,
       )
     ) {

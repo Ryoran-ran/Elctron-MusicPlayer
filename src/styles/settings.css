@@ -183,6 +183,7 @@
 }
 .settings-preview-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: 9px;
 }
@@ -190,7 +191,7 @@
   display: grid;
   flex: 1;
   gap: 5px;
-  min-width: 0;
+  min-width: 130px;
   font-size: 12px;
   font-weight: 600;
 }

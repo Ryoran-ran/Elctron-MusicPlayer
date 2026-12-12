@@ -16,12 +16,13 @@ import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
-import { activateAppUpdate, findAppUpdate } from './app-update'
+import { activateAppUpdate, findAppUpdate, watchAppUpdates } from './app-update'
 import {
   readPlaybackSelection,
   savePlaybackSelection,
 } from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
+import { EMPTY_PREVIEW_QUERY } from '../../shared/preview'
 import {
   ALBUM_CSV_EXPORT,
   ALBUM_CSV_IMPORT,
@@ -552,7 +553,10 @@ function App() {
     }
     window.addEventListener('pagehide', saveSelection)
     void (async () => {
-      if (document.documentElement.dataset.portablePreview === 'true') {
+      if (
+        document.documentElement.dataset.portablePreview === 'true' &&
+        location.search !== EMPTY_PREVIEW_QUERY
+      ) {
         try {
           const { seedPreviewSamples } = await import('./preview/samples')
           const added = await seedPreviewSamples()
@@ -656,10 +660,10 @@ function App() {
       return
     }
     let active = true
+    let stopWatching: (() => void) | undefined
     setOfflineReady(!!navigator.serviceWorker.controller)
     const controller = () => {
       setOfflineReady(!!navigator.serviceWorker.controller)
-      setUpdateAvailable(false)
     }
     navigator.serviceWorker.addEventListener('controllerchange', controller)
     void navigator.serviceWorker
@@ -669,16 +673,7 @@ function App() {
       .then(async (registration) => {
         if (!active) return
         setUpdateRegistration(registration)
-        const check = () => {
-          if (active)
-            setUpdateAvailable(
-              !!(navigator.serviceWorker.controller && registration.waiting),
-            )
-        }
-        check()
-        registration.addEventListener('updatefound', () =>
-          registration.installing?.addEventListener('statechange', check),
-        )
+        stopWatching = watchAppUpdates(registration, setUpdateAvailable)
         await navigator.serviceWorker.ready
         if (active) setOfflineReady(!!navigator.serviceWorker.controller)
       })
@@ -694,6 +689,7 @@ function App() {
       })
     return () => {
       active = false
+      stopWatching?.()
       navigator.serviceWorker.removeEventListener(
         'controllerchange',
         controller,
@@ -1016,119 +1012,137 @@ function App() {
   const updateDisabled =
     !updateRegistration || !offlineReady || busy || !!download
   const header = ({ title, openOwnership }: RemoteHeaderContext) => (
-    <header className="remote-header portable-header">
-      <button
-        className="remote-icon"
-        ref={menuButton}
-        aria-label={
-          desktop
-            ? sidebarOpen
-              ? 'サイドバーを閉じる'
-              : 'サイドバーを開く'
-            : 'メニューを開く'
-        }
-        aria-expanded={desktop ? sidebarOpen : menuOpen}
-        aria-controls={desktop ? 'portable-sidebar' : 'portable-menu'}
-        onClick={() => {
-          if (desktop) {
-            const next = !sidebarOpen
-            if (fullWidth) setDesktopSidebarOpen(next)
-            else setTabletSidebarOpen(next)
-            void setSetting(
-              fullWidth ? 'sidebarOpen' : 'tabletSidebarOpen',
-              next,
-            ).catch((error) => reportError(message(error)))
-          } else setMenuOpen(true)
-        }}
-      >
-        {desktop ? (
-          sidebarOpen ? (
-            <PanelLeftClose size={22} />
+    <>
+      <header className="remote-header portable-header">
+        <button
+          className="remote-icon"
+          ref={menuButton}
+          aria-label={
+            desktop
+              ? sidebarOpen
+                ? 'サイドバーを閉じる'
+                : 'サイドバーを開く'
+              : 'メニューを開く'
+          }
+          aria-expanded={desktop ? sidebarOpen : menuOpen}
+          aria-controls={desktop ? 'portable-sidebar' : 'portable-menu'}
+          onClick={() => {
+            if (desktop) {
+              const next = !sidebarOpen
+              if (fullWidth) setDesktopSidebarOpen(next)
+              else setTabletSidebarOpen(next)
+              void setSetting(
+                fullWidth ? 'sidebarOpen' : 'tabletSidebarOpen',
+                next,
+              ).catch((error) => reportError(message(error)))
+            } else setMenuOpen(true)
+          }}
+        >
+          {desktop ? (
+            sidebarOpen ? (
+              <PanelLeftClose size={22} />
+            ) : (
+              <PanelLeftOpen size={22} />
+            )
           ) : (
-            <PanelLeftOpen size={22} />
-          )
+            <Menu size={23} />
+          )}
+        </button>
+        {desktop ? (
+          <div className="portable-breadcrumb">
+            <span>ライブラリ</span>
+            <span>/</span>
+            <strong>{title}</strong>
+          </div>
         ) : (
-          <Menu size={23} />
+          <h1>
+            <AppIcon size={27} />
+            <span className="portable-brand-name">Dance Music</span>
+          </h1>
         )}
-      </button>
-      {desktop ? (
-        <div className="portable-breadcrumb">
-          <span>ライブラリ</span>
-          <span>/</span>
-          <strong>{title}</strong>
-        </div>
-      ) : (
-        <h1>
-          <AppIcon size={27} />
-          <span className="portable-brand-name">Dance Music</span>
-        </h1>
-      )}
-      {desktop && (
-        <div className="portable-header-actions">
-          <button ref={managementButton} onClick={() => setMenuOpen(true)}>
-            <Settings2 size={17} />
-            接続・管理
-          </button>
-        </div>
-      )}
-      {updateAvailable && (
+        {desktop && (
+          <div className="portable-header-actions">
+            <button ref={managementButton} onClick={() => setMenuOpen(true)}>
+              <Settings2 size={17} />
+              接続・管理
+            </button>
+          </div>
+        )}
         <button
           type="button"
-          className="remote-icon portable-update-button"
-          aria-label={updatingApp ? 'アプリを更新中' : 'アプリを更新'}
-          title="アプリの更新があります"
-          disabled={updateDisabled}
-          onClick={updateApp}
+          className={`remote-icon remote-network ${state.connected && (!showControl || hasControl) ? 'online' : ''}`}
+          aria-label={showControl ? 'PCの操作権を開く' : 'PC接続・登録を開く'}
+          aria-describedby="portable-network-status"
+          aria-haspopup="dialog"
+          title={networkStatus}
+          onClick={(event) => {
+            if (showControl) openOwnership(event.currentTarget)
+            else openPage('connection', event.currentTarget)
+          }}
         >
-          {updatingApp ? (
+          {connecting ? (
             <LoaderCircle
               className="portable-spin"
               size={21}
               aria-hidden="true"
             />
+          ) : showControl ? (
+            hasControl ? (
+              <LockKeyholeOpen size={21} aria-hidden="true" />
+            ) : (
+              <LockKeyhole size={21} aria-hidden="true" />
+            )
+          ) : state.connected ? (
+            <Wifi size={21} aria-hidden="true" />
           ) : (
-            <CloudDownload size={21} aria-hidden="true" />
+            <WifiOff size={21} aria-hidden="true" />
           )}
         </button>
+        <span
+          id="portable-network-status"
+          className="remote-sr-only"
+          role="status"
+        >
+          {networkStatus}
+        </span>
+      </header>
+      {updateAvailable && (
+        <div className="portable-update-notice">
+          <div className="portable-update-notice-copy" role="status">
+            <strong>
+              {updatingApp
+                ? 'アプリを更新しています'
+                : 'アプリの更新があります'}
+            </strong>
+            {!updatingApp && (
+              <span>
+                {desktop
+                  ? '右のアイコンを押して更新してください。'
+                  : '更新アイコンをタップして更新してください。'}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="remote-icon remote-primary"
+            aria-label={updatingApp ? 'アプリを更新中' : 'アプリを更新'}
+            title="アプリを更新"
+            disabled={updateDisabled}
+            onClick={updateApp}
+          >
+            {updatingApp ? (
+              <LoaderCircle
+                className="portable-spin"
+                size={20}
+                aria-hidden="true"
+              />
+            ) : (
+              <CloudDownload size={20} aria-hidden="true" />
+            )}
+          </button>
+        </div>
       )}
-      <button
-        type="button"
-        className={`remote-icon remote-network ${state.connected && (!showControl || hasControl) ? 'online' : ''}`}
-        aria-label={showControl ? 'PCの操作権を開く' : 'PC接続・登録を開く'}
-        aria-describedby="portable-network-status"
-        aria-haspopup="dialog"
-        title={networkStatus}
-        onClick={(event) => {
-          if (showControl) openOwnership(event.currentTarget)
-          else openPage('connection', event.currentTarget)
-        }}
-      >
-        {connecting ? (
-          <LoaderCircle
-            className="portable-spin"
-            size={21}
-            aria-hidden="true"
-          />
-        ) : showControl ? (
-          hasControl ? (
-            <LockKeyholeOpen size={21} aria-hidden="true" />
-          ) : (
-            <LockKeyhole size={21} aria-hidden="true" />
-          )
-        ) : state.connected ? (
-          <Wifi size={21} aria-hidden="true" />
-        ) : (
-          <WifiOff size={21} aria-hidden="true" />
-        )}
-      </button>
-      <span
-        id="portable-network-status"
-        className="remote-sr-only"
-        role="status"
-      >
-        {networkStatus}
-      </span>
-    </header>
+    </>
   )
   const toolbar = (
     <div className="portable-toolbar">
@@ -1277,6 +1291,20 @@ function App() {
               </button>
             </div>
           </section>
+        }
+        emptyAlbumAction={
+          !desktop &&
+          !initializationError && (
+            <button
+              type="button"
+              className="remote-primary"
+              disabled={busy || !!download}
+              onClick={(event) => openPage('import', event.currentTarget)}
+            >
+              <Download size={18} />
+              音源を取り込む
+            </button>
+          )
         }
         onNotice={toasts.push}
         renderManagement={(controls) => {

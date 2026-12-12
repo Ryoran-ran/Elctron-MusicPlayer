@@ -4,7 +4,8 @@ import { editAlbum } from './storage/album-edits'
 import { importFile } from './storage/library'
 import { preparePortableCover } from './PortableLibraryDialog'
 import { errorMessage } from '../../src/utils/errors'
-import { coverNames } from '../../shared/import'
+import { audioExtensions, coverNames } from '../../shared/import'
+import type { ZipAudioFile } from './audio-zip'
 
 interface AlbumTarget {
   key: string
@@ -15,12 +16,12 @@ interface AlbumTarget {
 interface ImportGroup {
   key: string
   title: string
-  files: File[]
+  files: (File | ZipAudioFile)[]
   nextNumber: number
   cover?: File
 }
 
-const audioExtensions = /\.(mp3|m4a|wav)$/i
+const zipExtension = /\.zip$/i
 const titleOrder = new Intl.Collator('ja', { numeric: true })
 
 export function PortableAudioImport({
@@ -37,7 +38,8 @@ export function PortableAudioImport({
   onComplete: (message: string) => void
 }) {
   const [groups, setGroups] = useState<ImportGroup[]>([])
-  const [folderSelected, setFolderSelected] = useState(false)
+  const [source, setSource] = useState<'files' | 'folder' | 'zip'>('files')
+  const [readingZip, setReadingZip] = useState(false)
   const [destination, setDestination] = useState<'inbox' | 'album'>('inbox')
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
@@ -45,14 +47,53 @@ export function PortableAudioImport({
   const folderInput = useRef<HTMLInputElement>(null)
   const operation = useRef<AbortController | null>(null)
   const canPickFolder = 'webkitdirectory' in HTMLInputElement.prototype
-  const createAlbum = !album && (folderSelected || destination === 'album')
+  const createAlbum = !album && (source !== 'files' || destination === 'album')
   const total = groups.reduce((sum, group) => sum + group.files.length, 0)
   useEffect(() => () => operation.current?.abort(), [])
 
-  function choose(files: FileList | null, folder: boolean) {
-    if (operation.current || !files?.length) return
+  async function choose(files: File[], folder: boolean) {
+    if (operation.current || !files.length) return
     setError('')
     setProgress('')
+    setDestination('inbox')
+    if (
+      !folder &&
+      !album &&
+      files.some((file) => zipExtension.test(file.name))
+    ) {
+      setGroups([])
+      setSource('zip')
+      if (files.length !== 1) {
+        setError('ZIPは1つずつ選んでください。')
+        return
+      }
+      const [file] = files
+      const controller = new AbortController()
+      operation.current = controller
+      setReadingZip(true)
+      try {
+        const { readAudioZip } = await import('./audio-zip')
+        const audio = await readAudioZip(file, controller.signal)
+        controller.signal.throwIfAborted()
+        setGroups([
+          {
+            key: `device:${crypto.randomUUID()}`,
+            title:
+              file.name.replace(zipExtension, '').trim().slice(0, 200) ||
+              '取り込んだアルバム',
+            files: audio,
+            nextNumber: 1,
+          },
+        ])
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(errorMessage(failure))
+      } finally {
+        operation.current = null
+        setReadingZip(false)
+      }
+      return
+    }
+
     const next = new Map<string, ImportGroup>()
     const covers = new Map<string, File>()
     for (const file of files) {
@@ -84,8 +125,7 @@ export function PortableAudioImport({
       group.files.push(file)
     }
     if (!next.size) setError('MP3・M4A・WAVの音源が見つかりませんでした。')
-    setFolderSelected(folder)
-    setDestination('inbox')
+    setSource(folder ? 'folder' : 'files')
     setGroups(
       [...next].map(([path, group]) => ({ ...group, cover: covers.get(path) })),
     )
@@ -119,8 +159,12 @@ export function PortableAudioImport({
             if (controller.signal.aborted) return
             setProgress(`${processed}/${total}曲 · ${file.name}`)
             try {
+              const audio =
+                file instanceof File
+                  ? file
+                  : await file.extract(controller.signal)
               await importFile(
-                file,
+                audio,
                 album || createAlbum
                   ? {
                       key: group.key,
@@ -188,24 +232,26 @@ export function PortableAudioImport({
       className="portable-batch-import"
       onSubmit={(event) => void submit(event)}
     >
-      <fieldset disabled={disabled}>
+      <fieldset disabled={disabled || readingZip}>
         <div className="portable-import-pickers">
           <button
             type="button"
-            className="remote-primary"
+            className="remote-primary portable-import-files"
             onClick={() => filesInput.current?.click()}
           >
             <FileAudio size={18} aria-hidden="true" />
-            ファイルを選ぶ
+            {album ? '音源を選ぶ' : '音源・ZIPを選ぶ'}
           </button>
           <input
             ref={filesInput}
             type="file"
-            accept=".mp3,.m4a,.wav"
+            accept={
+              album ? '.mp3,.m4a,.wav' : '.mp3,.m4a,.wav,.zip,application/zip'
+            }
             multiple
             hidden
             onChange={(event) => {
-              choose(event.currentTarget.files, false)
+              void choose(Array.from(event.currentTarget.files ?? []), false)
               event.currentTarget.value = ''
             }}
           />
@@ -213,10 +259,11 @@ export function PortableAudioImport({
             <>
               <button
                 type="button"
+                className="portable-import-folder"
                 onClick={() => folderInput.current?.click()}
               >
                 <FolderOpen size={18} aria-hidden="true" />
-                フォルダを選ぶ
+                フォルダごと取り込む
               </button>
               <input
                 type="file"
@@ -227,19 +274,26 @@ export function PortableAudioImport({
                   input?.setAttribute('webkitdirectory', '')
                 }}
                 onChange={(event) => {
-                  choose(event.currentTarget.files, true)
+                  void choose(Array.from(event.currentTarget.files ?? []), true)
                   event.currentTarget.value = ''
                 }}
               />
             </>
           )}
         </div>
-        {total > 0 && (
+        {readingZip && (
           <p className="portable-import-selection" role="status">
-            {total === 1 ? groups[0].files[0].name : `${total}曲を選択中`}
+            ZIPを確認しています…
           </p>
         )}
-        {!album && !folderSelected && total > 0 && (
+        {total > 0 && (
+          <p className="portable-import-selection" role="status">
+            {total === 1 && source !== 'zip'
+              ? groups[0].files[0].name
+              : `${total}曲を選択中`}
+          </p>
+        )}
+        {!album && source === 'files' && total > 0 && (
           <label className="portable-import-destination">
             保存先
             <select

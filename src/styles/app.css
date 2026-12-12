@@ -2633,9 +2633,6 @@ svg {
   justify-content: space-between;
   gap: 16px;
 }
-.playback-settings-footer .editor-actions {
-  margin: 0;
-}
 .timing-field {
   display: block;
   margin: 20px 0;

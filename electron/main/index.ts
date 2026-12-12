@@ -155,7 +155,7 @@ function createWindow(): void {
     remote,
     history,
     remoteCertificate,
-    (viewport) => portablePreview.open(viewport, current),
+    (viewport, mode) => portablePreview.open(viewport, current, mode),
   )
   const captureWindowSize = () => {
     if (!current.isMaximized() && !current.isFullScreen()) {

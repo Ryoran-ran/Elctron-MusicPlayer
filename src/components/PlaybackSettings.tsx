@@ -62,28 +62,24 @@ function TimingField({
 }
 
 export function PlaybackSettingsDialog({
-  startDelay,
-  trackGap,
-  startDelayEnabled,
-  trackGapEnabled,
-  selectOnly,
-  fadeOutEnabled,
-  fadeOutAfter,
   onSave,
   onClose,
+  ...settings
 }: PlaybackSettings & {
   onSave: (settings: PlaybackSettings) => void
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const [initial, setInitial] = useState(String(startDelay))
-  const [gap, setGap] = useState(String(trackGap))
-  const [initialEnabled, setInitialEnabled] = useState(startDelayEnabled)
-  const [gapEnabled, setGapEnabled] = useState(trackGapEnabled)
-  const [selectionMode, setSelectionMode] = useState(selectOnly)
-  const [fadeEnabled, setFadeEnabled] = useState(fadeOutEnabled)
-  const [fadeAfter, setFadeAfter] = useState(String(fadeOutAfter))
+  const [initial, setInitial] = useState(String(settings.startDelay))
+  const [gap, setGap] = useState(String(settings.trackGap))
+  const [initialEnabled, setInitialEnabled] = useState(
+    settings.startDelayEnabled,
+  )
+  const [gapEnabled, setGapEnabled] = useState(settings.trackGapEnabled)
+  const [selectionMode, setSelectionMode] = useState(settings.selectOnly)
+  const [fadeEnabled, setFadeEnabled] = useState(settings.fadeOutEnabled)
+  const [fadeAfter, setFadeAfter] = useState(String(settings.fadeOutAfter))
   useEffect(() => {
     const focus = document.activeElement
     const element = dialog.current
@@ -102,13 +98,13 @@ export function PlaybackSettingsDialog({
       aria-labelledby="timing-title"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        event.currentTarget.querySelector('form')?.requestSubmit()
       }}
     >
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          onSave({
+          const next: PlaybackSettings = {
             startDelay: Number(initial),
             trackGap: Number(gap),
             startDelayEnabled: initialEnabled,
@@ -116,7 +112,15 @@ export function PlaybackSettingsDialog({
             selectOnly: selectionMode,
             fadeOutEnabled: fadeEnabled,
             fadeOutAfter: Number(fadeAfter),
-          })
+          }
+          if (
+            Object.entries(next).some(
+              ([key, value]) =>
+                value !== settings[key as keyof PlaybackSettings],
+            )
+          ) {
+            onSave(next)
+          }
           onClose()
         }}
       >
@@ -125,10 +129,9 @@ export function PlaybackSettingsDialog({
             再生設定
           </h2>
           <button
-            type="button"
+            type="submit"
             className="icon-button"
             aria-label="再生設定を閉じる"
-            onClick={onClose}
           >
             <X size={20} />
           </button>
@@ -223,7 +226,7 @@ export function PlaybackSettingsDialog({
           />
         </div>
         <p className="playback-settings-note">
-          開始・曲間は0秒で即時再生。オフでも秒数は保持します。
+          閉じると変更が保存されます。開始・曲間は0秒で即時再生。オフでも秒数は保持します。
         </p>
         <div className="playback-settings-footer">
           <button
@@ -236,18 +239,9 @@ export function PlaybackSettingsDialog({
           >
             <RotateCcw size={15} /> 待ち時間を0秒に戻す
           </button>
-          <div className="editor-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={onClose}
-            >
-              キャンセル
-            </button>
-            <button type="submit" className="button primary">
-              保存する
-            </button>
-          </div>
+          <button type="submit" className="button primary">
+            閉じる
+          </button>
         </div>
       </form>
     </dialog>

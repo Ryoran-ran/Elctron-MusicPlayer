@@ -8,7 +8,11 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { PREVIEW_VIEWPORTS, type PreviewViewport } from '../../shared/preview'
+import {
+  PREVIEW_VIEWPORTS,
+  type PreviewMode,
+  type PreviewViewport,
+} from '../../shared/preview'
 import { errorMessage } from '../utils/errors'
 import '../styles/settings.css'
 
@@ -37,7 +41,8 @@ export function SettingsPanel({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [viewport, setViewport] = useState<PreviewViewport>('phone')
-  const [working, setWorking] = useState(false)
+  const [openingPreview, setOpeningPreview] = useState<PreviewMode | null>(null)
+  const working = openingPreview !== null
   const [savingDisplay, setSavingDisplay] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [displayError, setDisplayError] = useState<string | null>(null)
@@ -50,16 +55,16 @@ export function SettingsPanel({
       if (focus instanceof HTMLElement && focus.isConnected) focus.focus()
     }
   }, [])
-  async function openPreview() {
+  async function openPreview(mode: PreviewMode) {
     if (working) return
-    setWorking(true)
+    setOpeningPreview(mode)
     setPreviewError(null)
     try {
-      await window.libraryApi.openPortablePreview(viewport)
+      await window.libraryApi.openPortablePreview(viewport, mode)
     } catch (error) {
       setPreviewError(errorMessage(error))
     } finally {
-      setWorking(false)
+      setOpeningPreview(null)
     }
   }
   async function saveDisplay(save: () => Promise<void>) {
@@ -211,14 +216,27 @@ export function SettingsPanel({
                 type="button"
                 className="button primary"
                 disabled={working}
-                onClick={() => void openPreview()}
+                onClick={() => void openPreview('standard')}
               >
                 <ExternalLink size={16} aria-hidden="true" />
-                {working ? '開いています…' : 'テスト画面を開く'}
+                {openingPreview === 'standard'
+                  ? '開いています…'
+                  : 'テスト画面を開く'}
+              </button>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={working}
+                onClick={() => void openPreview('empty')}
+              >
+                <ExternalLink size={16} aria-hidden="true" />
+                {openingPreview === 'empty'
+                  ? '開いています…'
+                  : '空のテスト画面を開く'}
               </button>
             </div>
             <p>
-              保存曲・端末登録はテスト専用です。起動中の画面は選んだサイズに変わります。
+              空のテスト画面では、曲を取り込む前の状態を確認できます。閉じると、その画面で取り込んだ曲や設定は消去されます。
             </p>
             {previewError && (
               <p className="notice error" role="alert">
