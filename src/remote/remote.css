@@ -1293,18 +1293,14 @@ input[type='range'] {
   border-top: 1px solid var(--line);
   background: white;
 }
-.remote-settings footer > button {
+.remote-settings-reset {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 11px;
   padding: 8px;
 }
-.remote-settings footer > div {
-  display: flex;
-  gap: 8px;
-}
-.remote-settings footer button {
+.remote-settings footer .remote-primary {
   font-size: 13px;
 }
 @media (min-width: 900px) and (max-height: 800px) {
@@ -1673,16 +1669,13 @@ input[type='range'] {
     padding: 12px 16px;
     flex-wrap: wrap;
   }
-  .remote-settings footer > button {
+  .remote-settings-reset {
     border: 0;
     background: transparent;
     min-height: 30px;
   }
-  .remote-settings footer > div {
+  .remote-settings footer .remote-primary {
     width: 100%;
-  }
-  .remote-settings footer > div > button {
-    flex: 1;
   }
 }
 @media (max-width: 360px) {

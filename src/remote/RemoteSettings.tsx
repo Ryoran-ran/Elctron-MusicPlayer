@@ -39,6 +39,7 @@ export function RemoteSettingsDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const original = useRef({ settings, leadInEnabled })
   const [draft, setDraft] = useState(settings)
   const [leadIn, setLeadIn] = useState(leadInEnabled)
   const [initial, setInitial] = useState(String(settings.startDelay))
@@ -62,7 +63,9 @@ export function RemoteSettingsDialog({
       aria-labelledby="remote-settings-title"
       onCancel={(event) => {
         event.preventDefault()
-        if (!busy) onClose()
+        if (busy) return
+        if (disabled) onClose()
+        else event.currentTarget.querySelector('form')?.requestSubmit()
       }}
     >
       <form
@@ -77,6 +80,17 @@ export function RemoteSettingsDialog({
           })
           if (!parsed.success) {
             setError('秒数は範囲内の整数で入力してください。')
+            return
+          }
+          if (
+            leadIn === original.current.leadInEnabled &&
+            Object.entries(parsed.data).every(
+              ([key, value]) =>
+                value ===
+                original.current.settings[key as keyof RemoteSettings],
+            )
+          ) {
+            onClose()
             return
           }
           setError(null)
@@ -97,11 +111,11 @@ export function RemoteSettingsDialog({
             </h2>
           </div>
           <button
-            type="button"
+            type={disabled ? 'button' : 'submit'}
             className="remote-icon"
             disabled={busy}
             aria-label="再生設定を閉じる"
-            onClick={onClose}
+            onClick={disabled ? onClose : undefined}
           >
             <X size={21} />
           </button>
@@ -273,12 +287,14 @@ export function RemoteSettingsDialog({
           </div>
           <p className="remote-settings-note">
             {local ? 'この端末だけの設定です。' : 'PCと共通の設定です。'}
+            閉じると変更が保存されます。
             タイマーはオフでも秒数を保持し、変更は次の開始から反映します。
           </p>
         </div>
         <footer>
           <button
             type="button"
+            className="remote-settings-reset"
             disabled={disabled || busy}
             onClick={() => {
               setInitial('0')
@@ -288,18 +304,14 @@ export function RemoteSettingsDialog({
             <RotateCcw size={16} />
             <span>待ち時間をリセット</span>
           </button>
-          <div>
-            <button type="button" disabled={busy} onClick={onClose}>
-              キャンセル
-            </button>
-            <button
-              type="submit"
-              className="remote-primary"
-              disabled={disabled || busy}
-            >
-              {busy ? '保存中…' : '保存する'}
-            </button>
-          </div>
+          <button
+            type={disabled ? 'button' : 'submit'}
+            className="remote-primary"
+            disabled={busy}
+            onClick={disabled ? onClose : undefined}
+          >
+            {busy ? '保存中…' : '閉じる'}
+          </button>
         </footer>
       </form>
     </dialog>

@@ -1510,7 +1510,7 @@ test('Portable checks for updates when reopened and shows an update action at th
     )
     await expect(update).toBeInViewport({ ratio: 1 })
     expect(
-      await notice.evaluate((element) => element.offsetWidth),
+      await notice.evaluate((element) => element.getBoundingClientRect().width),
     ).toBeLessThan(400)
     await page.screenshot({
       path: test.info().outputPath('desktop-update-notice.png'),
@@ -3012,7 +3012,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     await selectOnly().check()
     await protectTrackStart().uncheck()
     await settings
-      .getByRole('button', { name: '保存する', exact: true })
+      .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
     // Explicitly enabled select-only stops current playback and waits for ▶.
     await page
@@ -3123,9 +3123,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     await expect(protectTrackStart()).not.toBeChecked()
     await selectOnly().uncheck()
     await protectTrackStart().check()
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await page.keyboard.press('Escape')
     await expect(settings).not.toBeVisible()
     await page.reload()
     expect(await paused(page)).toBe(true)
@@ -3971,12 +3969,19 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(
       settings.getByRole('switch', { name: '曲の頭切れを防ぐ', exact: true }),
     ).toHaveCount(0)
-    await settings
-      .getByRole('spinbutton', { name: 'フェードアウトまでの再生時間（秒）' })
-      .fill('180')
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    const fadeAfter = settings.getByRole('spinbutton', {
+      name: 'フェードアウトまでの再生時間（秒）',
+    })
+    const closeSettings = settings.getByRole('button', {
+      name: '再生設定を閉じる',
+      exact: true,
+    })
+    await fadeAfter.fill('0')
+    await closeSettings.click()
+    await expect(settings).toBeVisible()
+    await fadeAfter.fill('180')
+    await closeSettings.click()
+    await expect(settings).toHaveCount(0)
     await expect
       .poll(() =>
         pc.evaluate(
@@ -4135,7 +4140,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .getByRole('spinbutton', { name: 'フェードアウトまでの再生時間（秒）' })
       .fill('240')
     await localPreferences
-      .getByRole('button', { name: '保存する', exact: true })
+      .getByRole('button', { name: '閉じる', exact: true })
       .click()
     expect(
       await pc.evaluate(
@@ -6416,20 +6421,21 @@ test('the Portable countdown has distinct mini-player actions and extends past t
     })
     await expect.poll(async () => (await counts(page)).tracks).toBe(1)
     await closeMenu(page)
+    await page.setViewportSize({ width: 320, height: 900 })
     const settings = await localSettings(page)
+    await expect(
+      settings.getByRole('button', { name: 'キャンセル', exact: true }),
+    ).toHaveCount(0)
     await settings
       .getByRole('switch', { name: '開始タイマー', exact: true })
       .check()
     await settings
       .getByRole('spinbutton', { name: '再生開始までの待ち時間（秒）' })
       .fill('20')
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await page
       .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
       .click()
-    await page.setViewportSize({ width: 320, height: 900 })
     await trackTitle(page, 'Countdown').click()
     const mini = page.locator('.remote-compact-player')
     const timer = mini.getByRole('timer', { name: '再生開始までの待ち時間' })
@@ -6551,7 +6557,7 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await settings
       .getByRole('spinbutton', { name: '再生開始までの待ち時間（秒）' })
       .fill('20')
-    await settings.getByRole('button', { name: '保存する' }).click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await page.setViewportSize({ width: 1100, height: 720 })
     await page.emulateMedia({ colorScheme: 'light' })
     const footer = page.getByRole('contentinfo', { name: '再生操作' })
@@ -6570,7 +6576,7 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await settings
       .getByRole('combobox', { name: '再生モード' })
       .selectOption('single')
-    await settings.getByRole('button', { name: '保存する' }).click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await expect(footerMode).toHaveValue('single')
     const trigger = footer.getByRole('button', { name: '再生詳細を開く' })
     const panel = page.getByRole('dialog', { name: '曲の情報' })
@@ -6962,9 +6968,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('switch', { name: '曲名のクリックは選択だけ', exact: true })
       .check()
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await first.click()
     await expect(next).toHaveText('この曲で停止')
     expect(await paused(page)).toBe(true)
@@ -6984,9 +6988,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('spinbutton', { name: '曲間の待ち時間（秒）' })
       .fill('1')
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await expect(next).toHaveText('次に再生：02 Second')
     await closePlayer(page)
     const desktopLayout = () =>
@@ -7079,9 +7081,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('combobox', { name: '再生モード' })
       .selectOption('repeat-track')
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await selectAndStartInPanel('01 First')
     await expect(next).toHaveText('次に再生：01 First')
     await finishAudio(page)
@@ -7098,9 +7098,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('combobox', { name: '再生モード' })
       .selectOption('continuous')
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     // A reserved final track wins over continuous playback and then stops.
     await page
       .getByRole('button', { name: '03 Finalの操作', exact: true })
@@ -7122,9 +7120,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('combobox', { name: '再生モード' })
       .selectOption('repeat-album')
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await selectAndStartInPanel('03 Final')
     await expect(next).toHaveText('次に再生：01 First')
     await finishAudio(page)
@@ -7137,9 +7133,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('spinbutton', { name: 'フェードアウトまでの再生時間（秒）' })
       .fill('2')
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await selectAndStartInPanel('01 First')
     await expect(info).toContainText('フェードまで')
     await panelButton('一時停止').click()
@@ -7164,9 +7158,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('switch', { name: '曲名のクリックは選択だけ' })
       .uncheck()
-    await settings
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await expect(info).not.toContainText('フェードまで')
     await page
       .getByRole('button', { name: '02 Second 端末から取り込み', exact: true })

@@ -106,7 +106,7 @@ async function timing(page: Page, initial: number, gap: number) {
   await dialog
     .getByRole('spinbutton', { name: '曲間の待ち時間（秒）', exact: true })
     .fill(String(gap))
-  await dialog.getByRole('button', { name: '保存する', exact: true }).click()
+  await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
 function countdown(page: Page) {
@@ -168,10 +168,16 @@ test('initial timer counts down before playing, supports immediate start, stop a
     await expect(
       dialog.getByRole('heading', { name: '再生設定' }),
     ).toBeFocused()
+    const gapInput = dialog.getByRole('spinbutton', {
+      name: '曲間の待ち時間（秒）',
+      exact: true,
+    })
+    await gapInput.fill('3')
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     await expect(playbackShortcut).toBeFocused()
     await playbackShortcut.click()
+    await expect(gapInput).toHaveValue('3')
     for (const viewport of [
       { width: 1280, height: 860 },
       { width: 920, height: 640 },
@@ -228,22 +234,22 @@ test('initial timer counts down before playing, supports immediate start, stop a
       name: '再生開始までの待ち時間（秒）',
       exact: true,
     })
+    const close = dialog.getByRole('button', {
+      name: '再生設定を閉じる',
+      exact: true,
+    })
     for (const invalid of ['', '-1', '121', '1.5']) {
       await input.fill(invalid)
-      await dialog
-        .getByRole('button', { name: '保存する', exact: true })
-        .click()
+      await close.click()
       await expect(dialog).toBeVisible()
     }
     await input.fill('2')
-    await dialog
-      .getByRole('spinbutton', { name: '曲間の待ち時間（秒）', exact: true })
-      .fill('1')
+    await gapInput.fill('1')
     await page.screenshot({
       path: 'test-results/playback-timing-settings.png',
       fullPage: true,
     })
-    await dialog.getByRole('button', { name: '保存する', exact: true }).click()
+    await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     await expect(playbackShortcut).toBeFocused()
     await settings.getByRole('button', { name: '設定を閉じる' }).click()
@@ -271,9 +277,10 @@ test('initial timer counts down before playing, supports immediate start, stop a
     await footerSettings.click()
     await expect(dialog).toBeVisible()
     await expect(input).toHaveValue('2')
-    await dialog
-      .getByRole('button', { name: 'キャンセル', exact: true })
-      .click()
+    await expect(
+      dialog.getByRole('button', { name: 'キャンセル', exact: true }),
+    ).toHaveCount(0)
+    await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
     await expect(footerSettings).toBeFocused()
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
     const footerHeight = (await footer.boundingBox())!.height
@@ -382,9 +389,7 @@ test('initial timer counts down before playing, supports immediate start, stop a
     await restored
       .getByRole('button', { name: '待ち時間を0秒に戻す', exact: true })
       .click()
-    await restored
-      .getByRole('button', { name: '保存する', exact: true })
-      .click()
+    await restored.getByRole('button', { name: '閉じる', exact: true }).click()
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
     await page
       .getByRole('button', { name: '01 Firstを再生', exact: true })
@@ -588,9 +593,7 @@ test('independent timer switches retain seconds and persist, and countdowns neve
       await dialog
         .getByRole('switch', { name: '曲間タイマー', exact: true })
         .setChecked(gap)
-      await dialog
-        .getByRole('button', { name: '保存する', exact: true })
-        .click()
+      await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
     }
     const geometry = () =>
       page.evaluate(() =>
@@ -643,9 +646,7 @@ test('independent timer switches retain seconds and persist, and countdowns neve
       path: 'test-results/timing-switches.png',
       fullPage: true,
     })
-    await dialog
-      .getByRole('button', { name: 'キャンセル', exact: true })
-      .click()
+    await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
     await expect
       .poll(
         async () =>
@@ -825,7 +826,7 @@ async function selectionMode(page: Page, enabled: boolean) {
   await dialog
     .getByRole('switch', { name: '曲名のクリックは選択だけ', exact: true })
     .setChecked(enabled)
-  await dialog.getByRole('button', { name: '保存する', exact: true }).click()
+  await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
 
@@ -846,7 +847,7 @@ test('select-only album titles stop the current track, cancel old timers and res
     })
     await page
       .getByRole('dialog', { name: '再生設定', exact: true })
-      .getByRole('button', { name: 'キャンセル', exact: true })
+      .getByRole('button', { name: '閉じる', exact: true })
       .click()
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
     await page
@@ -1265,9 +1266,7 @@ test('Space and Shift+Space preserve typing, IME, other modifiers, settings, men
       .focus()
     await page.keyboard.press('Space')
     expect(await paused(page)).toBe(false)
-    await settings
-      .getByRole('button', { name: 'キャンセル', exact: true })
-      .click()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
     await page
       .getByRole('button', { name: '02 Secondのその他の操作', exact: true })
       .focus()
@@ -1415,7 +1414,7 @@ async function fadeSetting(page: Page, enabled: boolean, seconds: number) {
       exact: true,
     })
     .fill(String(seconds))
-  await dialog.getByRole('button', { name: '保存する', exact: true }).click()
+  await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
 async function effectiveVolume(page: Page) {
@@ -1443,7 +1442,7 @@ for (const mode of ['single', 'continuous', 'repeat-track', 'repeat-album']) {
             .getByRole('switch', { name: '曲名のクリックは選択だけ' })
             .check()
           await dialog
-            .getByRole('button', { name: '保存する', exact: true })
+            .getByRole('button', { name: '閉じる', exact: true })
             .click()
         }
         await page
