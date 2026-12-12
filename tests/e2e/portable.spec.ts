@@ -5333,8 +5333,9 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
     expect(await paused(page)).toBe(true)
     await expect(page.locator('.remote-albums > button')).toHaveCount(0)
+    await expect(page.getByText('まだ曲がありません。')).toBeVisible()
     await expect(
-      page.getByText(/保存済みの曲があるアルバムが見つかりません/),
+      page.getByRole('main').getByRole('button', { name: '音源を取り込む' }),
     ).toBeVisible()
   } finally {
     finishPending()
