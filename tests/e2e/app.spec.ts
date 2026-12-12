@@ -118,6 +118,104 @@ test('the album return bar stays above the scrollable track list', async () => {
   }
 })
 
+test('album overflow round trips a CSV and previews changes before updating', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-album-csv-'))
+  const source = path.join(workspace, 'source')
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${path.join(workspace, 'profile')}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await chooseImport(app, page, [path.join(source, '01 Waltz Practice')])
+    await page
+      .getByRole('button', { name: '01 Waltz Practice', exact: true })
+      .click()
+    const overflow = page.getByRole('button', {
+      name: '01 Waltz Practiceのアルバム操作',
+    })
+    const file = path.join(workspace, 'album.csv')
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, file)
+    await overflow.click()
+    await page.getByRole('menuitem', { name: '曲情報をCSVで書き出す' }).click()
+    await expect(page.getByText('曲情報をCSVで書き出しました。')).toBeVisible()
+    const csv = await readFile(file, 'utf8')
+    const changed = csv
+      .replace(
+        '"01 Original tone","","1","","","",""',
+        '"練習曲","","2","118.5","マンボ","デモ",""',
+      )
+      .replace(
+        '"02 Short tone","","2","","","",""',
+        '"02 Short tone","","1","","ワルツ","",""',
+      )
+    await overflow.click()
+    await page.getByRole('menuitem', { name: 'CSVから一括更新' }).click()
+    const editor = page.getByRole('dialog', { name: 'CSVから一括更新' })
+    const upload = editor.getByLabel('CSVファイル')
+    const save = editor.getByRole('button', { name: '一括更新する' })
+    await upload.setInputFiles({
+      name: 'album.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(changed.replace('ワルツ', 'ワツル')),
+    })
+    await expect(editor.getByRole('alert')).toContainText('ワツル')
+    await expect(save).toBeDisabled()
+    await upload.setInputFiles({
+      name: 'album.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(changed),
+    })
+    await expect(editor.getByRole('status')).toHaveText('2曲を更新')
+    expect(
+      await page.evaluate(
+        async () =>
+          (await window.libraryApi.initialize()).library!.albums[0].tracks[0]
+            .title,
+      ),
+    ).toBe('01 Original tone')
+    await page.evaluate(async () => {
+      const first = (await window.libraryApi.initialize()).library!.albums[0]
+        .tracks[0]
+      await window.libraryApi.updateTrack(first.id, {
+        title: first.title,
+        artist: first.artist,
+        trackNumber: first.trackNumber,
+        memo: '確認中に編集',
+      })
+    })
+    await save.click()
+    await expect(editor.getByRole('alert')).toContainText(
+      '確認後に曲の情報が変わりました',
+    )
+    await upload.setInputFiles({
+      name: 'album.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(changed),
+    })
+    await expect(editor.getByRole('status')).toHaveText('2曲を更新')
+    await save.click()
+    await expect(editor).toHaveCount(0)
+    const rows = page.locator('.track-table tbody tr .track-tag-name')
+    await expect(rows).toHaveText(['02 Short tone', '練習曲'])
+    const tracks = await page.evaluate(
+      async () =>
+        (await window.libraryApi.initialize()).library!.albums[0].tracks,
+    )
+    expect(tracks.map(({ bpm, tags }) => ({ bpm, tags }))).toEqual([
+      { bpm: null, tags: ['ワルツ'] },
+      { bpm: 118.5, tags: ['デモ', 'マンボ'] },
+    ])
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('Electron album search combines dance styles and scopes album playback', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-album-search-'))
   const source = path.join(workspace, 'source')

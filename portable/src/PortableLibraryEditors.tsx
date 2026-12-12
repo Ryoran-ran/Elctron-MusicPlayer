@@ -21,9 +21,16 @@ import {
 import { editAlbum } from './storage/album-edits'
 import { editTracks } from './storage/library'
 import { errorMessage } from '../../src/utils/errors'
+import { AlbumTrackCsvDialog } from '../../src/components/AlbumTrackCsvDialog'
+import {
+  applyDeviceAlbumTrackCsv,
+  previewDeviceAlbumTrackCsv,
+} from './storage/album-track-csv'
 
 export type LibraryEditor = { albumId: number } & (
-  | { kind: 'album' | 'cover' | 'adjust' | 'add' | 'deleted' | 'reorder' }
+  | {
+      kind: 'album' | 'cover' | 'adjust' | 'add' | 'deleted' | 'reorder' | 'csv'
+    }
   | { kind: 'track' | 'delete'; trackId: number }
 )
 
@@ -71,6 +78,18 @@ export function PortableLibraryEditors({
     return stored.key
   }
   switch (editor.kind) {
+    case 'csv':
+      return (
+        <AlbumTrackCsvDialog
+          title={album.title}
+          onPreview={(csv) => previewDeviceAlbumTrackCsv(key, csv)}
+          onApply={async (_csv, { changes }) => {
+            await run(() => applyDeviceAlbumTrackCsv(key, changes))
+            onComplete(`${changes.length}曲の情報を更新しました。`)
+          }}
+          onClose={onClose}
+        />
+      )
     case 'album':
       return (
         <AlbumEditor

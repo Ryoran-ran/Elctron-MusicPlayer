@@ -49,6 +49,10 @@ import {
   trackTagHeading,
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
+import {
+  planAlbumTrackCsv,
+  writeAlbumTrackCsv,
+} from '../shared/album-track-csv'
 import { coverUrl, mediaUrl } from '../shared/types'
 import { resolvePlaylist } from '../shared/playlists'
 import {
@@ -1177,6 +1181,65 @@ test('tag-priority headings show recognized dance styles and keep custom tags ou
     'ルンバ ・ ジルバ ・ スクエアルンバ',
   )
   assert.equal(trackTagHeading(['タンゴ'], false), '')
+})
+
+test('album CSV round trips spreadsheet text and matches shuffled rows by ID', () => {
+  const tracks = [
+    {
+      key: '曲-1',
+      details: {
+        title: '=1+2',
+        artist: 'A, B',
+        trackNumber: 1,
+        memo: '「練習」\n"メモ"',
+        bpm: 98.5,
+        tags: ['Waltz', '練習'],
+      },
+    },
+    {
+      key: '曲-2',
+      details: {
+        title: "'Recorded",
+        artist: '',
+        trackNumber: 2,
+        memo: '',
+        bpm: null,
+        tags: [],
+      },
+    },
+  ]
+  const exported = writeAlbumTrackCsv(tracks)
+  assert.match(exported, /"'=1\+2"/u)
+  assert.ok(exported.startsWith('\uFEFF'))
+  assert.deepEqual(planAlbumTrackCsv(exported, tracks), [])
+  const updated = writeAlbumTrackCsv([
+    { ...tracks[1], details: { ...tracks[1].details, title: 'Change' } },
+    {
+      ...tracks[0],
+      details: { ...tracks[0].details, tags: ['Mambo'], bpm: null },
+    },
+  ])
+  const changes = planAlbumTrackCsv(updated, tracks)
+  assert.deepEqual(
+    changes.map(({ key, fields }) => [key, fields.map(({ label }) => label)]),
+    [
+      ['曲-2', ['曲名']],
+      ['曲-1', ['BPM', 'ダンス種目', 'その他のタグ']],
+    ],
+  )
+  assert.deepEqual(changes[1].after.tags, ['マンボ'])
+  assert.throws(
+    () => planAlbumTrackCsv(updated.replace('曲-1', '別の曲'), tracks),
+    /3行目.*曲ID/u,
+  )
+  assert.throws(
+    () => planAlbumTrackCsv(updated.replace('曲-1', '曲-2'), tracks),
+    /3行目.*複数/u,
+  )
+  assert.throws(
+    () => planAlbumTrackCsv(updated.replace('マンボ', 'マボ'), tracks),
+    /3行目.*ダンス種目/u,
+  )
 })
 
 test('settings persist with serialized atomic writes', async () => {

@@ -1732,6 +1732,82 @@ test('Portable lets the same file picker save several songs to either destinatio
   }
 })
 
+test('Portable album overflow exports and updates a device album through CSV', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-album-csv-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    const second = silence()
+    second[200] = 1
+    await importAudioFiles(page, [
+      { name: 'First.wav', mimeType: 'audio/wav', buffer: silence() },
+      { name: 'Second.wav', mimeType: 'audio/wav', buffer: second },
+    ])
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: '端末から取り込み 2曲', exact: true })
+      .click()
+    const exported = path.join(root, 'album.csv')
+    await app.evaluate(({ session }, file) => {
+      session
+        .fromPartition('persist:portable-proof')
+        .once('will-download', (_event, item) => item.setSavePath(file))
+    }, exported)
+    await (
+      await albumMenu(page, '端末から取り込み')
+    )
+      .getByRole('button', { name: '曲情報をCSVで書き出す' })
+      .click()
+    await expect
+      .poll(async () =>
+        (await readFile(exported, 'utf8').catch(() => '')).includes('"Second"'),
+      )
+      .toBe(true)
+    const csv = await readFile(exported, 'utf8')
+    const changed = csv.replace(
+      '"First","","0","","","",""',
+      '"練習曲","","0","132","ジルバ","デモ",""',
+    )
+    await (
+      await albumMenu(page, '端末から取り込み')
+    )
+      .getByRole('button', { name: 'CSVから一括更新' })
+      .click()
+    const editor = page.getByRole('dialog', { name: 'CSVから一括更新' })
+    await editor
+      .getByLabel('CSVファイル')
+      .setInputFiles({
+        name: 'album.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from(changed),
+      })
+    await expect(editor.getByRole('status')).toHaveText('1曲を更新')
+    await expect(trackTitle(page, '練習曲')).toHaveCount(0)
+    await editor.getByRole('button', { name: '一括更新する' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(trackTitle(page, '練習曲')).toBeVisible()
+    await page.reload()
+    await expect(trackTitle(page, '練習曲')).toBeVisible()
+    await (
+      await trackMenu(page, '練習曲')
+    )
+      .getByRole('button', { name: '曲の情報を編集' })
+      .click()
+    const trackEditor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await expect(
+      trackEditor.getByRole('spinbutton', { name: 'BPM' }),
+    ).toHaveValue('132')
+    await expect(
+      trackEditor.getByRole('button', { name: 'ジルバ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable imports folders and manages directly imported albums offline', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-edit-album-'))
   const host = await server()

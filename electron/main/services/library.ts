@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { realpath, stat, mkdir, writeFile, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -52,6 +52,10 @@ import type {
   PlaylistQueueMode,
 } from '../../../shared/playlists'
 import type { AlbumGroupDetails } from '../../../shared/groups'
+import {
+  planAlbumTrackCsv,
+  writeAlbumTrackCsv,
+} from '../../../shared/album-track-csv'
 
 const pendingPurgeWarning =
   '音源の完全削除処理が保留中です。保存先へのアクセスを確認し、再読み込みしてください。'
@@ -335,6 +339,60 @@ export class LibraryService {
       this.requireRepository().updateTrack(
         idSchema.parse(id),
         trackDetailsSchema.parse(details),
+      )
+      return this.snapshot()
+    })
+  }
+
+  private albumTrackCsvRows(id: number) {
+    const album = this.requireRepository()
+      .list()
+      .find((item) => item.id === id)
+    if (!album) throw new Error('アルバムが見つかりません。')
+    const rows = album.tracks.map(
+      ({ id, filePath, title, artist, trackNumber, bpm, memo, tags }) => ({
+        id,
+        key: `曲-${createHash('sha256')
+          .update(JSON.stringify([this.root, album.id, id, filePath]))
+          .digest('hex')}`,
+        details: { title, artist, trackNumber, bpm, memo, tags },
+      }),
+    )
+    return { title: album.title, rows }
+  }
+
+  exportAlbumTrackCsv(id: number) {
+    const { title, rows } = this.albumTrackCsvRows(id)
+    return { title, csv: writeAlbumTrackCsv(rows) }
+  }
+
+  private planAlbumTrackUpdate(id: number, csv: string) {
+    const { rows } = this.albumTrackCsvRows(id)
+    const changes = planAlbumTrackCsv(csv, rows)
+    const revision = createHash('sha256')
+      .update(JSON.stringify([this.token, changes]))
+      .digest('hex')
+    return { rows, changes, revision }
+  }
+
+  previewAlbumTrackCsv(id: number, csv: string) {
+    const { changes, revision } = this.planAlbumTrackUpdate(id, csv)
+    return { changes, revision }
+  }
+
+  applyAlbumTrackCsv(id: number, csv: string, expectedRevision: string) {
+    return this.exclusive(async () => {
+      const { rows, changes, revision } = this.planAlbumTrackUpdate(id, csv)
+      if (revision !== expectedRevision)
+        throw new Error(
+          '確認後に曲の情報が変わりました。CSVを読み直してください。',
+        )
+      const ids = new Map(rows.map((row) => [row.key, row.id]))
+      this.requireRepository().updateTracks(
+        changes.map(({ key, after }) => ({
+          id: ids.get(key)!,
+          details: after,
+        })),
       )
       return this.snapshot()
     })

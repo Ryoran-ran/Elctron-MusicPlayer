@@ -23,6 +23,11 @@ import {
 } from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
 import {
+  ALBUM_CSV_EXPORT,
+  ALBUM_CSV_IMPORT,
+} from '../../shared/album-track-csv'
+import { downloadAlbumTrackCsv } from './storage/album-track-csv'
+import {
   deleteTracks,
   forgetPair,
   getSetting,
@@ -45,6 +50,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Download,
+  Upload,
   CloudDownload,
   Settings2,
   ScanQrCode,
@@ -338,7 +344,10 @@ function App() {
     if (!selected) return
     const disabled = busy || !!download
     const open =
-      (kind: 'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted') =>
+      (
+        kind:
+          'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted' | 'csv',
+      ) =>
       () =>
         setLibraryEditor({ kind, albumId })
     return [
@@ -347,6 +356,27 @@ function App() {
         icon: <Pencil size={18} />,
         action: open('album'),
         disabled,
+      },
+      {
+        label: ALBUM_CSV_EXPORT,
+        icon: <Download size={18} />,
+        disabled: disabled || !selected.album.tracks.length,
+        action: () => {
+          const tracks = selected.album.tracks.map((track) =>
+            client.deviceTrack(track.id),
+          )
+          if (!tracks.every((track) => track !== undefined)) {
+            reportError('端末で取り込んだ曲が見つかりません。')
+            return
+          }
+          downloadAlbumTrackCsv(selected.album.title, tracks)
+        },
+      },
+      {
+        label: ALBUM_CSV_IMPORT,
+        icon: <Upload size={18} />,
+        disabled: disabled || !selected.album.tracks.length,
+        action: open('csv'),
       },
       {
         label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',

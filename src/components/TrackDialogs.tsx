@@ -13,7 +13,7 @@ import { errorMessage } from '../utils/errors'
 import { createTagDraft, TagInput, tagDraftValues } from './Tags'
 import { EditorSaveFooter } from './EditorSaveFooter'
 
-function TrackDialog({
+export function TrackDialog({
   title,
   busy,
   onClose,
