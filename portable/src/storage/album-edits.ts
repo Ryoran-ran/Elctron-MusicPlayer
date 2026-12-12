@@ -1,8 +1,6 @@
 import type { AlbumDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
-import { openLibrary } from './library'
-
-const prefix = 'album-edit:'
+import { ALBUM_EDIT_PREFIX, openLibrary } from './library'
 
 export interface AlbumEdit {
   title?: string
@@ -15,7 +13,10 @@ export interface AlbumEdit {
 export async function listAlbumEdits() {
   const db = await openLibrary()
   const store = db.transaction('settings').objectStore('settings')
-  const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`)
+  const range = IDBKeyRange.bound(
+    ALBUM_EDIT_PREFIX,
+    `${ALBUM_EDIT_PREFIX}\uffff`,
+  )
   const records = await new Promise<{ key: string; value: AlbumEdit }[]>(
     (resolve, reject) => {
       const request = store.getAll(range)
@@ -24,7 +25,10 @@ export async function listAlbumEdits() {
     },
   )
   return new Map(
-    records.map(({ key, value }) => [key.slice(prefix.length), value]),
+    records.map(({ key, value }) => [
+      key.slice(ALBUM_EDIT_PREFIX.length),
+      value,
+    ]),
   )
 }
 
@@ -35,7 +39,7 @@ export async function editAlbum(
   const db = await openLibrary()
   const tx = db.transaction('settings', 'readwrite')
   const store = tx.objectStore('settings')
-  const key = prefix + album
+  const key = ALBUM_EDIT_PREFIX + album
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onabort = () =>

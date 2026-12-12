@@ -1,6 +1,6 @@
 # Mac版の配布と更新
 
-現在のソースのバージョンはPC版 **0.2.1**／Portable版 **0.0.21**（初回テスト配布は **0.1.0**）。変更内容は[更新履歴](../CHANGELOG.md)を参照してください。
+現在のソースのバージョンはPC版 **0.2.1**／Portable版 **0.0.22**（初回テスト配布は **0.1.0**）。変更内容は[更新履歴](../CHANGELOG.md)を参照してください。
 
 ## 利用者の更新操作
 
@@ -33,10 +33,18 @@ npm run test:packaged
 
 ネイティブ依存があるため、別CPU向けに`--x64`を付けるだけのクロスビルドは配布に使わず、それぞれのCPUのMacまたはCIで作成します。
 
+## バージョンアップのルール
+
+PC版とPortable版は、変更がある製品のバージョンだけを上げます。
+
+- **PC版だけに変更がある場合**は、ルートの `package.json` と `package-lock.json` のバージョンを更新します。
+- **Portable版だけに変更がある場合**は、`portable/package.json` のバージョンを更新し、PC版のバージョンは据え置きます。PC版に同梱するPortable版の変更にも、このルールを適用します。
+- **両方に変更がある場合**は、それぞれのバージョンを更新します。
+
 ## 次のバージョンを作る
 
-1. `npm version patch --no-git-tag-version`でバグ修正の版を上げます（例: 0.1.0 → 0.1.1）。機能追加なら`minor`を使います（例: 0.1.0 → 0.2.0）。`package.json`とロックファイルを同時に更新します。
-2. `CHANGELOG.md`へ `## 0.1.1` のような見出しと、その版の変更内容を追加します。
+1. PC版の修正では `npm version patch --no-git-tag-version` を実行します（例: 0.1.0 → 0.1.1）。機能追加なら `minor` を使います（例: 0.1.0 → 0.2.0）。Portable版の修正では `npm --prefix portable version patch --no-git-tag-version` を実行します。
+2. `CHANGELOG.md` に、その版の見出しと変更内容を追記します。Portable版だけの更新は `## Portable 0.0.22` のように記載します。
 3. `npm run release:check`、`npm run lint`、`npm test`、`npm run test:e2e`を実行します。
 4. バージョン変更を含むPRを`main`へマージします。`main`への直接pushでも同じ処理が動きます。手元でのタグ作成・pushは不要です。
 5. GitHub Actionsの「Build Mac release」が、`package.json`に対応するタグがまだない場合だけ、Apple Silicon・Intel向けのDMGとZIPを作成・検証します。両方の成功後、その実行のコミットへタグ（例: `v0.1.1`）を自動作成し、GitHub Releaseの**下書き**へファイルを添付します。テスト・ビルドの失敗時には新しいタグや下書きを作りません。

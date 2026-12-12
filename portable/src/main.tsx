@@ -33,6 +33,7 @@ import {
   forgetPair,
   getSetting,
   pairs,
+  savedAlbumKey,
   setSetting,
   type SavedPair,
   type SavedTrack,
@@ -421,6 +422,18 @@ function App() {
             },
           ]
         : []),
+      {
+        label: 'アルバムを削除',
+        icon: <Trash2 size={18} />,
+        action: () =>
+          removeDeviceAlbum(
+            selected.key,
+            selected.album.title,
+            selected.album.tracks.length + selected.deleted.length,
+          ),
+        disabled,
+        danger: true,
+      },
     ]
   }
   function trackActions(
@@ -824,6 +837,23 @@ function App() {
         transfer.current = null
         setDownload(null)
       })
+  }
+  function removeDeviceAlbum(key: string, title: string, count: number) {
+    if (transfer.current) return
+    void action(async () => {
+      const current = playback.track
+      const isCurrent =
+        current && !current.metadata && savedAlbumKey(current) === key
+      if (
+        !confirm(
+          `「${title}」を端末から完全に削除しますか？アルバム情報と、削除済みの曲を含む${count}曲が削除されます。対象の曲やアルバムはプレイリスト・グループからも外れます。${isCurrent ? 'このアルバムの再生・開始待ちは停止します。' : ''}`,
+        )
+      )
+        return
+      await client.removeDeviceAlbum(key)
+      await refresh()
+      notify(`「${title}」を端末から削除しました。`, 'success')
+    })
   }
   function removeSavedTracks(
     saved: SavedTrack[],
@@ -1626,6 +1656,7 @@ function App() {
                   })
                 }
                 onRemove={removeSavedTracks}
+                onRemoveDeviceAlbum={removeDeviceAlbum}
                 onClose={closePage}
                 returnFocusRef={pageReturnFocus}
               >

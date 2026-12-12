@@ -10,6 +10,7 @@ import { deviceCollectionsSchema, type DeviceCollections } from './collections'
 import { readAudioDuration } from '../audio-duration'
 
 export const PREVIEW_SAMPLE_KEY_PREFIX = 'preview-sample-v1:'
+export const ALBUM_EDIT_PREFIX = 'album-edit:'
 
 export interface SavedTrack {
   key: string
@@ -393,14 +394,25 @@ export async function deleteTrack(key: string) {
   return deleteTracks([key])
 }
 export async function purgeDeviceTrack(key: string) {
-  return removeTracks([key], true)
+  return removeTracks({ keys: [key], deletedOnly: true })
+}
+export async function purgeDeviceAlbum(albumKey: string) {
+  if (albumKey !== 'files' && !albumKey.startsWith('device:'))
+    throw new Error('端末で取り込んだアルバムを選んでください。')
+  return removeTracks({ albumKey })
 }
 export async function deleteTracks(keys: readonly string[]) {
-  return removeTracks(keys)
+  return removeTracks({ keys })
 }
-async function removeTracks(keys: readonly string[], purge = false) {
-  const selected = new Set(keys)
-  if (!selected.size) return
+async function removeTracks(
+  selection:
+    { keys: readonly string[]; deletedOnly?: boolean } | { albumKey: string },
+) {
+  const albumKey = 'albumKey' in selection ? selection.albumKey : undefined
+  const keys = new Set('keys' in selection ? selection.keys : [])
+  const deletedOnly = 'deletedOnly' in selection && selection.deletedOnly
+  const purge = albumKey !== undefined || deletedOnly
+  if (albumKey === undefined && !keys.size) return
   const db = await openLibrary()
   const stores = purge ? ['tracks', 'media', 'settings'] : ['tracks', 'media']
   const tx = db.transaction(stores, 'readwrite')
@@ -411,49 +423,57 @@ async function removeTracks(keys: readonly string[], purge = false) {
   let rejection: string | undefined
   all.onsuccess = () => {
     const saved = all.result as SavedTrack[]
+    const removed = saved.filter((track) =>
+      albumKey === undefined
+        ? keys.has(track.key)
+        : !track.metadata && savedAlbumKey(track) === albumKey,
+    )
     if (
-      purge &&
-      !saved.some(
-        (track) =>
-          selected.has(track.key) && !track.metadata && track.deletedAt,
-      )
+      deletedOnly &&
+      !removed.some((track) => !track.metadata && track.deletedAt)
     ) {
       rejection = '削除した曲が見つかりません。'
       tx.abort()
       return
     }
+    const selected = new Set(removed.map((track) => track.key))
     const retainedHashes = new Set(
       saved
         .filter((track) => !selected.has(track.key))
         .map((track) => track.hash),
     )
-    const removedHashes = new Set(
-      saved
-        .filter((track) => selected.has(track.key))
-        .map((track) => track.hash),
-    )
+    const removedHashes = new Set(removed.map((track) => track.hash))
     for (const key of selected) tracks.delete(key)
     for (const hash of removedHashes)
       if (!retainedHashes.has(hash)) tx.objectStore('media').delete(hash)
     if (!purge) return
     const settings = tx.objectStore('settings')
+    if (albumKey !== undefined) settings.delete(ALBUM_EDIT_PREFIX + albumKey)
     const collectionKey = 'deviceCollections'
     const setting = settings.get(collectionKey)
-    const trackKey = `track:${keys[0]}`
+    const trackKeys = new Set(removed.map((track) => `track:${track.key}`))
     setting.onsuccess = () => {
       if (!setting.result) return
       const parsed = deviceCollectionsSchema.safeParse(setting.result.value)
       if (!parsed.success) {
-        rejection =
-          'プレイリストを読み込めなかったため、曲の削除を中止しました。'
+        rejection = '端末のリストを読み込めなかったため、削除を中止しました。'
         tx.abort()
         return
       }
       const playlists = parsed.data.playlists.map((playlist) => ({
         ...playlist,
-        entries: playlist.entries.filter((entry) => entry.key !== trackKey),
+        entries: playlist.entries.filter((entry) => !trackKeys.has(entry.key)),
       }))
-      nextCollections = { ...parsed.data, playlists }
+      const groups =
+        albumKey === undefined
+          ? parsed.data.groups
+          : parsed.data.groups.map((group) => ({
+              ...group,
+              albums: group.albums.filter(
+                (album) => album.key !== `album:${albumKey}`,
+              ),
+            }))
+      nextCollections = { ...parsed.data, playlists, groups }
       settings.put({ key: collectionKey, value: nextCollections })
     }
   }
