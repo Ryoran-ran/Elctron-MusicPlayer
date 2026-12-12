@@ -825,6 +825,8 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     const updatedWorker = (
       await readFile('out/portable/sw.js', 'utf8')
     ).replace(/^(const CACHE = .+);$/m, '$1 + "-preview-update";')
+    const updateNotice = preview.locator('.portable-update-notice')
+    await expect(updateNotice).toHaveCount(0)
     await app.evaluate(
       ({ session }, { workerURL, script }) => {
         const browser = session.fromPartition('persist:portable-preview')
@@ -841,10 +843,8 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
         script: updatedWorker,
       },
     )
-    await expect(
-      preview.locator('.portable-header .portable-update-button'),
-    ).toHaveCount(0)
-    const update = (await menu(preview)).getByRole('button', {
+    await preview.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+    const update = updateNotice.getByRole('button', {
       name: 'アプリを更新',
       exact: true,
     })
@@ -859,7 +859,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(selectedPreviewTrack.locator('..')).toHaveClass(/\bactive\b/)
     expect(await paused(preview)).toBe(true)
     await expect.poll(() => counts(preview)).toEqual({ tracks: 7, media: 7 })
-    await expect(preview.locator('.portable-update-button')).toHaveCount(0)
+    await expect(updateNotice).toHaveCount(0)
     expect(await preview.evaluate(() => caches.keys())).toEqual([
       expect.stringMatching(/-preview-update$/),
     ])
@@ -1434,7 +1434,7 @@ test('connection settings persist and the disconnect banner stays visible across
   }
 })
 
-test('a waiting Portable update can be applied directly from the header in both layouts', async () => {
+test('Portable checks for updates when reopened and shows an update action at the top in both layouts', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-update-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -1443,11 +1443,24 @@ test('a waiting Portable update can be applied directly from the header in both 
     await page.addInitScript(() => {
       const registration = new EventTarget()
       const installing = new EventTarget()
+      let published = false
+      let checks = 0
       const worker = {
         postMessage: (message: string) =>
           document.body.setAttribute('data-update-message', message),
       }
-      Object.assign(registration, { installing, waiting: null })
+      Object.assign(registration, {
+        installing: null,
+        waiting: null,
+        update: async () => {
+          document.body.dataset.updateChecks = String(++checks)
+          if (!published) return
+          Object.assign(registration, { installing })
+          registration.dispatchEvent(new Event('updatefound'))
+          Object.assign(registration, { installing: null, waiting: worker })
+          installing.dispatchEvent(new Event('statechange'))
+        },
+      })
       Object.defineProperty(navigator, 'serviceWorker', {
         value: Object.assign(new EventTarget(), {
           controller: {},
@@ -1455,28 +1468,57 @@ test('a waiting Portable update can be applied directly from the header in both 
           ready: Promise.resolve(registration),
         }),
       })
-      window.addEventListener('test-update', () => {
-        registration.dispatchEvent(new Event('updatefound'))
-        Object.assign(registration, { waiting: worker })
-        installing.dispatchEvent(new Event('statechange'))
+      window.addEventListener('test-publish-update', () => {
+        published = true
       })
     })
     await page.reload()
-    const update = page.getByRole('button', {
+    const notice = page.locator('.remote-topbar .portable-update-notice')
+    const update = notice.getByRole('button', {
       name: 'アプリを更新',
       exact: true,
     })
-    await expect(update).toHaveCount(0)
-    await page.evaluate(() => window.dispatchEvent(new Event('test-update')))
+    await expect(page.locator('body')).toHaveAttribute(
+      'data-update-checks',
+      /\d+/,
+    )
+    await expect(notice).toHaveCount(0)
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('test-publish-update'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
     await page.setViewportSize({ width: 320, height: 568 })
+    await expect(notice.getByRole('status')).toContainText(
+      'アプリの更新があります',
+    )
+    await expect(notice.getByRole('status')).toContainText(
+      '更新アイコンをタップして更新してください。',
+    )
+    await expect(update.locator('svg')).toBeVisible()
+    await expect(update).toHaveText('')
     await expect(update).toBeInViewport({ ratio: 1 })
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true)
+    await page.screenshot({ path: test.info().outputPath('update-notice.png') })
     await page.setViewportSize({ width: 1440, height: 900 })
-    await expect(update).toBeVisible()
+    await expect(page.locator('.portable-desktop')).toBeVisible()
+    await expect(notice.getByRole('status')).toContainText(
+      '右のアイコンを押して更新してください。',
+    )
+    await expect(update).toBeInViewport({ ratio: 1 })
+    expect(
+      await notice.evaluate((element) => element.offsetWidth),
+    ).toBeLessThan(400)
+    await page.screenshot({
+      path: test.info().outputPath('desktop-update-notice.png'),
+    })
+    await expect(page.locator('body')).not.toHaveAttribute(
+      'data-update-message',
+      'APPLY_UPDATE',
+    )
     await update.click()
     await expect(page.locator('body')).toHaveAttribute(
       'data-update-message',
