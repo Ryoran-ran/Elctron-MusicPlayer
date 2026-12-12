@@ -1,0 +1,38 @@
+.album-track-csv-fields {
+  overflow-wrap: anywhere;
+}
+.album-track-csv-title {
+  font-weight: 600;
+}
+.album-track-csv-fields label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.album-track-csv-fields input[type='file'] {
+  width: 100%;
+  min-width: 0;
+}
+.album-track-csv-changes {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.album-track-csv-changes li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border, var(--line));
+}
+.album-track-csv-changes dl {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 0;
+}
+.album-track-csv-changes dl > div {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr);
+  gap: 8px;
+}
+.album-track-csv-changes dd {
+  margin: 0;
+  white-space: pre-wrap;
+}

@@ -136,20 +136,6 @@
   font-weight: 400;
   color: var(--muted);
 }
-.remote-connection-kind {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 10px 0;
-}
-.remote-connection-kind > button {
-  flex: 1;
-}
-.remote-connection-kind > button[aria-pressed='true'] {
-  border-color: var(--accent);
-  background: #eee9ff;
-  color: var(--accent);
-}
 .remote-certificate {
   margin-top: 12px;
   padding: 10px 12px;
@@ -1668,6 +1654,9 @@ svg {
 }
 .track-heading h2 {
   font-size: 14px;
+}
+.track-heading + .album-search {
+  margin-bottom: 16px;
 }
 .track-heading > span {
   font-size: 10px;

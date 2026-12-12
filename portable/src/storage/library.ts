@@ -366,23 +366,27 @@ export async function editTracks(
   const tx = db.transaction('tracks', 'readwrite')
   const done = complete(tx)
   const tracks = tx.objectStore('tracks')
-  let missing = false
+  let editError: unknown
   for (const key of new Set(keys)) {
     const entry = tracks.get(key)
     entry.onsuccess = () => {
       if (!entry.result || entry.result.metadata) {
-        missing = true
+        editError = new Error('端末で取り込んだ曲が見つかりません。')
         tx.abort()
         return
       }
-      tracks.put(edit(entry.result as SavedTrack))
+      try {
+        tracks.put(edit(entry.result as SavedTrack))
+      } catch (error) {
+        editError = error
+        tx.abort()
+      }
     }
   }
   try {
     await done
   } catch (error) {
-    if (missing) throw new Error('端末で取り込んだ曲が見つかりません。')
-    throw error
+    throw editError ?? error
   }
 }
 export async function deleteTrack(key: string) {

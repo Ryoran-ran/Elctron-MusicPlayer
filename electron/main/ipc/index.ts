@@ -10,7 +10,7 @@ import {
 } from 'electron'
 import { version } from '../../../package.json'
 import { UpdateService } from '../services/updates'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   albumDetailsSchema,
@@ -35,6 +35,11 @@ import type { RemoteCertificateService } from '../services/remote-certificate'
 import { remotePlaybackSchema } from '../../../shared/remote'
 import type { HistoryStore } from '../services/history'
 import {
+  ALBUM_CSV_EXPORT,
+  albumCsvFilename,
+  MAX_ALBUM_CSV_BYTES,
+} from '../../../shared/album-track-csv'
+import {
   historyInputSchema,
   historyFilterSchema,
   PC_ACTOR,
@@ -47,6 +52,7 @@ const HISTORY_OPERATIONS: Record<string, string> = {
   'playlist:queue': 'プレイリストをキューへ追加・再生',
   'album:update': 'アルバム情報を編集',
   'track:update': '曲の情報を編集',
+  'album:csv-apply': 'CSVから曲の情報を一括更新',
   'track:delete': '曲をライブラリから削除',
   'track:purge': '曲を完全に削除',
   'track:restore': '曲を復元',
@@ -232,12 +238,9 @@ export function registerIpc(
     const status = remote.status()
     if (
       !status.enabled ||
-      ![
-        ...status.connections,
-        ...status.addresses,
-        ...(status.portableConnections ?? []),
-        ...(status.portableAddresses ?? []),
-      ].some((connection) => connection.url === url)
+      ![...status.portableConnections, ...status.portableAddresses].some(
+        (connection) => connection.url === url,
+      )
     )
       throw new Error(
         '接続先が変わりました。接続画面からコピーし直してください。',
@@ -458,6 +461,31 @@ export function registerIpc(
     if (!parsed.success) throw new Error(parsed.error.issues[0].message)
     return library.updateTrack(idSchema.parse(id), parsed.data)
   })
+  const albumCsvInput = z.string().max(MAX_ALBUM_CSV_BYTES)
+  handle('album:csv-export', async (input) => {
+    const { title, csv } = library.exportAlbumTrackCsv(idSchema.parse(input))
+    const result = await dialog.showSaveDialog(window, {
+      title: ALBUM_CSV_EXPORT,
+      defaultPath: albumCsvFilename(title),
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    })
+    if (result.canceled || !result.filePath) return false
+    await writeFile(result.filePath, csv, 'utf8')
+    return true
+  })
+  handle('album:csv-preview', (id, csv) =>
+    library.previewAlbumTrackCsv(idSchema.parse(id), albumCsvInput.parse(csv)),
+  )
+  handle('album:csv-apply', (id, csv, revision) =>
+    library.applyAlbumTrackCsv(
+      idSchema.parse(id),
+      albumCsvInput.parse(csv),
+      z
+        .string()
+        .regex(/^[a-f0-9]{64}$/u)
+        .parse(revision),
+    ),
+  )
   handle('track:delete', (id) => library.deleteTrack(idSchema.parse(id)))
   handle('track:purge', (id, token) =>
     library.purgeTrack(idSchema.parse(id), z.uuid().parse(token)),

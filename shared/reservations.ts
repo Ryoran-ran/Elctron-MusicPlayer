@@ -1,6 +1,6 @@
 import type { Album, LibrarySnapshot, Track } from './types'
 import type { PlaybackMode } from './playback'
-import { nextTrackAfterEnd } from './playback'
+import { albumPlaybackTracks, nextTrackAfterEnd } from './playback'
 import { nextQueueEntry, resolveQueue, type ResolvedQueueEntry } from './queue'
 
 export type ReservationKind = 'next' | 'final'
@@ -9,6 +9,7 @@ export interface PlaybackAnchor {
   albumId: number
   trackId: number
   queueEntryId: string | null
+  albumTrackIds?: ReadonlySet<number>
 }
 
 export interface PlaybackTarget {
@@ -16,6 +17,7 @@ export interface PlaybackTarget {
   track: Track
   token: string
   queueEntryId: string | null
+  albumTrackIds?: ReadonlySet<number>
 }
 
 export interface PlaybackReservation extends PlaybackTarget {
@@ -52,7 +54,13 @@ export function resolveAnchor(
   const album = library.albums.find((item) => item.id === anchor.albumId)
   const track = album?.tracks.find((item) => item.id === anchor.trackId)
   return album && track && !track.missing
-    ? { album, track, token: library.token, queueEntryId: null }
+    ? {
+        album,
+        track,
+        token: library.token,
+        queueEntryId: null,
+        albumTrackIds: anchor.albumTrackIds,
+      }
     : null
 }
 
@@ -72,8 +80,20 @@ export function nextAfterReservation(
     return entry ? { ...entry, queueEntryId: entry.id } : null
   }
   const album = library.albums.find((item) => item.id === anchor.albumId)
-  const track = album && nextTrackAfterEnd(album.tracks, anchor.trackId, mode)
+  const track =
+    album &&
+    nextTrackAfterEnd(
+      albumPlaybackTracks(album.tracks, anchor.albumTrackIds),
+      anchor.trackId,
+      mode,
+    )
   return album && track
-    ? { album, track, token: library.token, queueEntryId: null }
+    ? {
+        album,
+        track,
+        token: library.token,
+        queueEntryId: null,
+        albumTrackIds: anchor.albumTrackIds,
+      }
     : null
 }

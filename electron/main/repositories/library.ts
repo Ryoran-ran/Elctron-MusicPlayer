@@ -526,6 +526,14 @@ export class LibraryRepository {
     })()
   }
 
+  updateTracks(
+    updates: readonly { id: number; details: TrackDetails }[],
+  ): void {
+    this.db.transaction(() => {
+      for (const { id, details } of updates) this.updateTrack(id, details)
+    })()
+  }
+
   deleteTrack(id: number): void {
     this.db.transaction(() => {
       const result = this.db

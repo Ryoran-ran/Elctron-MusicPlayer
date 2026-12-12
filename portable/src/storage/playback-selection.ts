@@ -5,6 +5,7 @@ const storageKey = 'dance-portable-playback-selection-v1'
 const selectionSchema = z.object({
   trackKey: z.string().min(1),
   entryId: z.string().nullable(),
+  albumTrackKeys: z.array(z.string().min(1)).optional(),
 })
 export type StoredPlaybackSelection = z.infer<typeof selectionSchema>
 

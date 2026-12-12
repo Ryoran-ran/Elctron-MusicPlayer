@@ -7,16 +7,26 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { version } from '../package.json'
-import { RemoteApp, type RemoteHeaderContext } from '../../src/remote/RemoteApp'
+import {
+  RemoteApp,
+  type PlayerDetailsSide,
+  type RemoteHeaderContext,
+} from '../../src/remote/RemoteApp'
 import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
+import { activateAppUpdate, findAppUpdate } from './app-update'
 import {
   readPlaybackSelection,
   savePlaybackSelection,
 } from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
+import {
+  ALBUM_CSV_EXPORT,
+  ALBUM_CSV_IMPORT,
+} from '../../shared/album-track-csv'
+import { downloadAlbumTrackCsv } from './storage/album-track-csv'
 import {
   deleteTracks,
   forgetPair,
@@ -40,6 +50,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Download,
+  Upload,
+  CloudDownload,
   Settings2,
   ScanQrCode,
   ChevronRight,
@@ -87,6 +99,10 @@ const message = (error: unknown) =>
     : error instanceof Error
       ? error.message
       : '操作を完了できませんでした。'
+const sideBySideLayout =
+  '(min-width: 1000px) and (min-height: 560px) and (min-aspect-ratio: 1/1)'
+const fullSidebarLayout = '(min-width: 1280px)'
+
 function App() {
   const [launch] = useState(() => {
     try {
@@ -139,25 +155,32 @@ function App() {
   const menuButton = useRef<HTMLButtonElement>(null)
   const managementButton = useRef<HTMLButtonElement>(null)
   const [desktop, setDesktop] = useState(
-    () => matchMedia('(min-width: 1100px)').matches,
+    () => matchMedia(sideBySideLayout).matches,
   )
-  const [touchPlayer, setTouchPlayer] = useState(
-    () => matchMedia('(pointer: coarse)').matches,
+  const [fullWidth, setFullWidth] = useState(
+    () => matchMedia(fullSidebarLayout).matches,
   )
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
+  const [tabletSidebarOpen, setTabletSidebarOpen] = useState(false)
+  const sidebarOpen = fullWidth ? desktopSidebarOpen : tabletSidebarOpen
+  const [playerDetailsSide, setPlayerDetailsSide] =
+    useState<PlayerDetailsSide>('right')
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   const [tagPriority, setTagPriority] = useState(false)
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   useEffect(() => {
-    const wide = matchMedia('(min-width: 1100px)')
-    const touch = matchMedia('(pointer: coarse)')
-    const resize = () => setDesktop(wide.matches)
-    const updatePointer = () => setTouchPlayer(touch.matches)
+    const wide = matchMedia(sideBySideLayout)
+    const full = matchMedia(fullSidebarLayout)
+    const resize = () => {
+      setDesktop(wide.matches)
+      setFullWidth(full.matches)
+    }
+    resize()
     wide.addEventListener('change', resize)
-    touch.addEventListener('change', updatePointer)
+    full.addEventListener('change', resize)
     return () => {
       wide.removeEventListener('change', resize)
-      touch.removeEventListener('change', updatePointer)
+      full.removeEventListener('change', resize)
     }
   }, [])
   const [initializationError, setInitializationError] = useState<string | null>(
@@ -265,8 +288,10 @@ function App() {
   const [download, setDownload] = useState<string | null>(null)
   const transfer = useRef<AbortController | null>(null)
   const [offlineReady, setOfflineReady] = useState(false)
-  const [waitingUpdate, setWaitingUpdate] = useState<ServiceWorker | null>(null)
-  const applyingUpdate = useRef(false)
+  const [updateRegistration, setUpdateRegistration] =
+    useState<ServiceWorkerRegistration | null>(null)
+  const [updateAvailable, setUpdateAvailable] = useState(false)
+  const [updatingApp, setUpdatingApp] = useState(false)
   const [storage, setStorage] = useState<{
     usage?: number
     quota?: number
@@ -319,7 +344,10 @@ function App() {
     if (!selected) return
     const disabled = busy || !!download
     const open =
-      (kind: 'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted') =>
+      (
+        kind:
+          'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted' | 'csv',
+      ) =>
       () =>
         setLibraryEditor({ kind, albumId })
     return [
@@ -328,6 +356,27 @@ function App() {
         icon: <Pencil size={18} />,
         action: open('album'),
         disabled,
+      },
+      {
+        label: ALBUM_CSV_EXPORT,
+        icon: <Download size={18} />,
+        disabled: disabled || !selected.album.tracks.length,
+        action: () => {
+          const tracks = selected.album.tracks.map((track) =>
+            client.deviceTrack(track.id),
+          )
+          if (!tracks.every((track) => track !== undefined)) {
+            reportError('端末で取り込んだ曲が見つかりません。')
+            return
+          }
+          downloadAlbumTrackCsv(selected.album.title, tracks)
+        },
+      },
+      {
+        label: ALBUM_CSV_IMPORT,
+        icon: <Upload size={18} />,
+        disabled: disabled || !selected.album.tracks.length,
+        action: open('csv'),
       },
       {
         label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
@@ -414,6 +463,45 @@ function App() {
       setBusy(false)
     }
   }
+  function updateApp() {
+    if (!updateRegistration || transfer.current) return
+    const playbackInProgress = () => {
+      const pcPlayback = mode === 'remote' ? remote.snapshot().player : null
+      return (
+        playback.loadingTrack ||
+        playback.playing ||
+        playback.waiting !== null ||
+        pcPlayback?.playing ||
+        pcPlayback?.waiting != null
+      )
+    }
+    void action(async () => {
+      if (playbackInProgress()) {
+        reportError('再生を停止してからアプリを更新してください。')
+        return
+      }
+      setUpdatingApp(true)
+      try {
+        const worker = await findAppUpdate(updateRegistration)
+        if (!worker) {
+          notify('アプリは最新版です。')
+          return
+        }
+        if (playbackInProgress()) {
+          reportError('再生を停止してからアプリを更新してください。')
+          return
+        }
+        await activateAppUpdate(worker)
+        location.reload()
+      } catch {
+        reportError(
+          'アプリを更新できませんでした。接続を確認して、もう一度お試しください。',
+        )
+      } finally {
+        setUpdatingApp(false)
+      }
+    })
+  }
   useEffect(() => {
     // Clear the invitation from browser history; registration remains explicit.
     if (launch.connection)
@@ -454,7 +542,11 @@ function App() {
       if (restoringSelection && !playback.track) return
       savePlaybackSelection(
         playback.track
-          ? { trackKey: playback.track.key, entryId: playback.queueEntryId }
+          ? {
+              trackKey: playback.track.key,
+              entryId: playback.queueEntryId,
+              albumTrackKeys: playback.filteredAlbumTrackKeys,
+            }
           : null,
       )
     }
@@ -475,13 +567,19 @@ function App() {
       await client.initialize()
       const previous = await getSetting<Target>('mode')
       const savedSidebar = await getSetting<boolean>('sidebarOpen')
+      const savedTabletSidebar = await getSetting<boolean>('tabletSidebarOpen')
+      const savedPlayerDetailsSide =
+        await getSetting<PlayerDetailsSide>('playerDetailsSide')
       const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
       const savedTagPriority = await getSetting<boolean>('tagPriority')
       const savedOtherTagSuggestions = await getSetting<boolean>(
         'showOtherTagSuggestions',
       )
       if (!active) return
-      if (typeof savedSidebar === 'boolean') setSidebarOpen(savedSidebar)
+      if (typeof savedSidebar === 'boolean') setDesktopSidebarOpen(savedSidebar)
+      if (typeof savedTabletSidebar === 'boolean')
+        setTabletSidebarOpen(savedTabletSidebar)
+      if (savedPlayerDetailsSide === 'left') setPlayerDetailsSide('left')
       if (typeof savedAlbumFilter === 'boolean')
         setSavedAlbumsOnly(savedAlbumFilter)
       setTagPriority(savedTagPriority === true)
@@ -560,11 +658,8 @@ function App() {
     let active = true
     setOfflineReady(!!navigator.serviceWorker.controller)
     const controller = () => {
-      if (applyingUpdate.current) location.reload()
-      else {
-        setOfflineReady(!!navigator.serviceWorker.controller)
-        setWaitingUpdate(null)
-      }
+      setOfflineReady(!!navigator.serviceWorker.controller)
+      setUpdateAvailable(false)
     }
     navigator.serviceWorker.addEventListener('controllerchange', controller)
     void navigator.serviceWorker
@@ -572,13 +667,13 @@ function App() {
         scope: import.meta.env.BASE_URL,
       })
       .then(async (registration) => {
+        if (!active) return
+        setUpdateRegistration(registration)
         const check = () => {
-          if (
-            active &&
-            navigator.serviceWorker.controller &&
-            registration.waiting
-          )
-            setWaitingUpdate(registration.waiting)
+          if (active)
+            setUpdateAvailable(
+              !!(navigator.serviceWorker.controller && registration.waiting),
+            )
         }
         check()
         registration.addEventListener('updatefound', () =>
@@ -918,10 +1013,12 @@ function App() {
     </button>
   )
   const switchPCUnavailable = switchTo === 'remote' && !state.connected
+  const updateDisabled =
+    !updateRegistration || !offlineReady || busy || !!download
   const header = ({ title, openOwnership }: RemoteHeaderContext) => (
     <header className="remote-header portable-header">
       <button
-        className="remote-icon portable-menu-trigger"
+        className="remote-icon"
         ref={menuButton}
         aria-label={
           desktop
@@ -932,16 +1029,15 @@ function App() {
         }
         aria-expanded={desktop ? sidebarOpen : menuOpen}
         aria-controls={desktop ? 'portable-sidebar' : 'portable-menu'}
-        aria-describedby={
-          !desktop && waitingUpdate ? 'portable-update-available' : undefined
-        }
         onClick={() => {
           if (desktop) {
             const next = !sidebarOpen
-            setSidebarOpen(next)
-            void setSetting('sidebarOpen', next).catch((error) =>
-              reportError(message(error)),
-            )
+            if (fullWidth) setDesktopSidebarOpen(next)
+            else setTabletSidebarOpen(next)
+            void setSetting(
+              fullWidth ? 'sidebarOpen' : 'tabletSidebarOpen',
+              next,
+            ).catch((error) => reportError(message(error)))
           } else setMenuOpen(true)
         }}
       >
@@ -954,9 +1050,6 @@ function App() {
         ) : (
           <Menu size={23} />
         )}
-        {!desktop && waitingUpdate && (
-          <span className="portable-update-badge" aria-hidden="true" />
-        )}
       </button>
       {desktop ? (
         <div className="portable-breadcrumb">
@@ -967,31 +1060,36 @@ function App() {
       ) : (
         <h1>
           <AppIcon size={27} />
-          Dance Music
+          <span className="portable-brand-name">Dance Music</span>
         </h1>
       )}
       {desktop && (
         <div className="portable-header-actions">
-          <button
-            ref={managementButton}
-            className="portable-menu-trigger"
-            aria-describedby={
-              waitingUpdate ? 'portable-update-available' : undefined
-            }
-            onClick={() => setMenuOpen(true)}
-          >
+          <button ref={managementButton} onClick={() => setMenuOpen(true)}>
             <Settings2 size={17} />
             接続・管理
-            {waitingUpdate && (
-              <span className="portable-update-badge" aria-hidden="true" />
-            )}
           </button>
         </div>
       )}
-      {waitingUpdate && (
-        <span id="portable-update-available" className="remote-sr-only">
-          アプリの更新があります
-        </span>
+      {updateAvailable && (
+        <button
+          type="button"
+          className="remote-icon portable-update-button"
+          aria-label={updatingApp ? 'アプリを更新中' : 'アプリを更新'}
+          title="アプリの更新があります"
+          disabled={updateDisabled}
+          onClick={updateApp}
+        >
+          {updatingApp ? (
+            <LoaderCircle
+              className="portable-spin"
+              size={21}
+              aria-hidden="true"
+            />
+          ) : (
+            <CloudDownload size={21} aria-hidden="true" />
+          )}
+        </button>
       )}
       <button
         type="button"
@@ -1087,8 +1185,14 @@ function App() {
         }
         header={header}
         desktopLayout={desktop}
-        compactPlayer={!desktop || touchPlayer}
-        sidebarOpen={sidebarOpen}
+        compactPlayer={!desktop}
+        sidebarLayout={sidebarOpen ? 'full' : fullWidth ? 'hidden' : 'compact'}
+        playerDetailsSide={playerDetailsSide}
+        onPlayerDetailsSideChange={(side) => {
+          void setSetting('playerDetailsSide', side)
+            .then(() => setPlayerDetailsSide(side))
+            .catch((error) => reportError(message(error)))
+        }}
         tagPriority={tagPriority}
         savedAlbumsOnly={savedAlbumsOnly}
         onSavedAlbumsOnlyChange={(value) => {
@@ -1104,7 +1208,7 @@ function App() {
                   className="portable-sidebar"
                   id="portable-sidebar"
                   aria-label="ライブラリのサイドバー"
-                  hidden={!sidebarOpen}
+                  hidden={fullWidth && !sidebarOpen}
                 >
                   <div className="portable-sidebar-brand">
                     <AppIcon size={42} />
@@ -1121,16 +1225,22 @@ function App() {
                   </p>
                   <div className="portable-sidebar-bottom">
                     <button
+                      aria-label="音源を追加"
+                      title="音源を追加"
                       onClick={(event) =>
                         openPage('import', event.currentTarget)
                       }
                     >
                       <Download size={19} />
-                      音源を追加
+                      <span>音源を追加</span>
                     </button>
-                    <button onClick={() => setMenuOpen(true)}>
+                    <button
+                      aria-label="接続・管理"
+                      title="接続・管理"
+                      onClick={() => setMenuOpen(true)}
+                    >
                       <Settings2 size={19} />
-                      接続・管理
+                      <span>接続・管理</span>
                     </button>
                     <small>Dance Music Portable · v{version}</small>
                   </div>
@@ -1141,11 +1251,9 @@ function App() {
         libraryIntro={
           <section className="portable-library-intro">
             <div>
-              <span>YOUR MUSIC, YOUR MOMENT</span>
               <h2>
                 わたしのCD棚<span>.</span>
               </h2>
-              <p>いつものジャケットから、今日のダンスを。</p>
             </div>
             <div className="portable-library-actions">
               <button
@@ -1443,10 +1551,10 @@ function App() {
                   <label className="remote-setting-heading portable-tag-suggestion-toggle">
                     <span>
                       <strong id="portable-tag-suggestion-label">
-                        その他のタグ候補を表示
+                        その他のタグボタンを表示
                       </strong>
                       <small id="portable-tag-suggestion-description">
-                        曲・アルバムの編集画面に候補ボタンを表示します。
+                        曲・アルバムの編集画面で、タグ候補と追加済みのタグを外すボタンを表示します。
                       </small>
                     </span>
                     <input
@@ -1633,6 +1741,24 @@ function App() {
                       再生の診断
                       <ChevronRight className="portable-menu-arrow" size={17} />
                     </button>
+                    <button
+                      className={
+                        updateAvailable ? 'portable-update-button' : undefined
+                      }
+                      disabled={updateDisabled}
+                      onClick={updateApp}
+                    >
+                      {updatingApp ? (
+                        <LoaderCircle
+                          className="portable-spin"
+                          size={18}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <CloudDownload size={18} aria-hidden="true" />
+                      )}
+                      {updatingApp ? 'アプリを更新中…' : 'アプリを更新'}
+                    </button>
                     <button onClick={() => window.location.reload()}>
                       <RotateCw size={18} />
                       ページを再読み込み
@@ -1649,30 +1775,6 @@ function App() {
                   </p>
                   {offlineError && (
                     <p className="remote-error">{offlineError}</p>
-                  )}
-                  {waitingUpdate && (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          playback.loadingTrack ||
-                          playback.playing ||
-                          playback.waiting !== null ||
-                          (mode === 'remote' &&
-                            (state.player?.playing ||
-                              state.player?.waiting != null))
-                        ) {
-                          reportError(
-                            '再生を停止してからアプリを更新してください。',
-                          )
-                          return
-                        }
-                        applyingUpdate.current = true
-                        waitingUpdate.postMessage('APPLY_UPDATE')
-                      }}
-                    >
-                      アプリの更新を適用
-                    </button>
                   )}
                   <small>Dance Music Portable · v{version}</small>
                 </footer>

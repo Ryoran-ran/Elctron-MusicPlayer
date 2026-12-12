@@ -10,7 +10,7 @@ import {
   type Server as HttpsServer,
 } from 'node:https'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { readFile, access, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import sharp from 'sharp'
@@ -34,13 +34,6 @@ import type { LibrarySnapshot } from '../../../shared/types'
 import { RemoteDeviceStore } from './remote-devices'
 import { PORTABLE_ORIGINS, portableLaunchUrl } from '../../../shared/portable'
 import { portableAudio } from './portable-audio'
-
-const assetTypes: Record<string, string> = {
-  js: 'text/javascript',
-  css: 'text/css',
-  png: 'image/png',
-  svg: 'image/svg+xml',
-}
 
 export function localAddresses(): { label: string; address: string }[] {
   return Object.entries(networkInterfaces()).flatMap(([name, interfaces]) =>
@@ -94,13 +87,11 @@ async function body(request: IncomingMessage): Promise<unknown> {
 export class RemoteServer {
   private server: Server | HttpsServer | null = null
   private portableEnabled = false
-  private portableDevices = new Set<string>()
   private hostIdentity: Promise<string> | null = null
   private enabled = false
   private invitation: string | null = null
   private controller: { id: string; deviceId: string } | null = null
-  private connections: RemoteStatus['connections'] = []
-  private portableConnections: RemoteStatus['connections'] = []
+  private portableConnections: RemoteStatus['portableConnections'] = []
   private addresses: RemoteStatus['addresses'] = []
   private streams = new Map<ServerResponse, string>()
   private nextPlaybackStreams = new WeakSet<ServerResponse>()
@@ -125,7 +116,6 @@ export class RemoteServer {
 
   constructor(
     private readonly options: {
-      staticRoot: string
       storagePath: string
       library: () => LibrarySnapshot
       coverPath?: (
@@ -179,7 +169,6 @@ export class RemoteServer {
         controlling: this.controller?.deviceId === id,
       })),
       addresses: this.addresses,
-      connections: this.connections,
     }
   }
   configureTLS(tls: { cert: Buffer; key: Buffer }) {
@@ -193,14 +182,8 @@ export class RemoteServer {
     await this.store.setPortablePermission(enabled)
     this.portableEnabled = enabled && this.enabled
     if (!enabled) {
-      if (this.controller && this.portableDevices.has(this.controller.deviceId))
-        this.disconnect()
-      for (const [stream, id] of this.streams) {
-        if (this.portableDevices.has(id)) {
-          stream.end()
-          this.streams.delete(stream)
-        }
-      }
+      if (this.controller) this.disconnect()
+      this.closeStreams()
     }
     this.notify()
     return this.status()
@@ -262,10 +245,7 @@ export class RemoteServer {
   publishTagPriority(enabled: boolean) {
     if (this.tagPriority === enabled) return
     this.tagPriority = enabled
-    for (const [stream, id] of this.streams) {
-      if (this.portableDevices.has(id))
-        this.send(stream, REMOTE_TAG_PRIORITY_EVENT, enabled)
-    }
+    this.event(REMOTE_TAG_PRIORITY_EVENT, enabled)
   }
   libraryChanged() {
     if (this.streams.size) this.event('library', {})
@@ -303,21 +283,11 @@ export class RemoteServer {
     )
   }
   private authorized(request: IncomingMessage) {
-    const bearer = /^Bearer ([a-f0-9]{64})$/.exec(
+    if (!this.enabled || !this.portableEnabled)
+      throw new HttpError(403, 'PCでPortable版の接続を許可してください。')
+    const token = /^Bearer ([a-f0-9]{64})$/.exec(
       request.headers.authorization ?? '',
     )?.[1]
-    const portable =
-      !!request.headers.origin &&
-      request.headers.origin !==
-        `${this.options.tls ? 'https' : 'http'}://${request.headers.host}` &&
-      this.portableOrigin(request.headers.origin)
-    if ((bearer || portable) && (!this.portableEnabled || !portable))
-      throw new HttpError(403, 'PCでPWAの技術検証を許可してください。')
-    const token = portable
-      ? bearer
-      : /(?:^|;\s*)dance_device=([a-f0-9]{64})(?:;|$)/.exec(
-          request.headers.cookie ?? '',
-        )?.[1]
     const hash = token ? createHash('sha256').update(token).digest('hex') : ''
     const device = this.store.values.devices.find(
       (item) => item.tokenHash === hash,
@@ -358,8 +328,7 @@ export class RemoteServer {
     const invitation = randomBytes(32).toString('hex')
     const connections = await Promise.all(
       addresses.map(async ({ label, url: base }) => {
-        const url = `${base}#pair=${invitation}`
-        const portableUrl = portableLaunchUrl(url)
+        const url = portableLaunchUrl(`${base}#pair=${invitation}`)
         return {
           label,
           url,
@@ -368,29 +337,13 @@ export class RemoteServer {
             margin: 4,
             errorCorrectionLevel: 'M',
           }),
-          portable: {
-            label,
-            url: portableUrl,
-            qrCode: await QRCode.toDataURL(portableUrl, {
-              width: 320,
-              margin: 4,
-              errorCorrectionLevel: 'M',
-            }),
-          },
         }
       }),
     )
     if (generation !== this.generation || !this.player?.ready)
       throw new Error('接続の準備が中止されました。もう一度表示してください。')
     this.invitation = invitation
-    this.connections = connections.map(({ label, url, qrCode }) => ({
-      label,
-      url,
-      qrCode,
-    }))
-    this.portableConnections = connections.map(
-      (connection) => connection.portable,
-    )
+    this.portableConnections = connections
     this.notify()
     return this.status()
   }
@@ -400,13 +353,6 @@ export class RemoteServer {
       throw new Error(
         '接続先が見つかりません。PCを教室のWi-Fiに接続してください。',
       )
-    await access(path.join(this.options.staticRoot, 'remote.html')).catch(
-      () => {
-        throw new Error(
-          '接続画面が見つかりません。アプリをビルドしてから再起動してください。',
-        )
-      },
-    )
     if (generation !== this.generation)
       throw new Error('接続の準備が中止されました。')
     if (!this.server) {
@@ -472,7 +418,6 @@ export class RemoteServer {
     this.generation++
     this.invitation = null
     this.controller = null
-    this.connections = []
     this.portableConnections = []
     this.cancelPending()
     this.notify()
@@ -485,10 +430,15 @@ export class RemoteServer {
     }
     this.pending.clear()
   }
+  private closeStreams() {
+    for (const stream of this.streams.keys()) stream.end()
+    this.streams.clear()
+  }
   async stop() {
     this.portableEnabled = false
     this.enabled = false
     this.disconnect()
+    this.closeStreams()
     // Queue the complete stop before awaiting, so close().flush also waits
     // for both settings when the user quits immediately after switching off.
     await Promise.all([
@@ -583,16 +533,31 @@ export class RemoteServer {
       throw new HttpError(403, '許可されていない接続です。')
     const origin = request.headers.origin
     const protocol = this.options.tls ? 'https' : 'http'
-    const portable =
-      !!origin &&
-      origin !== `${protocol}://${host}` &&
-      this.portableOrigin(origin) &&
-      this.portableEnabled &&
-      this.enabled
-    if (origin && origin !== `${protocol}://${host}` && !portable)
-      throw new HttpError(403, '許可されていない接続です。')
-    if (portable) {
-      response.setHeader('Access-Control-Allow-Origin', origin!)
+    const url = new URL(request.url ?? '/', `${protocol}://${host}`)
+    response.setHeader('X-Content-Type-Options', 'nosniff')
+    response.setHeader('Referrer-Policy', 'no-referrer')
+    response.setHeader('Cache-Control', 'no-store')
+    if (
+      request.method === 'GET' &&
+      (url.pathname === '/' || url.pathname === '/remote.html')
+    ) {
+      // Old bookmarks can open Portable, without forwarding cookies or an invitation.
+      response.writeHead(302, {
+        Location: portableLaunchUrl(`${protocol}://${host}/`),
+      })
+      response.end()
+      return
+    }
+    if (url.pathname.startsWith('/api/')) {
+      if (
+        !origin ||
+        origin === `${protocol}://${host}` ||
+        !this.portableOrigin(origin)
+      )
+        throw new HttpError(403, '許可されていない接続です。')
+      if (!this.portableEnabled || !this.enabled)
+        throw new HttpError(403, 'PCでPortable版の接続を許可してください。')
+      response.setHeader('Access-Control-Allow-Origin', origin)
       response.setHeader('Vary', 'Origin')
       response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
       response.setHeader(
@@ -609,19 +574,12 @@ export class RemoteServer {
         return
       }
     }
-    response.setHeader('X-Content-Type-Options', 'nosniff')
-    response.setHeader('Referrer-Policy', 'no-referrer')
-    response.setHeader('Cache-Control', 'no-store')
-    const url = new URL(request.url ?? '/', `${protocol}://${host}`)
-    const portableConnect = url.pathname === '/api/portable/connect'
-    if (portableConnect && !portable)
-      throw new HttpError(403, 'PCでPWAの技術検証を許可してください。')
-    if (
-      (url.pathname === '/api/connect' || portableConnect) &&
-      request.method === 'POST'
-    ) {
-      if (portable && !portableConnect)
-        throw new HttpError(403, 'PWA用の登録画面を使用してください。')
+    if (url.pathname === '/api/connect')
+      throw new HttpError(
+        404,
+        'PCでPortable版の初回登録用QRコードを表示してください。',
+      )
+    if (url.pathname === '/api/portable/connect' && request.method === 'POST') {
       const parsed = z
         .object({
           token: z.string().regex(/^[a-f0-9]{64}$/),
@@ -633,6 +591,7 @@ export class RemoteServer {
         throw new HttpError(400, 'QRコードを読み取り直してください。')
       if (
         !this.enabled ||
+        !this.portableEnabled ||
         !this.invitation ||
         parsed.data.token !== this.invitation
       )
@@ -645,9 +604,6 @@ export class RemoteServer {
           409,
           'PCの処理が終わってから「接続する」を押してください。',
         )
-      const portableHostId = portableConnect
-        ? await this.portableIdentity()
-        : null
       const device = {
         id: randomUUID(),
         name: parsed.data.name,
@@ -658,7 +614,9 @@ export class RemoteServer {
       const invitation = this.invitation
       const generation = this.generation
       this.invitation = null
+      let portableHostId: string
       try {
+        portableHostId = await this.portableIdentity()
         await this.store.update((values) => {
           if (values.devices.length >= 32)
             throw new HttpError(
@@ -677,10 +635,19 @@ export class RemoteServer {
           values.devices.push(device)
         })
       } catch (error) {
-        if (generation === this.generation) this.invitation = invitation
+        if (
+          generation === this.generation &&
+          this.portableEnabled &&
+          !this.invitation
+        )
+          this.invitation = invitation
         throw error
       }
-      if (generation !== this.generation || !this.enabled) {
+      if (
+        generation !== this.generation ||
+        !this.enabled ||
+        !this.portableEnabled
+      ) {
         await this.store.update((values) => {
           values.devices = values.devices.filter(
             (item) => item.id !== device.id,
@@ -691,31 +658,22 @@ export class RemoteServer {
           '端末の登録が中止されました。PCでQRコードを表示し直してください。',
         )
       }
-      this.connections = []
-      this.portableConnections = []
+      if (!this.invitation) this.portableConnections = []
       this.notify()
-      response.setHeader(
-        'Set-Cookie',
-        `dance_device=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${this.options.tls ? '; Secure' : ''}`,
-      )
-      if (portableConnect) {
-        this.portableDevices.add(device.id)
-        json(response, 200, {
-          session: this.session(device.id),
-          deviceToken: token,
-          hostId: portableHostId,
-        })
-      } else json(response, 200, this.session(device.id))
+      json(response, 200, {
+        session: this.session(device.id),
+        deviceToken: token,
+        hostId: portableHostId,
+      })
       return
     }
     if (url.pathname.startsWith('/api/')) {
       const device = this.authorized(request)
-      if (portable) this.portableDevices.add(device.id)
       const audio = /^\/api\/portable\/audio\/([1-9]\d*)(\/metadata)?$/.exec(
         url.pathname,
       )
       if (audio && request.method === 'GET') {
-        if (!portable || !this.options.audioPath)
+        if (!this.options.audioPath)
           throw new HttpError(403, 'PWAから接続してください。')
         try {
           const { metadata, bytes } = await portableAudio(
@@ -806,10 +764,8 @@ export class RemoteServer {
         json(
           response,
           200,
-          remoteLibrary(
-            this.options.library(),
-            (value) => createHash('sha256').update(value).digest('hex'),
-            portable,
+          remoteLibrary(this.options.library(), (value) =>
+            createHash('sha256').update(value).digest('hex'),
           ),
         )
         return
@@ -896,8 +852,7 @@ export class RemoteServer {
         this.streams.set(response, device.id)
         if (includeNextPlayback) this.nextPlaybackStreams.add(response)
         this.send(response, 'session', this.session(device.id))
-        if (portable)
-          this.send(response, REMOTE_TAG_PRIORITY_EVENT, this.tagPriority)
+        this.send(response, REMOTE_TAG_PRIORITY_EVENT, this.tagPriority)
         this.notify()
         response.on('close', () => {
           this.streams.delete(response)
@@ -917,32 +872,8 @@ export class RemoteServer {
         json(response, 200, { ok: true })
         return
       }
-      throw new HttpError(404, '見つかりません。')
     }
-    if (request.method !== 'GET') throw new HttpError(405, '無効な操作です。')
-    const asset = /^\/assets\/([a-zA-Z0-9_.-]+\.(js|css|png|svg))$/.exec(
-      url.pathname,
-    )
-    if (url.pathname !== '/' && url.pathname !== '/remote.html' && !asset)
-      throw new HttpError(404, '見つかりません。')
-    const file = asset
-      ? path.join(this.options.staticRoot, 'assets', asset[1])
-      : path.join(this.options.staticRoot, 'remote.html')
-    let bytes: Buffer
-    try {
-      bytes = await readFile(file)
-    } catch {
-      throw new HttpError(404, '見つかりません。')
-    }
-    response.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-    )
-    response.setHeader(
-      'Content-Type',
-      asset ? assetTypes[asset[2]] : 'text/html; charset=utf-8',
-    )
-    response.end(bytes)
+    throw new HttpError(404, '見つかりません。')
   }
   async close() {
     this.portableEnabled = false

@@ -4,6 +4,7 @@ import type {
   RemoteLibrary,
   RemoteSettings,
 } from '../../../shared/remote'
+import { matchesAlbumTrack, type AlbumTrackFilter } from '../../../shared/tags'
 import type {
   AlbumSaveStatus,
   MusicClient,
@@ -345,7 +346,11 @@ export class PortableClient implements MusicClient {
     if (this.target === 'local') return this.localIds.has(id)
     return this.availableRemoteIds.has(id)
   }
-  async restoreLocalSelection({ trackKey, entryId }: StoredPlaybackSelection) {
+  async restoreLocalSelection({
+    trackKey,
+    entryId,
+    albumTrackKeys,
+  }: StoredPlaybackSelection) {
     const id = this.local.savedTrackId(trackKey)
     if (id === undefined) return
     const track = this.local.savedTrack(id)
@@ -366,7 +371,11 @@ export class PortableClient implements MusicClient {
         return
       }
     }
-    await this.local.playback.restoreSelection(track, this.albumContext(viewId))
+    const context = this.albumContext(
+      viewId,
+      albumTrackKeys ? { trackKeys: albumTrackKeys } : undefined,
+    )
+    await this.local.playback.restoreSelection(track, context)
   }
   get savedTrackIds() {
     return new Set(this.localIds.keys())
@@ -492,7 +501,7 @@ export class PortableClient implements MusicClient {
       if (!id) throw new Error('この曲を端末に保存してから再生してください。')
       return this.local.select(
         id,
-        this.albumContext(selected.trackId),
+        this.albumContext(selected.trackId, selected.albumFilter),
         null,
         selected.type === 'playTrack' ||
           !this.local.playback.settings.selectOnly,
@@ -505,19 +514,45 @@ export class PortableClient implements MusicClient {
     }
     return this.local.command(selected)
   }
-  private albumContext(trackId: number) {
+  private albumContext(
+    trackId: number,
+    filter?: AlbumTrackFilter | { trackKeys: readonly string[] },
+  ) {
     const album = this.library.albums.find((album) =>
       album.tracks.some((track) => track.id === trackId),
     )
-    if (album)
-      return this.context(
-        `portable-album:${album.id}`,
-        album.tracks.map((track) => ({
-          id: String(track.id),
-          trackId: track.id,
-        })),
-        false,
+    if (!album) return
+    const tracks =
+      filter && 'query' in filter
+        ? album.tracks.filter((track) =>
+            matchesAlbumTrack(
+              track,
+              album.title,
+              filter.query,
+              'styles' in filter ? filter.styles : filter.style,
+            ),
+          )
+        : album.tracks
+    if (!tracks.some((track) => track.id === trackId))
+      throw new Error(
+        '曲の情報が変わりました。絞り込み結果から曲を選び直してください。',
       )
+    const context = this.context(
+      `${filter ? 'filtered' : 'portable'}-album:${album.id}`,
+      tracks.map((track) => ({ id: String(track.id), trackId: track.id })),
+      false,
+    )
+    if (filter) context.filtered = true
+    if (filter && 'trackKeys' in filter) {
+      const itemsByKey = new Map(
+        context.items.map((item) => [item.track.key, item]),
+      )
+      context.items = filter.trackKeys.flatMap((key) => {
+        const item = itemsByKey.get(key)
+        return item ? [item] : []
+      })
+    }
+    return context
   }
   refreshAlbumPlayback() {
     const track = this.local.playback.track

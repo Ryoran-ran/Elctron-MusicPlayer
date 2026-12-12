@@ -5,6 +5,7 @@ import {
   type RemoteRequest,
 } from '../../../shared/remote'
 import type { LibrarySnapshot } from '../../../shared/types'
+import { matchesAlbumTrack } from '../../../shared/tags'
 import type { PlayerState } from './usePlayer'
 import { errorMessage } from '../../utils/errors'
 import { recordHistory, withHistoryActor } from './history'
@@ -103,9 +104,30 @@ export function useRemoteHost(
         if (command.type === 'reserve') {
           if (!p.reserveTrack(album, track, data.token, command.kind))
             throw new Error('曲を選択してから予約してください。')
-        } else if (command.type === 'playTrack')
-          p.playTrack(album, track, data.token)
-        else p.selectTrack(album, track, data.token)
+          return
+        }
+        const filter = command.albumFilter
+        const albumTrackIds =
+          filter &&
+          new Set(
+            album.tracks
+              .filter((item) =>
+                matchesAlbumTrack(
+                  item,
+                  album.title,
+                  filter.query,
+                  'styles' in filter ? filter.styles : filter.style,
+                ),
+              )
+              .map((item) => item.id),
+          )
+        if (albumTrackIds && !albumTrackIds.has(track.id))
+          throw new Error(
+            '曲の情報が変わりました。絞り込み結果から曲を選び直してください。',
+          )
+        if (command.type === 'playTrack')
+          p.playTrack(album, track, data.token, albumTrackIds)
+        else p.selectTrack(album, track, data.token, albumTrackIds)
         return
       }
       switch (command.type) {

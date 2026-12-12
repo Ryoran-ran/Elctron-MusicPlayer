@@ -30,6 +30,7 @@ export interface LocalPlaybackItem {
 export interface LocalPlaybackContext {
   id: string
   items: LocalPlaybackItem[]
+  filtered?: true
 }
 interface Selection extends LocalPlaybackItem {
   context: LocalPlaybackContext
@@ -448,6 +449,11 @@ export class LocalPlayback {
   }
   get queueEntryId() {
     return (this.pendingLoad?.selection ?? this.selection)?.entryId ?? null
+  }
+  get filteredAlbumTrackKeys() {
+    const current = this.pendingLoad?.selection ?? this.selection
+    const context = (current?.reserved?.resume ?? current)?.context
+    if (context?.filtered) return context.items.map(({ track }) => track.key)
   }
   get loadingTrack() {
     return this.pendingLoad !== null
@@ -1442,6 +1448,9 @@ export class LocalPlayback {
   }
   reserve(track: SavedTrack, kind: 'next' | 'final') {
     if (!this.track) throw new Error('曲を選択してから予約してください。')
+    const keys = this.filteredAlbumTrackKeys
+    if (keys && !keys.includes(track.key))
+      throw new Error('絞り込んだ再生範囲の曲を予約してください。')
     this.reservation = { track, kind }
     this.prepareNextSource()
     this.notify()

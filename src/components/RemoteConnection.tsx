@@ -30,9 +30,6 @@ export function RemoteConnection({
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
   const [certificateSaved, setCertificateSaved] = useState(false)
   const [portablePending, setPortablePending] = useState<boolean | null>(null)
-  const [connectionKind, setConnectionKind] = useState<'remote' | 'portable'>(
-    status.portableEnabled ? 'portable' : 'remote',
-  )
   const [forgetting, setForgetting] = useState<string | null>(null)
   const [tab, setTab] = useState(initialTab)
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(
@@ -76,15 +73,9 @@ export function RemoteConnection({
       setBusy(false)
     }
   }
-  const connection = status.connections[selected] ?? status.connections[0]
-  const portable = connectionKind === 'portable' && !!status.portableEnabled
-  const shownConnection = portable
-    ? (status.portableConnections?.[selected] ??
-      status.portableConnections?.[0])
-    : connection
-  const shownAddresses = portable
-    ? (status.portableAddresses ?? [])
-    : status.addresses
+  const shownConnections = status.portableConnections
+  const shownConnection = shownConnections[selected] ?? shownConnections[0]
+  const shownAddresses = status.portableAddresses
   function copyUrl(url: string) {
     setCopiedUrl(null)
     void perform(async () => {
@@ -95,7 +86,7 @@ export function RemoteConnection({
   return (
     <dialog
       ref={dialog}
-      className={`album-editor remote-connection${portable ? ' portable-connection' : ''}`}
+      className="album-editor remote-connection portable-connection"
       aria-labelledby="remote-title"
       onCancel={(event) => {
         event.preventDefault()
@@ -207,7 +198,7 @@ export function RemoteConnection({
                 void perform(async () => {
                   try {
                     await window.libraryApi.setPortableRemoteEnabled(enabled)
-                    setConnectionKind(enabled ? 'portable' : 'remote')
+                    setCopiedUrl(null)
                   } finally {
                     setPortablePending(null)
                   }
@@ -216,73 +207,37 @@ export function RemoteConnection({
             />
             <span>
               <strong>スマホでの再生・音源保存を許可</strong>
-              <small>端末への音源保存・信頼できるLAN専用</small>
+              <small>PCの遠隔操作・端末への音源保存・信頼できるLAN専用</small>
             </span>
           </label>
         )}
-        {status.portableEnabled && (
-          <div
-            className="remote-connection-kind"
-            role="group"
-            aria-label="開く画面"
-          >
-            <button
-              className="button secondary"
-              aria-pressed={!portable}
-              disabled={busy}
-              onClick={() => {
-                setConnectionKind('remote')
-                setCopiedUrl(null)
-              }}
-            >
-              従来のリモコン
-            </button>
-            <button
-              className="button secondary"
-              aria-pressed={portable}
-              disabled={busy}
-              onClick={() => {
-                setConnectionKind('portable')
-                setCopiedUrl(null)
-              }}
-            >
-              PC・スマホで再生
-            </button>
+        {!!shownAddresses.length && !shownConnection && (
+          <div className="remote-saved-address">
+            <p>
+              登録済みの端末でPortable版を開き、「PCで再生」を選ぶとPCの音楽を操作できます。
+            </p>
+            {shownAddresses.map((item) => (
+              <div className="remote-saved-address-row" key={item.url}>
+                <code>{item.url.split('#')[0]}</code>
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  aria-label={`${item.label}の接続用URLをコピー`}
+                  onClick={() => copyUrl(item.url)}
+                >
+                  <Copy size={15} />
+                  URLをコピー
+                </button>
+              </div>
+            ))}
           </div>
         )}
-        {status.enabled &&
-          !!status.addresses.length &&
-          (!portable || !shownConnection) && (
-            <div className="remote-saved-address">
-              <p>
-                {portable
-                  ? 'スマホで統合画面を開くと、上部の「PCで再生」「端末で再生」で再生先を切り替えられます。'
-                  : '登録済みの端末は、このアドレスを開いて「操作する」を押してください。'}
-              </p>
-              {shownAddresses.map((item) => (
-                <div className="remote-saved-address-row" key={item.url}>
-                  <code>{item.url.split('#')[0]}</code>
-                  <button
-                    className="button secondary"
-                    disabled={busy}
-                    aria-label={`${item.label}の接続用URLをコピー`}
-                    onClick={() => copyUrl(item.url)}
-                  >
-                    <Copy size={15} />
-                    URLをコピー
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         {shownConnection ? (
           <>
             <p className="editor-description">
-              {portable
-                ? 'スマホでQRコードを読み取り、端末名を入力してPCに接続してください。音源保存はPC接続中のみ利用できます。統合画面のHTTPS公開が必要です。'
-                : '同じWi-Fiにつなぎ、QRコードまたは初回登録用URLから端末を登録してください。'}
+              QRコードでPortable版を開き、端末名を入力してPCに接続してください。
             </p>
-            {status.connections.length > 1 && (
+            {shownConnections.length > 1 && (
               <label className="remote-address-label">
                 接続先
                 <select
@@ -293,7 +248,7 @@ export function RemoteConnection({
                     setCopiedUrl(null)
                   }}
                 >
-                  {status.connections.map((item, index) => (
+                  {shownConnections.map((item, index) => (
                     <option value={index} key={item.url}>
                       {item.label}
                     </option>
@@ -305,15 +260,12 @@ export function RemoteConnection({
               <img
                 className="remote-qr"
                 src={shownConnection.qrCode}
-                alt={
-                  portable ? 'PC・スマホ再生用QRコード' : '端末接続用QRコード'
-                }
+                alt="PC・スマホ再生用QRコード"
               />
               <div className="remote-copy-registration">
                 <p
                   className="remote-url"
-                  data-remote-url={connection?.url}
-                  data-portable-url={portable ? shownConnection.url : undefined}
+                  data-portable-url={shownConnection.url}
                 >
                   {shownConnection.url.split('#')[0]}
                 </p>
@@ -326,13 +278,15 @@ export function RemoteConnection({
                   初回登録用URLをコピー
                 </button>
                 <p>
-                  {portable
-                    ? 'ホーム画面版で使う場合は、先に統合画面をホーム画面に追加し、その中の「QRコードを読み取る」から登録してください。'
-                    : '別のPCでは、このURLをブラウザーで開いて登録できます。'}
+                  ホーム画面版で使う場合は、先にPortable版をホーム画面に追加し、その中の「QRコードを読み取る」から登録してください。
                 </p>
               </div>
             </div>
           </>
+        ) : status.enabled && !status.portableEnabled ? (
+          <p className="editor-description">
+            Portable版のQRコードを表示するには、「スマホでの再生・音源保存を許可」をオンにしてください。
+          </p>
         ) : (
           <div className="remote-connected">
             <p>初めて使う端末をQRコード・URLから登録できます。</p>
@@ -408,12 +362,9 @@ export function RemoteConnection({
         )}
         <p className="remote-copy-status" role="status">
           {copiedUrl &&
-          [
-            ...status.connections,
-            ...status.addresses,
-            ...(status.portableConnections ?? []),
-            ...(status.portableAddresses ?? []),
-          ].some((item) => item.url === copiedUrl)
+          [...shownConnections, ...shownAddresses].some(
+            (item) => item.url === copiedUrl,
+          )
             ? 'URLをコピーしました。'
             : ''}
         </p>

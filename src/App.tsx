@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -23,6 +24,7 @@ import {
   RefreshCw,
   X,
   Download,
+  Upload,
   Pencil,
   Plus,
   Trash2,
@@ -70,6 +72,9 @@ import { usePlaybackShortcuts } from './features/player/usePlaybackShortcuts'
 import { useRemoteHost } from './features/player/useRemoteHost'
 import { RemoteConnection } from './components/RemoteConnection'
 import { AlbumEditor } from './components/AlbumEditor'
+import { AlbumSearch } from './components/AlbumSearch'
+import { AlbumTrackCsvDialog } from './components/AlbumTrackCsvDialog'
+import { ALBUM_CSV_EXPORT, ALBUM_CSV_IMPORT } from '../shared/album-track-csv'
 import { CoverEditor } from './components/CoverEditor'
 import {
   PlaylistAddDialog,
@@ -95,11 +100,14 @@ import {
 import { errorMessage } from './utils/errors'
 import { TagFilter, TagList } from './components/Tags'
 import {
+  albumDanceStyles,
   albumMatchesTags,
+  matchesAlbumTrack,
   otherTrackTags,
   trackMatchesTags,
   trackTagHeading,
   uniqueTags,
+  type DanceStyle,
 } from '../shared/tags'
 
 import {
@@ -164,6 +172,7 @@ export default function App() {
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null)
   const [adjustingCover, setAdjustingCover] = useState<Album | null>(null)
   const [editingTrack, setEditingTrack] = useState<Track | null>(null)
+  const [csvAlbumId, setCsvAlbumId] = useState<number | null>(null)
   const [trackOtherTags, setTrackOtherTags] =
     useState<TrackOtherTagDetails | null>(null)
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
@@ -191,6 +200,10 @@ export default function App() {
   const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([])
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
+  const [albumSearch, setAlbumSearch] = useState<{
+    query: string
+    styles: DanceStyle[]
+  }>({ query: '', styles: [] })
   const [tagPriority, setTagPriority] = useState(false)
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   const scrollRef = useRef<HTMLElement | null>(null)
@@ -218,6 +231,7 @@ export default function App() {
     setEditingAlbum(null)
     setAdjustingCover(null)
     setEditingTrack(null)
+    setCsvAlbumId(null)
     setDeletingTrack(null)
     setShowDeleted(false)
     setPlaylistDraft(null)
@@ -230,6 +244,7 @@ export default function App() {
   }, [remote.status.controlled])
   const selected =
     library?.albums.find((album) => album.id === selectedId) ?? null
+  const csvAlbum = library?.albums.find((album) => album.id === csvAlbumId)
   const selectedPlaylist = library?.playlists.find(
     (item) => item.id === selectedPlaylistId,
   )
@@ -268,10 +283,35 @@ export default function App() {
   ).sort((a, b) => a.localeCompare(b, 'ja'))
   const filteredAlbums =
     library?.albums.filter((album) => albumMatchesTags(album, tagFilters)) ?? []
-  const filteredTracks =
-    selected?.tracks.filter((track) =>
-      trackMatchesTags(selected, track, tagFilters),
-    ) ?? []
+  const styleOptions = useMemo(
+    () => albumDanceStyles(selected?.tracks ?? []),
+    [selected],
+  )
+  const selectedStyles = useMemo(
+    () => albumSearch.styles.filter((style) => styleOptions.includes(style)),
+    [albumSearch.styles, styleOptions],
+  )
+  const albumQuery = albumSearch.query.normalize('NFKC').toLowerCase().trim()
+  const filteredTracks = useMemo(
+    () =>
+      selected?.tracks.filter(
+        (track) =>
+          matchesAlbumTrack(
+            track,
+            selected.title,
+            albumQuery,
+            selectedStyles,
+          ) && trackMatchesTags(selected, track, tagFilters),
+      ) ?? [],
+    [selected, albumQuery, selectedStyles, tagFilters],
+  )
+  const albumTrackIds = useMemo(
+    () =>
+      selectedStyles.length
+        ? new Set(filteredTracks.map((track) => track.id))
+        : undefined,
+    [filteredTracks, selectedStyles.length],
+  )
   const matchingTracks = tagFilters.length
     ? filteredAlbums.flatMap((album) =>
         album.tracks
@@ -330,6 +370,9 @@ export default function App() {
       'updateAlbum',
       'addTracks',
       'updateTrack',
+      'exportAlbumTrackCsv',
+      'previewAlbumTrackCsv',
+      'applyAlbumTrackCsv',
       'deleteTrack',
       'purgeTrack',
       'restoreTrack',
@@ -596,6 +639,8 @@ export default function App() {
     if (!fromGroup) setSelectedGroupId(null)
     setSelectingTracks(false)
     setSelectedTrackIds([])
+    if (selectedId !== album.id || showPlaylists || showGroups)
+      setAlbumSearch({ query: '', styles: [] })
     setSelectedId(album.id)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }
@@ -802,6 +847,15 @@ export default function App() {
     const track = editingTrack
     if (!track) throw new Error('編集する曲が見つかりません。')
     await commitChange(() => window.libraryApi.updateTrack(track.id, details))
+  }
+
+  async function exportAlbumTrackCsv(albumId: number) {
+    try {
+      if (await window.libraryApi.exportAlbumTrackCsv(albumId))
+        setNotice('曲情報をCSVで書き出しました。')
+    } catch (failure) {
+      setNotice(errorMessage(failure))
+    }
   }
 
   async function removeTrack(): Promise<void> {
@@ -1131,6 +1185,26 @@ export default function App() {
                     >
                       <Pencil size={16} /> 情報を編集
                     </button>
+                    <TrackMenu
+                      label={`${selected.title}のアルバム操作`}
+                      disabled={busy || !ready}
+                      items={[
+                        {
+                          label: ALBUM_CSV_EXPORT,
+                          ariaLabel: ALBUM_CSV_EXPORT,
+                          icon: <Download size={16} />,
+                          disabled: !selected.tracks.length,
+                          onSelect: () => void exportAlbumTrackCsv(selected.id),
+                        },
+                        {
+                          label: ALBUM_CSV_IMPORT,
+                          ariaLabel: ALBUM_CSV_IMPORT,
+                          icon: <Upload size={16} />,
+                          disabled: !selected.tracks.length,
+                          onSelect: () => setCsvAlbumId(selected.id),
+                        },
+                      ]}
+                    />
                   </div>
                   <p>{selected.artist || 'アーティスト未登録'}</p>
                   <TagList tags={selected.tags} />
@@ -1218,10 +1292,17 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <TagFilter
-                  tags={allTags}
-                  selected={tagFilters}
-                  onChange={setTagFilters}
+                <AlbumSearch
+                  key={selected.id}
+                  query={albumSearch.query}
+                  styles={selectedStyles}
+                  options={styleOptions}
+                  tags={tagFilters}
+                  tagOptions={allTags}
+                  onApply={({ tags, ...search }) => {
+                    setAlbumSearch(search)
+                    setTagFilters(tags)
+                  }}
                 />
                 {selectingTracks && (
                   <div
@@ -1346,6 +1427,7 @@ export default function App() {
                                   selected,
                                   track,
                                   library.token,
+                                  albumTrackIds,
                                 )
                               }
                             >
@@ -1398,6 +1480,7 @@ export default function App() {
                                     selected,
                                     track,
                                     library.token,
+                                    albumTrackIds,
                                   )
                                 }
                               >
@@ -1417,9 +1500,7 @@ export default function App() {
                   </p>
                 )}
                 {selected.tracks.length > 0 && !filteredTracks.length && (
-                  <p className="empty-tracks">
-                    選んだタグに一致する曲がありません。絞り込みをクリアするとすべての収録曲を表示します。
-                  </p>
+                  <p className="empty-tracks">一致する曲がありません。</p>
                 )}
               </AudioDropZone>
             </>
@@ -1786,6 +1867,26 @@ export default function App() {
           showOtherTagSuggestions={showOtherTagSuggestions}
           onSave={saveTrack}
           onClose={() => setEditingTrack(null)}
+        />
+      )}
+      {csvAlbum && (
+        <AlbumTrackCsvDialog
+          key={csvAlbum.id}
+          title={csvAlbum.title}
+          onPreview={(csv) =>
+            window.libraryApi.previewAlbumTrackCsv(csvAlbum.id, csv)
+          }
+          onApply={async (csv, preview) => {
+            await commitChange(() =>
+              window.libraryApi.applyAlbumTrackCsv(
+                csvAlbum.id,
+                csv,
+                preview.revision,
+              ),
+            )
+            setNotice(`${preview.changes.length}曲の情報を更新しました。`)
+          }}
+          onClose={() => setCsvAlbumId(null)}
         />
       )}
       {trackOtherTags && (

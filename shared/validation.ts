@@ -176,6 +176,7 @@ export const preferencesSchema = playbackPreferencesSchema
   .extend({
     tagPriority: z.boolean().default(false),
     showOtherTagSuggestions: z.boolean().default(true),
+    portableQrOnly: z.boolean().optional(),
     playbackMode: z.enum(PLAYBACK_MODES).default('single'),
     startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
     trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
@@ -193,12 +194,16 @@ export const preferencesSchema = playbackPreferencesSchema
     width: z.number().int().min(920).max(7680),
     height: z.number().int().min(640).max(4320),
   })
-  .transform((values) => ({
-    ...values,
-    // Preserve the behavior of profiles saved before the explicit switches.
-    startDelayEnabled: values.startDelayEnabled ?? values.startDelay > 0,
-    trackGapEnabled: values.trackGapEnabled ?? values.trackGap > 0,
-  }))
+  .transform((values) => {
+    // Read profiles written by the temporary QR switch without retaining it.
+    delete values.portableQrOnly
+    return {
+      ...values,
+      // Preserve the behavior of profiles saved before the explicit switches.
+      startDelayEnabled: values.startDelayEnabled ?? values.startDelay > 0,
+      trackGapEnabled: values.trackGapEnabled ?? values.trackGap > 0,
+    }
+  })
 
 export const defaultPreferences = {
   libraryRoot: null,

@@ -6,20 +6,24 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test'
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import sharp from 'sharp'
 import QRCode from 'qrcode'
-import { portableLaunchUrl } from '../../shared/portable'
+import { portableLaunchUrl, readPortableLaunch } from '../../shared/portable'
 import { X509Certificate, createHash } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
 import { createTestCA } from '../helpers/certificate'
 import { expectFixedEditorFooter } from '../helpers/editor-footer'
+import { PORTABLE, server, stopServer } from '../helpers/portable-server'
 const require = createRequire(import.meta.url)
-const PORTABLE = 'http://localhost:4174/'
+
+function pcInvitation(portableUrl: string) {
+  return new URL(readPortableLaunch(new URL(portableUrl).hash)!)
+}
 
 test('PC exports a public CA, cancels without saving, offers native sharing on Mac and recovers from missing certificates', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-share-ui-'))
@@ -157,46 +161,6 @@ function silence() {
   data.write('data', 36)
   data.writeUInt32LE(data.length - 44, 40)
   return data
-}
-async function server() {
-  // Reuse only this workspace's static build; never stop a user-started server.
-  const existing = await fetch(`${PORTABLE}sw.js`)
-    .then((response) => (response.ok ? response.text() : null))
-    .catch(() => null)
-  if (
-    existing !== null &&
-    existing === (await readFile('out/portable/sw.js', 'utf8'))
-  )
-    return null
-  const child = spawn(process.execPath, ['portable/scripts/serve.mjs'], {
-    env: {
-      ...process.env,
-      PORTABLE_BASE: '/',
-      PORTABLE_PORT: '4174',
-      PORTABLE_HOST: '127.0.0.1',
-      DANCE_PWA_CERT: '',
-      DANCE_PWA_KEY: '',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  await new Promise<void>((resolve, reject) => {
-    child.once('error', reject)
-    child.once('exit', (code) =>
-      reject(new Error(`PWA test server exited: ${code}`)),
-    )
-    child.stdout!.on('data', (data) => {
-      if (String(data).includes('Portable PWA:')) resolve()
-    })
-  })
-  return child
-}
-async function stopServer(child: ChildProcess | null) {
-  if (!child || child.exitCode !== null) return
-  const ended = new Promise<void>((resolve) =>
-    child.once('exit', () => resolve()),
-  )
-  child.kill()
-  await ended
 }
 async function launch(
   profile: string,
@@ -652,8 +616,13 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .click()
     // Selection and search still use the original song.
     await preview
-      .getByRole('searchbox', { name: '曲・アルバムを検索' })
-      .fill('01 ワルツ')
+      .getByRole('button', { name: '曲名・種目で絞り込む', exact: true })
+      .click()
+    const albumSearch = preview.getByRole('dialog', {
+      name: 'アルバム内を絞り込む',
+    })
+    await albumSearch.getByRole('searchbox').fill('01 ワルツ')
+    await albumSearch.getByRole('button', { name: '適用', exact: true }).click()
     await expect(preview.locator('.remote-track')).toHaveCount(1)
     const setPreviewOffline = (offline: boolean) =>
       app.evaluate(
@@ -807,7 +776,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       await window.libraryApi.startRemote()
       return window.libraryApi.setPortableRemoteEnabled(true)
     })
-    const connection = new URL(status.connections[0].url)
+    const connection = pcInvitation(status.portableConnections[0].url)
     connection.hostname = '127.0.0.1'
     await closePlayer(preview)
     await connectionPage(preview)
@@ -828,6 +797,15 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await selectedPreviewTrack.click()
     await expect.poll(() => paused(preview)).toBe(false)
     const previewMenu = await menu(preview)
+    await previewMenu
+      .getByRole('button', { name: 'アプリを更新', exact: true })
+      .click()
+    await expect(
+      previewMenu
+        .getByRole('alert')
+        .filter({ hasText: '再生を停止してからアプリを更新してください。' }),
+    ).toBeVisible()
+    expect(await paused(preview)).toBe(false)
     await Promise.all([
       preview.waitForEvent('load', { timeout: 5000 }),
       previewMenu.getByRole('button', { name: 'ページを再読み込み' }).click(),
@@ -863,11 +841,12 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
         script: updatedWorker,
       },
     )
-    await preview.evaluate(async () => {
-      await (await navigator.serviceWorker.ready).update()
-    })
+    await expect(
+      preview.locator('.portable-header .portable-update-button'),
+    ).toHaveCount(0)
     const update = (await menu(preview)).getByRole('button', {
-      name: 'アプリの更新を適用',
+      name: 'アプリを更新',
+      exact: true,
     })
     await expect(update).toBeVisible()
     await Promise.all([
@@ -880,7 +859,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(selectedPreviewTrack.locator('..')).toHaveClass(/\bactive\b/)
     expect(await paused(preview)).toBe(true)
     await expect.poll(() => counts(preview)).toEqual({ tracks: 7, media: 7 })
-    await expect(preview.locator('.portable-update-badge')).toHaveCount(0)
+    await expect(preview.locator('.portable-update-button')).toHaveCount(0)
     expect(await preview.evaluate(() => caches.keys())).toEqual([
       expect.stringMatching(/-preview-update$/),
     ])
@@ -987,7 +966,7 @@ test('Portable reconnects after a PC app restart without QR registration and res
       await window.libraryApi.startRemote()
       return window.libraryApi.setPortableRemoteEnabled(true)
     })
-    const connection = new URL(status.connections[0].url)
+    const connection = pcInvitation(status.portableConnections[0].url)
     connection.hostname = '127.0.0.1'
     // Keep the Portable browser alive independently, like a real phone, while
     // only the PC server app exits and restarts. No PC preload is exposed.
@@ -1042,7 +1021,7 @@ app.on('window-all-closed', () => app.quit());`,
     )
     expect(restarted.portableEnabled).toBe(true)
     expect(restarted.controlled).toBe(false)
-    expect(restarted.connections).toEqual([])
+    expect(restarted.portableConnections).toEqual([])
     expect(restarted.devices.map((device) => device.id)).toEqual([registered])
     await expect(networkStatus(page)).toContainText('PC接続中')
     await pc.evaluate(() => window.libraryApi.setPortableRemoteEnabled(false))
@@ -1087,7 +1066,7 @@ test('connection settings persist and the disconnect banner stays visible across
       await window.libraryApi.startRemote()
       return window.libraryApi.setPortableRemoteEnabled(true)
     })
-    const connection = new URL(status.connections[0].url)
+    const connection = pcInvitation(status.portableConnections[0].url)
     connection.hostname = '127.0.0.1'
     const page = await portable(app)
     const settings = () => connectionPage(page)
@@ -1191,11 +1170,12 @@ test('connection settings persist and the disconnect banner stays visible across
     await settings()
     await expect(url).toHaveValue(connection.origin)
     // A PC-side revoked registration can still be replaced using a fresh QR.
-    const fresh = new URL(
+    const fresh = pcInvitation(
       await pc.evaluate(async () => {
         const status = await window.libraryApi.getRemoteStatus()
         await window.libraryApi.forgetRemoteDevice(status.devices[0].id)
-        return (await window.libraryApi.startRemote()).connections[0].url
+        return (await window.libraryApi.startRemote()).portableConnections[0]
+          .url
       }),
     )
     fresh.hostname = '127.0.0.1'
@@ -1236,9 +1216,10 @@ test('connection settings persist and the disconnect banner stays visible across
     await expect(network).toHaveAccessibleDescription(/この端末で操作中/)
     expect(page.url()).toBe(libraryURL)
 
-    const invitation = new URL(
+    const invitation = pcInvitation(
       await pc.evaluate(
-        async () => (await window.libraryApi.startRemote()).connections[0].url,
+        async () =>
+          (await window.libraryApi.startRemote()).portableConnections[0].url,
       ),
     )
     invitation.hostname = '127.0.0.1'
@@ -1453,7 +1434,7 @@ test('connection settings persist and the disconnect banner stays visible across
   }
 })
 
-test('a waiting Portable update marks the management button in both layouts', async () => {
+test('a waiting Portable update can be applied directly from the header in both layouts', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-update-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -1469,7 +1450,7 @@ test('a waiting Portable update marks the management button in both layouts', as
       Object.assign(registration, { installing, waiting: null })
       Object.defineProperty(navigator, 'serviceWorker', {
         value: Object.assign(new EventTarget(), {
-          controller: worker,
+          controller: {},
           register: async () => registration,
           ready: Promise.resolve(registration),
         }),
@@ -1481,20 +1462,22 @@ test('a waiting Portable update marks the management button in both layouts', as
       })
     })
     await page.reload()
-    const phone = page.getByRole('button', { name: 'メニューを開く' })
-    await expect(phone).toBeVisible()
-    await expect(page.locator('.portable-update-badge')).toHaveCount(0)
-    await page.evaluate(() => window.dispatchEvent(new Event('test-update')))
-    await expect(phone.locator('.portable-update-badge')).toBeVisible()
-    await expect(phone).toHaveAccessibleDescription('アプリの更新があります')
-    await page.setViewportSize({ width: 1440, height: 900 })
-    const desktop = page.locator('.remote-header').getByRole('button', {
-      name: '接続・管理',
+    const update = page.getByRole('button', {
+      name: 'アプリを更新',
+      exact: true,
     })
-    await expect(desktop.locator('.portable-update-badge')).toBeVisible()
-    await expect(page.locator('.portable-update-badge')).toHaveCount(1)
-    await desktop.click()
-    await page.getByRole('button', { name: 'アプリの更新を適用' }).click()
+    await expect(update).toHaveCount(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('test-update')))
+    await page.setViewportSize({ width: 320, height: 568 })
+    await expect(update).toBeInViewport({ ratio: 1 })
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(update).toBeVisible()
+    await update.click()
     await expect(page.locator('body')).toHaveAttribute(
       'data-update-message',
       'APPLY_UPDATE',
@@ -1513,7 +1496,8 @@ test('Portable album cards keep Japanese title order after saving and reloading 
   try {
     const pc = await app.firstWindow()
     const folders = []
-    const titles = ['ひまわり', 'バラ', 'アルバム10', 'アルバム2']
+    const longTitle = 'アルバム10 ダンス教室のためのスタンダード練習曲集'
+    const titles = ['ひまわり', 'バラ', longTitle, 'アルバム2']
     for (const [index, title] of titles.entries()) {
       const folder = path.join(root, title)
       await mkdir(folder)
@@ -1546,9 +1530,9 @@ test('Portable album cards keep Japanese title order after saving and reloading 
     const registration = await pc.evaluate(async () => {
       await window.libraryApi.startRemote()
       const status = await window.libraryApi.setPortableRemoteEnabled(true)
-      return status.connections[0].url
+      return status.portableConnections[0].url
     })
-    const link = new URL(registration)
+    const link = pcInvitation(registration)
     link.hostname = '127.0.0.1'
     const page = await portable(app)
     await connectionPage(page)
@@ -1560,7 +1544,7 @@ test('Portable album cards keep Japanese title order after saving and reloading 
     await closeMenu(page)
 
     const albumTitles = page.locator('.remote-albums .remote-card-text strong')
-    const expected = ['アルバム2', 'アルバム10', 'バラ', 'ひまわり']
+    const expected = ['アルバム2', longTitle, 'バラ', 'ひまわり']
     await expect(albumTitles).toHaveText(expected)
     await page.setViewportSize({ width: 390, height: 844 })
     const artwork = page.locator('.remote-album-cards img')
@@ -1586,14 +1570,83 @@ test('Portable album cards keep Japanese title order after saving and reloading 
           }
         }),
       )
-    expect(cardSizes.slice(0, 3).map(({ top }) => top)).toEqual(
-      Array(3).fill(cardSizes[0].top),
-    )
+    expect(cardSizes[1].top).toBe(cardSizes[0].top)
+    expect(cardSizes[2].top).toBeGreaterThan(cardSizes[1].top)
+    expect(cardSizes[3].top).toBe(cardSizes[2].top)
     for (const { width, height, spaceBelowText } of cardSizes) {
-      expect(width).toBeLessThan(125)
+      expect(width).toBeGreaterThan(150)
       expect(height).toBeCloseTo(width, 1)
       expect(spaceBelowText).toBeLessThanOrEqual(2)
     }
+    const grid = page.locator('.remote-album-cards')
+    const columns = () =>
+      grid.evaluate(
+        (element) =>
+          getComputedStyle(element).gridTemplateColumns.split(' ').length,
+      )
+    for (const [width, height, expectedColumns] of [
+      [320, 568, 2],
+      [390, 844, 2],
+      [430, 932, 2],
+      [768, 1024, 4],
+      [1024, 768, 5],
+      [1180, 820, 6],
+      [1366, 768, 6],
+      [1920, 1080, 9],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await expect.poll(columns).toBe(expectedColumns)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width)
+    }
+    await page.setViewportSize({ width: 1024, height: 768 })
+    const sidebar = page.locator('.portable-sidebar')
+    await expect(sidebar).toHaveCSS('width', '64px')
+    await page.getByRole('button', { name: 'サイドバーを開く' }).click()
+    await expect(sidebar).toHaveCSS('width', '230px')
+    await expect.poll(columns).toBe(4)
+    await page.getByRole('button', { name: 'サイドバーを閉じる' }).click()
+    await expect.poll(columns).toBe(5)
+    await page.getByRole('button', { name: '再生詳細を開く' }).click()
+    await expect.poll(columns).toBe(3)
+    await closePlayer(page)
+    await expect.poll(columns).toBe(5)
+
+    await page.setViewportSize({ width: 320, height: 568 })
+    const footer = page.locator('.remote-player')
+    const lastCard = grid.getByRole('button').last()
+    await expect(footer).toHaveClass(/remote-compact-player/)
+    await expect
+      .poll(() =>
+        footer.evaluate((player) => {
+          const shell = player.closest('.remote-shell')!
+          return (
+            parseFloat(getComputedStyle(shell).paddingBottom) >=
+            player.getBoundingClientRect().height
+          )
+        }),
+      )
+      .toBe(true)
+    await grid.evaluate((element) => {
+      const shell = element.closest('.remote-shell')!
+      shell.scrollTop = shell.scrollHeight
+      window.scrollTo(0, document.documentElement.scrollHeight)
+    })
+    expect(
+      await lastCard.evaluate((card) => card.getBoundingClientRect().bottom),
+    ).toBeLessThan((await footer.boundingBox())!.y)
+    await expect(footer).toBeInViewport({ ratio: 1 })
+    expect((await footer.boundingBox())!.height).toBeLessThan(90)
+    await expect(albumTitles.nth(1)).toHaveCSS('-webkit-line-clamp', '2')
+    expect(
+      await grid
+        .locator('.remote-album-save-status')
+        .evaluateAll((statuses) =>
+          statuses.every((status) => status.scrollWidth <= status.clientWidth),
+        ),
+    ).toBe(true)
+    await page.setViewportSize({ width: 390, height: 844 })
     for (const [index, title] of titles.entries()) {
       await page
         .getByRole('button', { name: `${title} 1曲`, exact: true })
@@ -1684,6 +1737,82 @@ test('Portable lets the same file picker save several songs to either destinatio
   }
 })
 
+test('Portable album overflow exports and updates a device album through CSV', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-album-csv-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    const second = silence()
+    second[200] = 1
+    await importAudioFiles(page, [
+      { name: 'First.wav', mimeType: 'audio/wav', buffer: silence() },
+      { name: 'Second.wav', mimeType: 'audio/wav', buffer: second },
+    ])
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: '端末から取り込み 2曲', exact: true })
+      .click()
+    const exported = path.join(root, 'album.csv')
+    await app.evaluate(({ session }, file) => {
+      session
+        .fromPartition('persist:portable-proof')
+        .once('will-download', (_event, item) => item.setSavePath(file))
+    }, exported)
+    await (
+      await albumMenu(page, '端末から取り込み')
+    )
+      .getByRole('button', { name: '曲情報をCSVで書き出す' })
+      .click()
+    await expect
+      .poll(async () =>
+        (await readFile(exported, 'utf8').catch(() => '')).includes('"Second"'),
+      )
+      .toBe(true)
+    const csv = await readFile(exported, 'utf8')
+    const changed = csv.replace(
+      '"First","","0","","","",""',
+      '"練習曲","","0","132","ジルバ","デモ",""',
+    )
+    await (
+      await albumMenu(page, '端末から取り込み')
+    )
+      .getByRole('button', { name: 'CSVから一括更新' })
+      .click()
+    const editor = page.getByRole('dialog', { name: 'CSVから一括更新' })
+    await editor
+      .getByLabel('CSVファイル')
+      .setInputFiles({
+        name: 'album.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from(changed),
+      })
+    await expect(editor.getByRole('status')).toHaveText('1曲を更新')
+    await expect(trackTitle(page, '練習曲')).toHaveCount(0)
+    await editor.getByRole('button', { name: '一括更新する' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(trackTitle(page, '練習曲')).toBeVisible()
+    await page.reload()
+    await expect(trackTitle(page, '練習曲')).toBeVisible()
+    await (
+      await trackMenu(page, '練習曲')
+    )
+      .getByRole('button', { name: '曲の情報を編集' })
+      .click()
+    const trackEditor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await expect(
+      trackEditor.getByRole('spinbutton', { name: 'BPM' }),
+    ).toHaveValue('132')
+    await expect(
+      trackEditor.getByRole('button', { name: 'ジルバ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable imports folders and manages directly imported albums offline', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-edit-album-'))
   const host = await server()
@@ -1734,6 +1863,9 @@ test('Portable imports folders and manages directly imported albums offline', as
     await expectFixedEditorFooter(albumEditor)
     await albumEditor.getByLabel('アルバム名').fill('Lesson')
     await albumEditor.getByLabel('アーティスト名').fill('My band')
+    await albumEditor
+      .getByRole('textbox', { name: 'その他のタグ' })
+      .fill('パーティ')
     await albumEditor.getByLabel('メモ').fill('レッスン用')
     await albumEditor.getByRole('button', { name: '保存する' }).click()
     await expect(page.getByRole('heading', { name: 'Lesson' })).toBeVisible()
@@ -1793,18 +1925,31 @@ test('Portable imports folders and manages directly imported albums offline', as
     ).toBeVisible()
     await trackEditor
       .getByRole('group', { name: 'ダンス種目' })
+      .getByRole('group', { name: 'スタンダード', exact: true })
       .getByRole('button', { name: 'ワルツ', exact: true })
       .click()
+    const jitterbug = trackEditor
+      .getByRole('group', { name: 'パーティダンス', exact: true })
+      .getByRole('button', { name: 'ジルバ', exact: true })
+    await jitterbug.click()
     await trackEditor
       .getByRole('textbox', { name: 'その他のタグ' })
       .fill('デモ, レッスン, 予備')
+    await expect(
+      trackEditor.getByRole('button', { name: 'タグ「デモ」を外す' }),
+    ).toBeVisible()
     await trackEditor.getByLabel('曲名').fill('Waltz Edited')
     await trackEditor.getByRole('spinbutton', { name: 'BPM' }).fill('93.5')
+    await trackEditor.getByLabel('メモ').fill('レッスンの最後に再生')
     await trackEditor.getByRole('button', { name: '保存する' }).click()
-    await expect(trackTitle(page, 'Waltz Edited')).toBeVisible()
-    const waltzTime = trackTitle(page, 'Waltz Edited').locator(
-      '.remote-track-time',
-    )
+    const waltz = trackTitle(page, 'Waltz Edited')
+    await expect(waltz).toBeVisible()
+    await expect(
+      waltz.locator('.portable-edit-tags, .portable-edit-memo'),
+    ).toHaveCount(0)
+    await expect(waltz.locator('strong')).toHaveCSS('white-space', 'nowrap')
+    await expect(waltz.locator('.remote-track-details')).toHaveCount(1)
+    const waltzTime = waltz.locator('.remote-track-time')
     await expect(waltzTime).toHaveText('0:30')
     await (
       await menu(page)
@@ -1813,7 +1958,7 @@ test('Portable imports folders and manages directly imported albums offline', as
       .click()
     const display = page.getByRole('dialog', { name: '表示設定', exact: true })
     const otherSuggestions = display.getByRole('switch', {
-      name: 'その他のタグ候補を表示',
+      name: 'その他のタグボタンを表示',
     })
     await otherSuggestions.click()
     await expect(otherSuggestions).not.toBeChecked()
@@ -1850,6 +1995,9 @@ test('Portable imports folders and manages directly imported albums offline', as
       trackEditor.getByRole('group', { name: 'その他のタグ候補' }),
     ).toHaveCount(0)
     await expect(
+      trackEditor.getByRole('button', { name: 'タグ「デモ」を外す' }),
+    ).toHaveCount(0)
+    await expect(
       trackEditor.getByRole('textbox', { name: 'その他のタグ' }),
     ).toHaveValue('デモ, レッスン, 予備')
     await expect(
@@ -1860,7 +2008,23 @@ test('Portable imports folders and manages directly imported albums offline', as
         .getByRole('group', { name: 'ダンス種目' })
         .getByRole('button', { name: 'ワルツ', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
+    await expect(jitterbug).toHaveAttribute('aria-pressed', 'true')
     await trackEditor.getByRole('button', { name: 'キャンセル' }).click()
+    await (
+      await albumMenu(page, 'Lesson')
+    )
+      .getByRole('button', { name: 'アルバム情報を編集' })
+      .click()
+    await expect(
+      albumEditor.getByRole('group', { name: 'その他のタグ候補' }),
+    ).toHaveCount(0)
+    await expect(
+      albumEditor.getByRole('button', { name: 'タグ「パーティ」を外す' }),
+    ).toHaveCount(0)
+    await expect(
+      albumEditor.getByRole('textbox', { name: 'その他のタグ' }),
+    ).toHaveValue('パーティ')
+    await albumEditor.getByRole('button', { name: 'キャンセル' }).click()
     await (
       await albumMenu(page, 'Lesson')
     )
@@ -1897,10 +2061,10 @@ test('Portable imports folders and manages directly imported albums offline', as
     const tagRow = playerDetails.locator('.remote-player-detail-tags')
     await expect(tagRow.locator('.track-other-tag:visible')).toHaveText([
       'ワルツ',
-      'デモ',
+      'ジルバ',
     ])
     await expect(tagRow.locator('.track-other-tag-count:visible')).toHaveText(
-      '+2',
+      '+3',
     )
     const body = playerDetails.locator('.remote-player-details-body')
     expect(
@@ -1911,13 +2075,27 @@ test('Portable imports folders and manages directly imported albums offline', as
     const playerMenu = playerDetails.getByRole('button', {
       name: '再生中の曲のメニュー',
     })
+    const tagMenuItem = playerDetails.getByRole('button', {
+      name: 'タグ一覧',
+      exact: true,
+    })
     await playerMenu.click()
-    await playerDetails
-      .getByRole('button', { name: 'タグ一覧', exact: true })
-      .click()
+    await expect(tagMenuItem).toBeVisible()
+    await expect(
+      playerDetails.getByRole('button', {
+        name: 'アルバムを開く',
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await playerMenu.press('Escape')
+    await expect(tagMenuItem).not.toBeVisible()
+    await expect(playerDetails).toBeVisible()
+    await playerMenu.click()
+    await tagMenuItem.click()
     const playerTags = page.getByRole('dialog', { name: 'タグ', exact: true })
     await expect(playerTags.getByRole('listitem')).toHaveText([
       'ワルツ',
+      'ジルバ',
       'デモ',
       'レッスン',
       '予備',
@@ -2259,9 +2437,9 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
     for (const width of [320, 430, 820, 1024, 1440, 1920]) {
       const height = width >= 1440 ? 760 : 900
       await page.setViewportSize({ width, height })
-      if (width >= 1100)
+      if (width >= 1000)
         await expect(page.locator('.remote-shell')).toHaveClass(
-          /portable-desktop/,
+          width >= 1280 ? /portable-sidebar-full/ : /portable-sidebar-compact/,
         )
       else
         await expect(page.locator('.remote-shell')).not.toHaveClass(
@@ -2333,7 +2511,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       await page.keyboard.press('Escape')
       await expect(drawer).not.toBeVisible()
       await expect(
-        width >= 1100
+        width >= 1000
           ? page
               .locator('.remote-header')
               .getByRole('button', { name: '接続・管理', exact: true })
@@ -2349,7 +2527,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       const player = page.locator('.remote-player')
       const bounds = (await player.boundingBox())!
       expect(bounds.height).toBeLessThan(300)
-      if (width < 1100) {
+      if (width < 1000) {
         await expect(player).toHaveClass(/remote-compact-player/)
         expect(bounds.height).toBeLessThan(110)
         await expect(
@@ -2358,8 +2536,8 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       } else await expect(player).not.toHaveClass(/remote-compact-player/)
       expect(bounds.y + bounds.height).toBeCloseTo(height, 0)
       const cover = (await player.locator('.remote-cover').boundingBox())!
-      expect(cover.width).toBeLessThanOrEqual(width >= 1100 ? 56 : 48)
-      expect(cover.height).toBeLessThanOrEqual(width >= 1100 ? 56 : 48)
+      expect(cover.width).toBeLessThanOrEqual(width >= 1000 ? 56 : 48)
+      expect(cover.height).toBeLessThanOrEqual(width >= 1000 ? 56 : 48)
       expect(
         (await page.locator('.remote-search').boundingBox())!.y + 48,
       ).toBeLessThan(bounds.y)
@@ -2368,7 +2546,7 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true)
-      if (width >= 1100) {
+      if (width >= 1280) {
         const sidebar = page.getByRole('complementary', {
           name: 'ライブラリのサイドバー',
         })
@@ -2448,8 +2626,8 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
       .evaluate((a) => (a as HTMLAudioElement).currentSrc)
     for (const [width, height] of [
       [820, 1000],
-      [1024, 768],
-      [1099, 900],
+      [1024, 1366],
+      [900, 768],
     ]) {
       await page.setViewportSize({ width, height })
       const mini = page.locator('.remote-compact-player')
@@ -2618,7 +2796,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
   try {
     let page = await portable(app)
     await expect(
-      page.getByRole('button', { name: 'アプリの更新を適用', exact: true }),
+      page.getByRole('button', { name: 'アプリを更新', exact: true }),
     ).not.toBeVisible()
     await importMusic(page)
     const file = {
@@ -2964,26 +3142,18 @@ test('portable song rows use source icons and player titles scroll automatically
           .locator('audio')
           .evaluate((audio) => (audio as HTMLAudioElement).currentSrc),
       ).toBe(source)
-      const actions = details.getByRole('button', {
-        name: '再生中の曲のメニュー',
-        exact: true,
-      })
       const openAlbum = details.getByRole('button', {
-        name: 'アルバムを開く',
+        name: '端末から取り込みを開く',
         exact: true,
       })
-      await actions.click()
       await expect(openAlbum).toBeVisible()
-      await actions.press('Escape')
-      await expect(openAlbum).not.toBeVisible()
-      await expect(details).toBeVisible()
-      await actions.click()
+      await expect(openAlbum.locator('.lucide-chevron-right')).toBeVisible()
       const bounds = await openAlbum.boundingBox()
       expect(bounds).not.toBeNull()
       expect(bounds!.x).toBeGreaterThanOrEqual(0)
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
       await page.screenshot({
-        path: `.test-data/portable-player-menu-${width}.png`,
+        path: `.test-data/portable-player-album-${width}.png`,
       })
       await openAlbum.click()
       await expect(details).not.toBeVisible()
@@ -3123,9 +3293,9 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     const url = await pc.evaluate(async () => {
       await window.libraryApi.startRemote()
       const status = await window.libraryApi.setPortableRemoteEnabled(true)
-      return status.connections[0].url
+      return status.portableConnections[0].url
     })
-    const link = new URL(url)
+    const link = pcInvitation(url)
     link.hostname = '127.0.0.1'
     const page = await portable(app)
     await connectionPage(page)
@@ -3479,9 +3649,9 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
     const original = await panel
-      .locator('[data-remote-url]')
-      .getAttribute('data-remote-url')
-    const link = new URL(original!)
+      .locator('[data-portable-url]')
+      .getAttribute('data-portable-url')
+    const link = pcInvitation(original!)
     link.hostname = '127.0.0.1'
     await expect(
       panel.getByRole('img', { name: 'PC・スマホ再生用QRコード', exact: true }),
@@ -3938,6 +4108,217 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
   }
 })
 
+test('album dance-style filtering scopes continuous and repeat playback on the PC and device', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-style-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const pc = await app.firstWindow()
+    const source = path.join(root, 'Style Lesson')
+    await mkdir(source)
+    const titles = ['01 First', '02 Tango', '03 Last', '04 Untagged']
+    for (const [index, title] of titles.entries()) {
+      const audio = silence()
+      audio[200] = index + 1
+      await writeFile(path.join(source, `${title}.wav`), audio)
+    }
+    await app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [folder],
+      })
+    }, source)
+    await pc.getByRole('button', { name: '音源を追加', exact: true }).click()
+    await pc
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    await pc.evaluate(async () => {
+      const album = (await window.libraryApi.initialize()).library!.albums[0]
+      for (const [index, track] of album.tracks.entries()) {
+        const styles = [['Waltz'], ['タンゴ', 'Mambo'], ['ワルツ'], []]
+        await window.libraryApi.updateTrack(track.id, {
+          title: track.title,
+          artist: track.artist,
+          memo: track.memo,
+          trackNumber: track.trackNumber,
+          tags: styles[index],
+        })
+      }
+    })
+    await pc.reload()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    const registration = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      return (await window.libraryApi.setPortableRemoteEnabled(true))
+        .portableConnections[0].url
+    })
+    const link = pcInvitation(registration)
+    link.hostname = '127.0.0.1'
+    const page = await portable(
+      app,
+      false,
+      PORTABLE + new URL(portableLaunchUrl(link.href)).hash,
+    )
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(networkStatus(page)).toContainText('PC接続中')
+    await closeMenu(page)
+    await claim(page)
+    await page
+      .getByRole('button', { name: 'Style Lesson 4曲', exact: true })
+      .click()
+    const filter = page.getByRole('button', { name: '曲名・種目で絞り込む' })
+    const searchDialog = page.getByRole('dialog', {
+      name: 'アルバム内を絞り込む',
+    })
+    const checkbox = (name: string) =>
+      searchDialog.getByRole('checkbox', { name, exact: true })
+    const clear = searchDialog.getByRole('button', {
+      name: 'クリア',
+      exact: true,
+    })
+    const apply = searchDialog.getByRole('button', {
+      name: '適用',
+      exact: true,
+    })
+    const chooseStyles = async (...styles: string[]) => {
+      await filter.click()
+      if (await clear.isEnabled()) await clear.click()
+      for (const style of styles) await checkbox(style).check()
+      await apply.click()
+      await expect(searchDialog).toHaveCount(0)
+    }
+    await page.setViewportSize({ width: 320, height: 568 })
+    await filter.click()
+    await expect(searchDialog.getByRole('checkbox')).toHaveCount(3)
+    await expect(apply).toBeInViewport({ ratio: 1 })
+    await checkbox('ワルツ').check()
+    await searchDialog
+      .getByRole('group', { name: 'パーティダンス', exact: true })
+      .getByRole('checkbox', { name: 'マンボ', exact: true })
+      .check()
+    await searchDialog.getByRole('searchbox').fill('Tango')
+    await apply.click()
+    await expect(filter.getByText('2種目')).toBeVisible()
+    await expect(trackTitle(page, '02 Tango')).toBeVisible()
+    await expect(trackTitle(page, '01 First')).toHaveCount(0)
+    await filter.click()
+    await expect(checkbox('ワルツ')).toBeChecked()
+    await expect(checkbox('マンボ')).toBeChecked()
+    await clear.click()
+    await searchDialog.getByRole('button', { name: '絞り込みを閉じる' }).click()
+    await expect(trackTitle(page, '01 First')).toHaveCount(0)
+    await chooseStyles()
+    await expect(trackTitle(page, '01 First')).toBeVisible()
+    await page.setViewportSize({ width: 430, height: 932 })
+    await downloadAlbum(page, 'Style Lesson')
+    await expect.poll(() => counts(page)).toEqual({ tracks: 4, media: 4 })
+    await page.setViewportSize({ width: 1280, height: 860 })
+
+    const footer = page.getByRole('contentinfo', { name: '再生操作' })
+    const mode = footer.getByRole('combobox', {
+      name: '再生モード',
+      exact: true,
+    })
+    const nowPlaying = footer.locator('.remote-mini-track strong')
+    const waitForCommand = () =>
+      expect(page.locator('.remote-shell')).toHaveAttribute(
+        'aria-busy',
+        'false',
+      )
+    const setMode = async (value: 'continuous' | 'repeat-album') => {
+      await mode.selectOption(value)
+      await expect(mode).toHaveValue(value)
+      await waitForCommand()
+    }
+    const [first, tango, last, untagged] = titles
+    for (const target of [pc, page]) {
+      if (target === page) {
+        await page
+          .getByRole('button', { name: '端末で再生', exact: true })
+          .click()
+        await page
+          .getByRole('dialog', { name: '再生先の切り替え' })
+          .getByRole('button', { name: '停止して切り替え', exact: true })
+          .click()
+        await expect(
+          page.getByRole('button', { name: '端末で再生', exact: true }),
+        ).toHaveAttribute('aria-pressed', 'true')
+      }
+      await setMode('continuous')
+      await chooseStyles('ワルツ')
+      await expect(trackTitle(page, tango)).toHaveCount(0)
+      await expect(trackTitle(page, untagged)).toHaveCount(0)
+      const selection =
+        target === pc
+          ? page.waitForResponse(
+              (response) =>
+                new URL(response.url()).pathname === '/api/command' &&
+                response.request().postDataJSON()?.type === 'selectTrack',
+            )
+          : null
+      await trackTitle(page, first).click()
+      if (selection) {
+        const response = await selection
+        expect(response.ok(), await response.text()).toBe(true)
+      }
+      await expect(nowPlaying).toHaveText(first)
+      await chooseStyles('タンゴ')
+      await expect(trackTitle(page, first)).toHaveCount(0)
+      await expect(nowPlaying).toHaveText(first)
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(last)
+      await finishAudio(page, target)
+      await expect.poll(() => paused(target)).toBe(true)
+      await expect(nowPlaying).toHaveText(last)
+
+      await setMode('repeat-album')
+      await chooseStyles('ワルツ')
+      await trackTitle(page, last).click()
+      await expect.poll(() => paused(target)).toBe(false)
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(first)
+
+      await setMode('continuous')
+      await chooseStyles('ワルツ', 'マンボ')
+      await expect(trackTitle(page, untagged)).toHaveCount(0)
+      await trackTitle(page, first).click()
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(tango)
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(last)
+      await finishAudio(page, target)
+      await expect.poll(() => paused(target)).toBe(true)
+      await expect(nowPlaying).toHaveText(last)
+
+      await chooseStyles()
+      await expect(trackTitle(page, untagged)).toBeVisible()
+      await trackTitle(page, first).click()
+      await finishAudio(page, target)
+      await expect(nowPlaying).toHaveText(tango)
+    }
+
+    await setMode('repeat-album')
+    await chooseStyles('ワルツ', 'マンボ')
+    await trackTitle(page, last).click()
+    await expect(nowPlaying).toHaveText(last)
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.reload()
+    await expect(nowPlaying).toHaveText(last)
+    await expect(filter.getByText('2種目')).toHaveCount(0)
+    await footer.getByRole('button', { name: '再生', exact: true }).click()
+    await finishAudio(page)
+    await expect(nowPlaying).toHaveText(first)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('playback modes share the album view and download while connected, without sending local playback to the PC', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-destination-'))
   const host = await server()
@@ -3986,10 +4367,10 @@ test('playback modes share the album view and download while connected, without 
     await panel
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
-    const link = new URL(
+    const link = pcInvitation(
       (await panel
-        .locator('[data-remote-url]')
-        .getAttribute('data-remote-url'))!,
+        .locator('[data-portable-url]')
+        .getAttribute('data-portable-url'))!,
     )
     link.hostname = '127.0.0.1'
     const page = await portable(app)
@@ -4274,10 +4655,10 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await panel
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
-    const link = new URL(
+    const link = pcInvitation(
       (await panel
-        .locator('[data-remote-url]')
-        .getAttribute('data-remote-url'))!,
+        .locator('[data-portable-url]')
+        .getAttribute('data-portable-url'))!,
     )
     link.hostname = '127.0.0.1'
     const page = await portable(app)
@@ -5250,10 +5631,10 @@ test('device lists stay independent of PC lists, retain unavailable references a
     await panel
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
-    const link = new URL(
+    const link = pcInvitation(
       (await panel
-        .locator('[data-remote-url]')
-        .getAttribute('data-remote-url'))!,
+        .locator('[data-portable-url]')
+        .getAttribute('data-portable-url'))!,
     )
     link.hostname = '127.0.0.1'
     const page = await portable(app)
@@ -5541,18 +5922,20 @@ async function localSettings(page: Page) {
   await expect(settings).toContainText('この端末だけの設定です')
   return settings
 }
-async function finishAudio(page: Page) {
+async function finishAudio(page: Page, playbackPage = page) {
   await expect(page.locator('.remote-shell')).toHaveAttribute(
     'aria-busy',
     'false',
   )
-  await expect.poll(() => paused(page)).toBe(false)
+  await expect.poll(() => paused(playbackPage)).toBe(false)
   await expect
     .poll(() =>
-      page.locator('audio').evaluate((a) => (a as HTMLAudioElement).duration),
+      playbackPage
+        .locator('audio')
+        .evaluate((a) => (a as HTMLAudioElement).duration),
     )
     .toBeGreaterThan(0)
-  await page.locator('audio').evaluate((element) => {
+  await playbackPage.locator('audio').evaluate((element) => {
     const audio = element as HTMLAudioElement
     audio.currentTime = audio.duration - 0.1
   })
@@ -5892,9 +6275,9 @@ test('the Portable countdown has distinct mini-player actions and extends past t
       await expect(
         mini.locator('.remote-compact-buttons .lucide-square'),
       ).toHaveCount(1)
-      await expect(
-        mini.getByRole('progressbar', { name: '再生位置' }),
-      ).toHaveCount(0)
+      await expect(mini.getByRole('slider', { name: '再生位置' })).toHaveCount(
+        0,
+      )
       expect(
         await mini.evaluate(
           (element) => element.scrollWidth <= element.clientWidth,
@@ -5911,9 +6294,7 @@ test('the Portable countdown has distinct mini-player actions and extends past t
     await start.click()
     await expect(timer).toHaveCount(0)
     await expect.poll(() => paused(page)).toBe(false)
-    await expect(
-      mini.getByRole('progressbar', { name: '再生位置' }),
-    ).toBeVisible()
+    await expect(mini.getByRole('slider', { name: '再生位置' })).toBeVisible()
     await page.setViewportSize({ width: 320, height: 900 })
     expect((await mini.boundingBox())!.height).toBeCloseTo(timerHeight, 0)
     await mini.getByRole('button', { name: '停止', exact: true }).click()
@@ -6012,20 +6393,73 @@ test('the desktop Portable player stays slim and opens track information alongsi
       .selectOption('single')
     await settings.getByRole('button', { name: '保存する' }).click()
     await expect(footerMode).toHaveValue('single')
-    await trackTitle(page, 'Practice').click()
-    await expect(footerMode).toBeVisible()
-    await expect(footerSettings).toBeVisible()
     const trigger = footer.getByRole('button', { name: '再生詳細を開く' })
     const panel = page.getByRole('dialog', { name: '曲の情報' })
+    const closeInfo = panel.getByRole('button', { name: '再生詳細を閉じる' })
+    const infoMenu = panel.getByRole('button', { name: '曲の情報のメニュー' })
+    const moveInfo = (side: '左' | '右') =>
+      panel.getByRole('button', {
+        name: `曲の情報を${side}に表示`,
+        exact: true,
+      })
+    const openAlbum = panel.getByRole('button', {
+      name: '端末から取り込みを開く',
+      exact: true,
+    })
+    await trigger.click()
+    await expect(
+      panel.getByRole('heading', { name: '曲を選択してください' }),
+    ).toBeVisible()
+    await expect(openAlbum).toHaveCount(0)
+    await infoMenu.click()
+    await expect(moveInfo('左')).toBeVisible()
+    await infoMenu.press('Escape')
+    await expect(moveInfo('左')).not.toBeVisible()
+    await closeInfo.click()
     const search = page.getByRole('searchbox', { name: '曲・アルバムを検索' })
     const height = (await footer.boundingBox())!.height
     expect(height).toBeLessThan(90)
+    const bottomSeek = footer.getByRole('slider', {
+      name: '再生位置',
+      exact: true,
+    })
+    const [
+      triggerBounds,
+      seekBounds,
+      modeBounds,
+      settingsBounds,
+      footerBounds,
+    ] = await Promise.all([
+      trigger.boundingBox(),
+      bottomSeek.boundingBox(),
+      footerMode.boundingBox(),
+      footerSettings.boundingBox(),
+      footer.boundingBox(),
+    ])
+    expect(seekBounds!.width).toBeLessThan(380)
+    expect(seekBounds!.x + seekBounds!.width).toBeLessThan(modeBounds!.x)
+    expect(modeBounds!.x + modeBounds!.width).toBeLessThan(settingsBounds!.x)
+    expect(settingsBounds!.x + settingsBounds!.width).toBeLessThan(
+      triggerBounds!.x,
+    )
+    expect(
+      footerBounds!.x +
+        footerBounds!.width -
+        triggerBounds!.x -
+        triggerBounds!.width,
+    ).toBeLessThan(30)
+    await trackTitle(page, 'Practice').click()
+    await expect(footerMode).toBeVisible()
+    await expect(footerSettings).toBeVisible()
     await trigger.click()
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await expect(trigger).not.toBeFocused()
-    const closeInfo = panel.getByRole('button', { name: '再生詳細を閉じる' })
+    await expect(footer).toBeHidden()
     await expect(closeInfo).not.toBeFocused()
     await expect(panel.getByRole('heading', { name: 'Practice' })).toBeVisible()
+    await expect(openAlbum).toBeEnabled()
+    await expect(openAlbum.locator('.lucide-chevron-right')).toBeVisible()
+    await expect(
+      panel.getByRole('button', { name: 'アルバムを開く', exact: true }),
+    ).toHaveCount(0)
     await expect(footer.getByRole('slider', { name: '音量' })).toHaveCount(0)
     await expect(footer.getByRole('button', { name: '次の曲' })).toHaveCount(0)
     await expect(panel.getByRole('slider', { name: '音量' })).toBeVisible()
@@ -6040,9 +6474,7 @@ test('the desktop Portable player stays slim and opens track information alongsi
         })),
       )
     expect(transportButtons.map(({ label }) => label)).toEqual([
-      '5秒戻る',
       'パネルで今すぐ再生',
-      '5秒進む',
       'パネルで停止',
       '次の曲',
     ])
@@ -6054,22 +6486,20 @@ test('the desktop Portable player stays slim and opens track information alongsi
     ).toBeEnabled()
     await panel.getByRole('button', { name: '速度を5%上げる' }).click()
     await expect(panel).toContainText('105%')
-    const [infoBounds, footerBounds, libraryBounds, coverBounds] =
-      await Promise.all([
-        panel.boundingBox(),
-        footer.boundingBox(),
-        page.locator('.remote-library').boundingBox(),
-        panel
-          .locator('.remote-player-detail-jacket > .remote-cover')
-          .boundingBox(),
-      ])
+    const [infoBounds, libraryBounds, coverBounds] = await Promise.all([
+      panel.boundingBox(),
+      page.locator('.remote-library').boundingBox(),
+      panel
+        .locator('.remote-player-detail-jacket > .remote-cover')
+        .boundingBox(),
+    ])
     expect(infoBounds!.x + infoBounds!.width).toBeCloseTo(1100, 0)
-    expect(infoBounds!.y + infoBounds!.height).toBeCloseTo(footerBounds!.y, 0)
+    expect(infoBounds!.y + infoBounds!.height).toBeCloseTo(720, 0)
     expect(libraryBounds!.x + libraryBounds!.width).toBeLessThan(infoBounds!.x)
     expect(coverBounds!.x + coverBounds!.width).toBeLessThan(
       infoBounds!.x + infoBounds!.width,
     )
-    const playBounds = transportButtons[1].bounds
+    const playBounds = transportButtons[0].bounds
     const centerY = playBounds.y + playBounds.height / 2
     let previousRight = infoBounds!.x
     for (const { bounds } of transportButtons) {
@@ -6096,26 +6526,23 @@ test('the desktop Portable player stays slim and opens track information alongsi
       exact: true,
     })
     await expect(albumHeading).toHaveCount(0)
-    await panel.getByRole('button', { name: '再生中の曲のメニュー' }).click()
-    const openAlbum = panel.getByRole('button', {
-      name: 'アルバムを開く',
-      exact: true,
-    })
     await openAlbum.click()
-    await expect(openAlbum).not.toBeVisible()
+    await expect(openAlbum).not.toBeFocused()
     await expect(albumHeading).toBeVisible()
     await expect(panel).toBeVisible()
+    expect(await paused(page)).toBe(false)
     await page
       .getByRole('button', { name: 'アルバム一覧', exact: true })
       .click()
     await expect(albumHeading).toHaveCount(0)
+    await closeInfo.click()
+    await expect(footer).toBeVisible()
     const desktopAlbum = footer.getByRole('button', {
       name: '再生中のアルバムを開く',
       exact: true,
     })
     await desktopAlbum.locator('.remote-cover').click()
     await expect(albumHeading).toBeVisible()
-    await expect(panel).toBeVisible()
     await expect(desktopAlbum).not.toBeFocused()
     expect(await paused(page)).toBe(false)
     expect(
@@ -6123,47 +6550,59 @@ test('the desktop Portable player stays slim and opens track information alongsi
         .locator('audio')
         .evaluate((audio: HTMLAudioElement) => audio.currentSrc),
     ).toBe(playingSource)
+    await trigger.click()
+    await expect(panel).toBeVisible()
+    await expect(footer).toBeHidden()
     await page.screenshot({
       path: '.test-data/portable-desktop-player-info.png',
     })
+    const currentPosition = () =>
+      page
+        .locator('audio')
+        .evaluate((audio: HTMLAudioElement) => audio.currentTime)
+    const positionBeforeMove = await currentPosition()
+    await infoMenu.click()
+    await moveInfo('左').click()
+    await expect(panel).toHaveCSS('left', '0px')
+    await expect(footer).toBeHidden()
+    await expect(openAlbum).toBeEnabled()
+    const [leftPanel, sidebar, main] = await Promise.all([
+      panel.boundingBox(),
+      page.locator('.portable-sidebar').boundingBox(),
+      page.locator('.remote-library').boundingBox(),
+    ])
+    expect(leftPanel!.width).toBeCloseTo(infoBounds!.width)
+    expect(leftPanel!.x + leftPanel!.width).toBeCloseTo(sidebar!.x)
+    expect(sidebar!.x + sidebar!.width).toBeLessThan(main!.x)
+    expect(await paused(page)).toBe(false)
+    expect(await currentPosition()).toBeGreaterThanOrEqual(positionBeforeMove)
+    expect(
+      await page
+        .locator('audio')
+        .evaluate((audio: HTMLAudioElement) => audio.currentSrc),
+    ).toBe(playingSource)
     await closeInfo.press('Space')
     await expect.poll(() => paused(page)).toBe(true)
     await expect(panel).toBeVisible()
-    const bottomSeek = footer.getByRole('slider', {
-      name: '再生位置',
-      exact: true,
-    })
     const panelSeek = panel.getByRole('slider', { name: 'パネルの再生位置' })
-    const oldPosition = Number(await bottomSeek.inputValue())
+    const oldPosition = Number(await panelSeek.inputValue())
     await panelSeek.press('ArrowRight')
     await expect
-      .poll(async () => Number(await bottomSeek.inputValue()))
+      .poll(async () => Number(await panelSeek.inputValue()))
       .toBeGreaterThan(oldPosition)
     await panel.getByRole('button', { name: 'パネルで停止' }).click()
+    await closeInfo.click()
     await expect(bottomSeek).toHaveValue('0')
-    const [triggerBounds, seekBounds, modeBounds, settingsBounds] =
-      await Promise.all([
-        trigger.boundingBox(),
-        bottomSeek.boundingBox(),
-        footerMode.boundingBox(),
-        footerSettings.boundingBox(),
-      ])
-    expect(seekBounds!.width).toBeLessThan(380)
-    expect(seekBounds!.x + seekBounds!.width).toBeLessThan(modeBounds!.x)
-    expect(modeBounds!.x + modeBounds!.width).toBeLessThan(settingsBounds!.x)
-    expect(settingsBounds!.x + settingsBounds!.width).toBeLessThan(
-      triggerBounds!.x,
-    )
-    expect(
-      footerBounds!.x +
-        footerBounds!.width -
-        triggerBounds!.x -
-        triggerBounds!.width,
-    ).toBeLessThan(30)
     expect((await footer.boundingBox())!.height).toBeCloseTo(height, 0)
+    await trigger.click()
     await page.reload()
     await expect(panel.getByRole('heading', { name: 'Practice' })).toBeVisible()
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    await expect(panel).toHaveCSS('left', '0px')
+    await infoMenu.click()
+    await moveInfo('右').press('Enter')
+    await expect(panel).toHaveCSS('right', '0px')
+    await expect(infoMenu).toBeFocused()
+    await expect(footer).toBeHidden()
     expect(await paused(page)).toBe(true)
     await closeInfo.press('Escape')
     await expect(panel).toHaveCount(0)
@@ -6176,14 +6615,13 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await expect(panel).toHaveCount(0)
     await page.setViewportSize({ width: 320, height: 900 })
     const mini = page.locator('.remote-compact-player')
-    const miniProgress = mini.getByRole('progressbar', { name: '再生位置' })
+    const miniSeek = mini.getByRole('slider', { name: '再生位置' })
     const openDetails = mini.getByRole('button', { name: '再生詳細を開く' })
     const details = page.getByRole('dialog', {
       name: '再生コントロール',
       exact: true,
     })
-    await expect(miniProgress).toBeVisible()
-    await expect(mini.getByRole('slider', { name: '再生位置' })).toHaveCount(0)
+    await expect(miniSeek).toBeVisible()
     await page
       .getByRole('button', { name: 'アルバム一覧', exact: true })
       .click()
@@ -6206,7 +6644,16 @@ test('the desktop Portable player stays slim and opens track information alongsi
       .toBeGreaterThan(1)
     await closePlayer(page)
     await expect(albumHeading).toHaveCount(0)
-    await expect(miniProgress).not.toHaveAttribute('aria-valuenow', '0')
+    await expect(miniSeek).not.toHaveValue('0')
+    await miniSeek.fill('7')
+    await miniSeek.press('ArrowRight')
+    await expect
+      .poll(() =>
+        page
+          .locator('audio')
+          .evaluate((audio: HTMLAudioElement) => audio.currentTime),
+      )
+      .toBeGreaterThan(6)
     await openDetails.locator('.remote-cover').click()
     await expect(details.getByRole('slider', { name: '音量' })).toBeVisible()
     await expect(details).toContainText('105%')
@@ -6229,17 +6676,46 @@ test('the desktop Portable player stays slim and opens track information alongsi
     await expect(details).toHaveCount(0)
     const touch = await page.context().newCDPSession(page)
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
-    await page.setViewportSize({ width: 1194, height: 834 })
+    const audio = await page.evaluateHandle(() =>
+      document.querySelector('audio')!,
+    )
+    const readPlayback = () =>
+      page.evaluate(
+        (element: HTMLAudioElement) => ({
+          sameAudio: element === document.querySelector('audio'),
+          source: element.currentSrc,
+          speed: element.playbackRate,
+          position: element.currentTime,
+          paused: element.paused,
+        }),
+        audio,
+      )
+    await mini.getByRole('button', { name: '再生', exact: true }).click()
+    await mini.getByRole('button', { name: '今すぐ再生', exact: true }).click()
+    await expect.poll(() => paused(page)).toBe(false)
+    const beforeResize = await readPlayback()
+    await page.setViewportSize({ width: 1180, height: 820 })
     await expect(page.locator('.portable-desktop')).toBeVisible()
-    await expect(miniProgress).toBeVisible()
-    await openDetails.locator('strong').click()
+    await expect(footer).toBeVisible()
+    await trigger.click()
     await expect(panel).toBeVisible()
-    await expect(details).toHaveCount(0)
-    await expect(miniProgress).toBeVisible()
+    await expect(footer).toBeHidden()
     await expect(panel.getByRole('slider', { name: '音量' })).toBeEnabled()
     expect((await panel.boundingBox())!.width).toBeGreaterThan(330)
-    await openDetails.locator('strong').click()
+    await page.setViewportSize({ width: 768, height: 1024 })
     await expect(panel).toHaveCount(0)
+    await expect(miniSeek).toBeVisible()
+    await expect(details).toBeHidden()
+    const afterResize = await readPlayback()
+    expect(afterResize).toEqual({
+      ...beforeResize,
+      position: expect.any(Number),
+    })
+    expect(afterResize.position).toBeGreaterThanOrEqual(beforeResize.position)
+    await page.setViewportSize({ width: 1180, height: 820 })
+    await expect(footer).toBeVisible()
+    await expect(panel).toBeHidden()
+    expect(await paused(page)).toBe(false)
     await touch.detach()
   } finally {
     await app.close()
@@ -6258,8 +6734,15 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await page.setViewportSize({ width: 1280, height: 1000 })
     const player = page.locator('.remote-player')
     const info = page.getByRole('dialog', { name: '曲の情報', exact: true })
-    await player.getByRole('button', { name: '再生詳細を開く' }).click()
+    const infoTrigger = player.getByRole('button', { name: '再生詳細を開く' })
+    await infoTrigger.click()
     const next = info.locator('.playback-next')
+    const panelButton = (label: string) =>
+      info.getByRole('button', { name: `パネルで${label}`, exact: true })
+    const selectAndStartInPanel = async (title: string) => {
+      await trackTitle(page, title).click()
+      await panelButton('再生').click()
+    }
     const desktopSettings = async () => {
       await info.getByRole('button', { name: '再生設定', exact: true }).click()
       return page.getByRole('dialog', { name: '再生設定', exact: true })
@@ -6326,6 +6809,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .getByRole('button', { name: '保存する', exact: true })
       .click()
     await expect(next).toHaveText('次に再生：02 Second')
+    await closePlayer(page)
     const desktopLayout = () =>
       player.evaluate((footer) =>
         [
@@ -6344,9 +6828,6 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       name: '再生開始までのカウントダウン',
     })
     await expect(desktopCountdown).toBeVisible()
-    await expect(
-      info.getByRole('button', { name: '再生設定', exact: true }),
-    ).toBeEnabled()
     await expect(
       player.getByRole('button', { name: '再生バーから再生設定を開く' }),
     ).toBeEnabled()
@@ -6371,6 +6852,8 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .click()
     await expect.poll(() => paused(page)).toBe(false)
     expect(await desktopLayout()).toEqual(beforeCountdown)
+    await infoTrigger.click()
+    await expect(player).toBeHidden()
     // Volume uses a gain stage; audio.volume remains 1, including during fades.
     const volume = info.getByRole('slider', { name: '音量', exact: true })
     await volume.press('Home')
@@ -6396,18 +6879,17 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       .click()
     await volume.press('End')
     await finishAudio(page)
-    await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '02 Second',
-    )
+    const currentTrack = info.getByRole('heading', { level: 3 })
+    await expect(currentTrack).toHaveText('02 Second')
     await expect(next).toHaveText('次に再生：03 Final')
-    await expect(player.locator('.remote-countdown')).toBeVisible()
+    await expect(info).toContainText('開始まであと')
     await expect.poll(() => paused(page)).toBe(false)
     // Pausing/resuming doesn't re-run the start timer.
-    await player.getByRole('button', { name: '一時停止', exact: true }).click()
-    await player.getByRole('button', { name: '再生', exact: true }).click()
-    await expect(player.locator('.remote-countdown')).toHaveCount(0)
+    await panelButton('一時停止').click()
+    await panelButton('再生').click()
+    await expect(info).not.toContainText('開始まであと')
     await expect.poll(() => paused(page)).toBe(false)
-    await player.getByRole('button', { name: '停止', exact: true }).click()
+    await panelButton('停止').click()
     settings = await desktopSettings()
     await settings
       .getByRole('switch', { name: '開始タイマー', exact: true })
@@ -6421,7 +6903,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
-    await selectAndStart(page, '01 First')
+    await selectAndStartInPanel('01 First')
     await expect(next).toHaveText('次に再生：01 First')
     await finishAudio(page)
     await expect
@@ -6432,9 +6914,7 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
       )
       .toBeLessThan(5)
     expect(await paused(page)).toBe(false)
-    await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '01 First',
-    )
+    await expect(currentTrack).toHaveText('01 First')
     settings = await desktopSettings()
     await settings
       .getByRole('combobox', { name: '再生モード' })
@@ -6452,16 +6932,12 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await expect(next).toHaveText('最後に再生：03 Final')
     await expect(info.getByRole('button', { name: '予約を解除' })).toBeVisible()
     await finishAudio(page)
-    await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '03 Final',
-    )
+    await expect(currentTrack).toHaveText('03 Final')
     await expect(next).toHaveText('この曲で停止')
     await expect.poll(() => paused(page)).toBe(false)
     await finishAudio(page)
     await expect.poll(() => paused(page)).toBe(true)
-    await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '03 Final',
-    )
+    await expect(currentTrack).toHaveText('03 Final')
     // Album looping returns from the last track to the first one.
     settings = await desktopSettings()
     await settings
@@ -6470,12 +6946,10 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
-    await selectAndStart(page, '03 Final')
+    await selectAndStartInPanel('03 Final')
     await expect(next).toHaveText('次に再生：01 First')
     await finishAudio(page)
-    await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '01 First',
-    )
+    await expect(currentTrack).toHaveText('01 First')
     // A fade measures wall time actually playing, rather than seek position.
     settings = await desktopSettings()
     await settings
@@ -6487,17 +6961,14 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
-    await selectAndStart(page, '01 First')
-    await expect(player).toContainText('フェードまで')
-    await player.getByRole('button', { name: '一時停止', exact: true }).click()
-    const frozen = await player.locator('.remote-play-status').innerText()
+    await selectAndStartInPanel('01 First')
+    await expect(info).toContainText('フェードまで')
+    await panelButton('一時停止').click()
+    const frozen = await info.locator('.remote-play-status').innerText()
     await page.waitForTimeout(2200)
-    expect(await player.locator('.remote-play-status').innerText()).toBe(frozen)
-    await player.getByRole('button', { name: '再生', exact: true }).click()
-    await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '02 Second',
-      { timeout: 7000 },
-    )
+    expect(await info.locator('.remote-play-status').innerText()).toBe(frozen)
+    await panelButton('再生').click()
+    await expect(currentTrack).toHaveText('02 Second', { timeout: 7000 })
     await expect.poll(() => paused(page)).toBe(false)
     expect(
       await page
@@ -6505,8 +6976,8 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
         .evaluate((a) => (a as HTMLAudioElement).currentTime),
     ).toBeLessThan(2)
     // Fade cancellation restores the user's volume and clears the countdown.
-    await selectAndStart(page, '01 First')
-    await expect(player).toContainText('フェードまで')
+    await selectAndStartInPanel('01 First')
+    await expect(info).toContainText('フェードまで')
     settings = await desktopSettings()
     await settings
       .getByRole('switch', { name: '指定時間でフェードアウト' })
@@ -6517,16 +6988,14 @@ test('local playback supports modes, timers, reservations, actual-play-time fade
     await settings
       .getByRole('button', { name: '保存する', exact: true })
       .click()
-    await expect(player).not.toContainText('フェードまで')
+    await expect(info).not.toContainText('フェードまで')
     await page
       .getByRole('button', { name: '02 Second 端末から取り込み', exact: true })
       .click()
     await expect.poll(() => paused(page)).toBe(false)
     await info.getByRole('button', { name: '次の曲', exact: true }).click()
-    await expect(page.locator('.remote-mini-track strong')).toHaveText(
-      '03 Final',
-    )
-    await player.getByRole('button', { name: '一時停止', exact: true }).focus()
+    await expect(currentTrack).toHaveText('03 Final')
+    await panelButton('一時停止').focus()
     await page.keyboard.press('Space')
     await expect.poll(() => paused(page)).toBe(true)
     await page.keyboard.press('Space')

@@ -5,11 +5,13 @@ export function EditorSaveFooter({
   error,
   saving,
   saveDisabled,
+  saveLabel = '保存する',
   onCancel,
 }: {
   error: string | null
   saving: boolean
   saveDisabled: boolean
+  saveLabel?: string
   onCancel: () => void
 }) {
   return (
@@ -34,7 +36,7 @@ export function EditorSaveFooter({
           disabled={saving || saveDisabled}
         >
           {saving && <LoaderCircle size={16} className="spin" />}
-          {saving ? '保存中…' : '保存する'}
+          {saving ? '保存中…' : saveLabel}
         </button>
       </div>
     </footer>

@@ -48,7 +48,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
   for (const key of await caches.keys()) if (key.startsWith(PREFIX) && key !== CACHE) await caches.delete(key);
   await self.clients.claim();
 })()));
-self.addEventListener('message', event => { if (event.data === 'APPLY_UPDATE') self.skipWaiting(); });
+self.addEventListener('message', event => { if (event.data === 'APPLY_UPDATE') event.waitUntil(self.skipWaiting()); });
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith(new URL('./', self.location.href).pathname)) return;

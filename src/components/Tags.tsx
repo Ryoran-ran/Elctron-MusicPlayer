@@ -1,13 +1,14 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import {
   MAX_TAG_LENGTH,
   MAX_TAGS,
   danceStyle,
-  danceStyleLabels,
+  danceStyleGroups,
   splitTags,
   tagKey,
   uniqueTags,
+  type DanceStyle,
 } from '../../shared/tags'
 import '../styles/tag-input.css'
 
@@ -42,16 +43,47 @@ export function TagList({ tags }: { tags: readonly string[] }) {
   )
 }
 
+export function DanceStyleGroups({
+  options,
+  renderStyle,
+}: {
+  options?: readonly DanceStyle[]
+  renderStyle: (style: DanceStyle) => ReactNode
+}) {
+  return (
+    <div className="dance-style-groups">
+      {danceStyleGroups.map(({ label, styles }) => {
+        const visible = options
+          ? styles.filter((style) => options.includes(style))
+          : styles
+        if (!visible.length) return null
+        return (
+          <div key={label} role="group" aria-label={label}>
+            <span className="dance-style-group-label" aria-hidden="true">
+              {label}
+            </span>
+            <div className="dance-style-choices">
+              {visible.map(renderStyle)}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function TagInput({
   value,
   onChange,
   suggestions,
   showOtherSuggestions,
+  showSelectedOtherTags = true,
 }: {
   value: TagDraft
   onChange: (value: TagDraft) => void
   suggestions: readonly string[]
   showOtherSuggestions: boolean
+  showSelectedOtherTags?: boolean
 }) {
   const id = useId()
   const tags = tagDraftValues(value)
@@ -63,7 +95,7 @@ export function TagInput({
         .filter((tag) => !danceStyle(tag) && !keys.has(tagKey(tag)))
         .slice(0, 12)
     : []
-  function toggleDanceStyle(style: string) {
+  function toggleDanceStyle(style: DanceStyle) {
     if (selectedStyles.has(style)) {
       onChange({
         danceTags: value.danceTags.filter((tag) => danceStyle(tag) !== style),
@@ -81,21 +113,23 @@ export function TagInput({
         <span className="tag-input-heading" id={`${id}-dance`}>
           ダンス種目
         </span>
-        <div className="tag-suggestions dance-tag-options">
-          {danceStyleLabels.map((style) => {
-            const selected = selectedStyles.has(style)
-            return (
-              <button
-                type="button"
-                key={style}
-                aria-pressed={selected}
-                disabled={!selected && tags.length >= MAX_TAGS}
-                onClick={() => toggleDanceStyle(style)}
-              >
-                {style}
-              </button>
-            )
-          })}
+        <div className="dance-tag-options">
+          <DanceStyleGroups
+            renderStyle={(style) => {
+              const selected = selectedStyles.has(style)
+              return (
+                <button
+                  type="button"
+                  key={style}
+                  aria-pressed={selected}
+                  disabled={!selected && tags.length >= MAX_TAGS}
+                  onClick={() => toggleDanceStyle(style)}
+                >
+                  {style}
+                </button>
+              )
+            }}
+          />
         </div>
       </div>
       <label htmlFor={id}>その他のタグ</label>
@@ -112,27 +146,29 @@ export function TagInput({
         カンマ「,」「、」で区切って入力。1つ{MAX_TAG_LENGTH}文字、種目と合わせて
         {MAX_TAGS}個まで。
       </p>
-      <div className="tag-list">
-        {otherTags.map((tag) => (
-          <button
-            type="button"
-            className="tag-chip"
-            key={tagKey(tag)}
-            aria-label={`タグ「${tag}」を外す`}
-            onClick={() =>
-              onChange({
-                ...value,
-                other: splitTags(value.other)
-                  .filter((item) => tagKey(item) !== tagKey(tag))
-                  .join(', '),
-              })
-            }
-          >
-            {tag}
-            <X size={12} />
-          </button>
-        ))}
-      </div>
+      {showSelectedOtherTags && otherTags.length > 0 && (
+        <div className="tag-list">
+          {otherTags.map((tag) => (
+            <button
+              type="button"
+              className="tag-chip"
+              key={tagKey(tag)}
+              aria-label={`タグ「${tag}」を外す`}
+              onClick={() =>
+                onChange({
+                  ...value,
+                  other: splitTags(value.other)
+                    .filter((item) => tagKey(item) !== tagKey(tag))
+                    .join(', '),
+                })
+              }
+            >
+              {tag}
+              <X size={12} />
+            </button>
+          ))}
+        </div>
+      )}
       {otherSuggestions.length > 0 && (
         <div
           className="tag-suggestions other-tag-options"

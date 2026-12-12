@@ -39,6 +39,13 @@ export const PLAYBACK_MODES = [
 ] as const
 export type PlaybackMode = (typeof PLAYBACK_MODES)[number]
 
+export function albumPlaybackTracks<T extends { id: number }>(
+  tracks: readonly T[],
+  trackIds?: ReadonlySet<number>,
+): readonly T[] {
+  return trackIds ? tracks.filter((track) => trackIds.has(track.id)) : tracks
+}
+
 // Only active tracks from the current album participate in automatic playback.
 export function nextTrackAfterEnd<T extends { id: number; missing: boolean }>(
   tracks: readonly T[],

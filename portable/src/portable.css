@@ -210,8 +210,8 @@
 }
 
 .portable-header {
-  min-height: calc(64px + env(safe-area-inset-top, 0px));
-  padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px;
+  min-height: calc(58px + env(safe-area-inset-top, 0px));
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 0 6px;
   gap: 10px;
 }
 .portable-header h1 {
@@ -219,6 +219,14 @@
   min-width: 0;
   font-size: 20px;
   white-space: nowrap;
+}
+.portable-header h1 > .portable-brand-name {
+  display: block;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-overflow: ellipsis;
 }
 .portable-header button.remote-network {
   background: transparent;
@@ -230,12 +238,19 @@
   }
 }
 .portable-compact-timeline {
-  min-height: 26px;
+  min-height: 24px;
+  margin-bottom: 2px;
+  pointer-events: auto;
+}
+.portable-compact-timeline .remote-seek {
+  flex: 1;
+  gap: 6px;
+  margin: 0;
 }
 .portable-compact-timer {
   display: flex;
   flex: 1;
-  min-height: 26px;
+  min-height: 24px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -410,28 +425,15 @@
   display: block;
   margin-top: 4px;
 }
-.portable-menu-footer button {
-  margin: 8px 0;
-  font-size: 12px;
-}
 .portable-drawer .toast-viewport {
   left: 12px;
   right: auto;
   width: min(356px, calc(92vw - 24px));
   transform: none;
 }
-.portable-menu-trigger {
-  position: relative;
-}
-.portable-update-badge {
-  position: absolute;
-  inset: -4px -4px auto auto;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px #fff;
-  pointer-events: none;
+button.portable-update-button {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
 }
 .portable-spin {
   animation: portable-spin 1s linear infinite;
@@ -466,9 +468,6 @@
   }
 }
 @media (min-width: 700px) {
-  .remote-shell.portable-shell {
-    padding-bottom: calc(var(--remote-player-height, 240px) + 24px);
-  }
   .portable-shell .remote-workspace {
     display: block;
   }
@@ -541,9 +540,36 @@
     padding: 12px 24px calc(10px + env(safe-area-inset-bottom, 0px));
     border-radius: 18px 18px 0 0;
   }
-  .portable-shell .remote-player.remote-compact-player {
-    padding: 10px 24px calc(10px + env(safe-area-inset-bottom, 0px));
-  }
+}
+.remote-shell.portable-shell {
+  --portable-footer-space: var(--remote-player-height, 0px);
+  padding-bottom: calc(var(--portable-footer-space) + 16px);
+  scroll-padding-bottom: calc(var(--portable-footer-space) + 16px);
+}
+.portable-shell:not(.portable-desktop) {
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+.portable-shell .remote-player.remote-compact-player {
+  padding: 3px max(14px, env(safe-area-inset-right, 0px))
+    calc(5px + env(safe-area-inset-bottom, 0px))
+    max(14px, env(safe-area-inset-left, 0px));
+}
+.portable-shell .remote-compact-track {
+  min-height: 48px;
+}
+.portable-shell .remote-compact-track small {
+  margin-top: 2px;
+}
+.portable-shell .remote-player.remote-obscured {
+  display: none;
+}
+.portable-shell .remote-search,
+.portable-shell .remote-tabs {
+  margin-bottom: 12px;
+}
+.portable-shell .remote-results-heading {
+  margin-bottom: 12px;
 }
 @media (prefers-reduced-motion: reduce) {
   .portable-drawer,
@@ -564,32 +590,44 @@
 /* Desktop uses the same three areas as the native app. Playback is shared
    with the narrow layout; only navigation placement and presentation change. */
 .remote-shell.portable-desktop {
+  --portable-gutter: clamp(20px, 2.5vw, 40px);
   --portable-sidebar-width: 230px;
-  --portable-info-width: clamp(320px, 29vw, 380px);
+  --portable-info-width: clamp(334px, 29vw, 380px);
   max-width: none;
   margin: 0 0 0 var(--portable-sidebar-width);
-  padding: 0 40px calc(var(--remote-player-height, 78px) + 32px);
+  padding-inline: var(--portable-gutter);
   font-size: 14px;
 }
 .remote-shell.portable-desktop.portable-player-open {
-  padding-right: calc(40px + var(--portable-info-width));
+  --portable-footer-space: 0px;
+  padding-right: calc(var(--portable-gutter) + var(--portable-info-width));
+}
+.remote-shell.portable-desktop.portable-player-left {
+  margin-left: calc(var(--portable-sidebar-width) + var(--portable-info-width));
+  padding-right: var(--portable-gutter);
+}
+.portable-player-left .portable-sidebar {
+  left: var(--portable-info-width);
 }
 .portable-player-open .portable-library-intro {
   flex-wrap: wrap;
 }
-.remote-shell.portable-desktop.portable-sidebar-closed {
+.remote-shell.portable-desktop.portable-sidebar-hidden {
   --portable-sidebar-width: 0px;
+}
+.remote-shell.portable-desktop.portable-sidebar-compact {
+  --portable-sidebar-width: 64px;
 }
 .portable-sidebar {
   position: fixed;
   z-index: 21;
   top: 0;
   left: 0;
-  bottom: var(--remote-player-height, 78px);
+  bottom: var(--portable-footer-space);
   width: var(--portable-sidebar-width);
   background: #fff;
   border-right: 1px solid var(--line);
-  padding: 30px 18px 18px;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 18px 18px;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -694,16 +732,37 @@
   font-size: 10px;
   color: var(--muted);
 }
+.portable-sidebar-compact .portable-sidebar {
+  padding-inline: 9px;
+  gap: 14px;
+}
+.portable-sidebar-compact .portable-sidebar-brand,
+.portable-sidebar-compact .remote-tabs button,
+.portable-sidebar-compact .portable-sidebar-bottom > button {
+  justify-content: center;
+  padding-inline: 0;
+}
+.portable-sidebar-compact
+  :is(
+    .portable-sidebar-brand > div,
+    .portable-sidebar-label,
+    .portable-sidebar-status,
+    .remote-tabs button > :is(span, small),
+    .portable-sidebar-bottom span,
+    .portable-sidebar-bottom > small
+  ) {
+  display: none;
+}
 .portable-desktop .portable-header {
-  min-height: 82px;
-  margin: 0 -40px;
-  padding: 16px 28px;
+  min-height: calc(62px + env(safe-area-inset-top, 0px));
+  margin-inline: calc(-1 * var(--portable-gutter));
+  padding: calc(8px + env(safe-area-inset-top, 0px)) var(--portable-gutter) 8px;
   border-bottom: 1px solid var(--line);
   background: #fff;
 }
 .portable-desktop .remote-album-back {
-  margin-inline: -40px;
-  padding-inline: 28px;
+  margin-inline: calc(-1 * var(--portable-gutter));
+  padding-inline: var(--portable-gutter);
   background: #fff;
 }
 .portable-breadcrumb {
@@ -742,7 +801,7 @@
   background: #eee8fa;
 }
 .portable-desktop .portable-toolbar {
-  margin: 18px 0 0;
+  margin: 12px 0 0;
 }
 .portable-desktop .remote-collection-source {
   margin-top: 14px;
@@ -759,26 +818,15 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 24px;
-  margin: 38px 0 34px;
-}
-.portable-library-intro > div:first-child > span {
-  color: #9381b8;
-  letter-spacing: 2.5px;
-  font-size: 9px;
-  font-weight: 700;
+  gap: 12px;
+  margin: 16px 0;
 }
 .portable-library-intro h2 {
-  margin: 16px 0 12px;
-  font-size: 32px;
+  font-size: clamp(21px, 2.1vw, 29px);
   letter-spacing: -1px;
 }
 .portable-library-intro h2 > span {
   color: #a08bda;
-}
-.portable-library-intro p {
-  color: var(--muted);
-  font-size: 13px;
 }
 .portable-library-actions {
   display: flex;
@@ -792,12 +840,12 @@
   font-size: 12px;
 }
 .portable-desktop .remote-search {
-  margin: 28px 0;
+  margin: 14px 0;
 }
 .portable-desktop .remote-results-heading {
   border-bottom: 1px solid var(--line);
-  padding-bottom: 18px;
-  margin: 0 0 24px;
+  padding-bottom: 8px;
+  margin: 0 0 14px;
 }
 .portable-desktop .remote-results-heading h2 {
   font-size: 14px;
@@ -807,19 +855,27 @@
   gap: 24px;
 }
 .portable-shell .remote-album-cards {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 102px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 156px), 1fr));
   align-items: start;
-  gap: 12px;
+  gap: 16px;
 }
-@media (min-width: 600px) {
-  .portable-shell .remote-album-cards {
-    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-    gap: 14px;
+@media (min-width: 601px) {
+  .portable-shell:not(.portable-desktop) .remote-album-cards {
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, max(156px, calc((100% - 48px) / 4))), 1fr)
+    );
   }
 }
-.portable-desktop .remote-album-cards {
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: 18px;
+@media (max-width: 600px) {
+  .portable-shell .remote-album-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .portable-shell .remote-results-heading {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
 }
 .portable-shell .remote-album-cards > button {
   display: block;
@@ -844,6 +900,9 @@
   font-size: 13px;
   line-height: 1.35;
 }
+.portable-shell .remote-album-save-status > span > span {
+  white-space: nowrap;
+}
 .portable-desktop .remote-albums > button {
   border: 0;
   background: transparent;
@@ -864,6 +923,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
+}
+.portable-desktop .remote-album-cards .remote-card-text strong {
+  display: -webkit-box;
+  white-space: normal;
 }
 .portable-desktop .remote-albums .remote-cover-placeholder > svg {
   width: 33%;
@@ -1088,15 +1151,21 @@
 }
 .portable-desktop .portable-player-info {
   z-index: 24;
-  inset: 0 0 var(--remote-player-height, 78px) auto;
+  inset: 0 0 0 auto;
   margin: 0;
   width: var(--portable-info-width);
   height: auto;
   border-left: 1px solid var(--line);
 }
+.portable-desktop.portable-player-left .portable-player-info {
+  inset: 0 auto 0 0;
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
 .portable-player-info > header {
-  min-height: 58px;
-  padding: 6px 14px 6px 22px;
+  min-height: calc(58px + env(safe-area-inset-top, 0px));
+  padding: calc(6px + env(safe-area-inset-top, 0px))
+    max(14px, env(safe-area-inset-right, 0px)) 6px 22px;
   border-bottom: 1px solid var(--line);
 }
 .portable-player-info > header h2 {
@@ -1107,7 +1176,12 @@
   order: 1;
 }
 .portable-player-info .remote-player-details-body {
-  padding: 20px 22px 24px;
+  padding: 20px max(22px, env(safe-area-inset-right, 0px))
+    calc(24px + env(safe-area-inset-bottom, 0px)) 22px;
+}
+.portable-player-left .portable-player-info > header,
+.portable-player-left .portable-player-info .remote-player-details-body {
+  padding-left: max(22px, env(safe-area-inset-left, 0px));
 }
 .portable-player-info .remote-player-detail-jacket {
   width: min(100%, 184px, 22dvh);
@@ -1545,6 +1619,23 @@
 .portable-edit-memo {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.portable-shell .remote-track-title .remote-track-details {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 0;
+}
+.remote-track-detail-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.remote-track-details .remote-track-time {
+  flex-shrink: 0;
+  white-space: pre;
 }
 
 .portable-batch-import {

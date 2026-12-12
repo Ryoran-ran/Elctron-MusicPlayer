@@ -13,7 +13,7 @@ import { errorMessage } from '../utils/errors'
 import { createTagDraft, TagInput, tagDraftValues } from './Tags'
 import { EditorSaveFooter } from './EditorSaveFooter'
 
-function TrackDialog({
+export function TrackDialog({
   title,
   busy,
   onClose,
@@ -66,6 +66,7 @@ export function TrackEditor({
   onClose,
   tagSuggestions,
   showOtherTagSuggestions,
+  showSelectedOtherTags,
 }: {
   track: Pick<
     Track,
@@ -75,6 +76,7 @@ export function TrackEditor({
   onClose: () => void
   tagSuggestions: string[]
   showOtherTagSuggestions: boolean
+  showSelectedOtherTags?: boolean
 }) {
   const id = useId()
   const [title, setTitle] = useState(track.title)
@@ -175,6 +177,7 @@ export function TrackEditor({
               onChange={setTags}
               suggestions={tagSuggestions}
               showOtherSuggestions={showOtherTagSuggestions}
+              showSelectedOtherTags={showSelectedOtherTags}
             />
             <div className="track-editor-field">
               <label htmlFor={`${id}-memo`}>メモ</label>

@@ -1,6 +1,6 @@
 {
   "name": "dance-music-library",
-  "version": "0.1.11",
+  "version": "0.2.0",
   "private": true,
   "description": "社交ダンス教室のためのローカルCDライブラリ",
   "main": "out/main/index.js",

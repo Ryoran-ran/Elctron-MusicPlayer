@@ -53,7 +53,6 @@ const history = new HistoryStore(
 )
 const remote = new RemoteServer({
   previewOrigin: () => portablePreview.activeOrigin,
-  staticRoot: path.join(directory, '../renderer'),
   storagePath: path.join(app.getPath('userData'), 'remote-devices.json'),
   library: () => library.snapshot(),
   audioPath: (id, token) => library.mediaPath(token, 'track', id),
