@@ -4,7 +4,7 @@ import {
   MAX_PLAYBACK_DELAY,
   MAX_FADE_OUT_AFTER,
 } from './playback'
-import type { LibrarySnapshot } from './types'
+import type { Album, LibrarySnapshot, Track } from './types'
 
 export const REMOTE_NEXT_PLAYBACK_QUERY = 'nextPlayback'
 export const REMOTE_STATE_PATH = `/api/state?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
@@ -22,8 +22,8 @@ export type RemoteCertificateInfo =
 
 export interface RemoteStatus {
   portableEnabled?: boolean
-  portableConnections?: { label: string; url: string; qrCode: string }[]
-  portableAddresses?: { label: string; url: string }[]
+  portableConnections: { label: string; url: string; qrCode: string }[]
+  portableAddresses: { label: string; url: string }[]
   enabled: boolean
   controlled: boolean
   connected: boolean
@@ -36,7 +36,6 @@ export interface RemoteStatus {
     controlling: boolean
   }[]
   addresses: { label: string; url: string }[]
-  connections: { label: string; url: string; qrCode: string }[]
 }
 export interface RemoteSession {
   device: { id: string; name: string }
@@ -62,7 +61,8 @@ export const EMPTY_REMOTE_STATUS: RemoteStatus = {
   controllerName: null,
   devices: [],
   addresses: [],
-  connections: [],
+  portableConnections: [],
+  portableAddresses: [],
 }
 
 export const remoteSettingsSchema = z
@@ -223,18 +223,37 @@ export interface RemoteResult {
   error?: string
 }
 
+type RemoteTrack = Pick<
+  Track,
+  'id' | 'title' | 'artist' | 'duration' | 'bpm' | 'missing' | 'tags'
+> &
+  Partial<Pick<Track, 'memo' | 'trackNumber'>>
+
+export type RemoteLibrary = Pick<
+  LibrarySnapshot,
+  'queue' | 'playlists' | 'groups'
+> & {
+  albums: (Pick<
+    Album,
+    'id' | 'title' | 'artist' | 'tags' | 'coverAdjustment'
+  > & {
+    coverUrl: string | null
+    memo?: string
+    tracks: RemoteTrack[]
+  })[]
+}
+
 // A browser receives display data and IDs, never filesystem paths or the media token.
 export function remoteLibrary(
   snapshot: LibrarySnapshot,
   version: (value: string) => string,
-  includeSavedMetadata = false,
-) {
+): RemoteLibrary {
   return {
     albums: snapshot.albums.map((album) => ({
       id: album.id,
       title: album.title,
       artist: album.artist,
-      ...(includeSavedMetadata ? { memo: album.memo } : {}),
+      memo: album.memo,
       tags: album.tags,
       coverUrl: album.coverPath
         ? `/api/cover/${album.id}?v=${version(album.coverPath)}`
@@ -244,9 +263,8 @@ export function remoteLibrary(
         id: track.id,
         title: track.title,
         artist: track.artist,
-        ...(includeSavedMetadata
-          ? { memo: track.memo, trackNumber: track.trackNumber }
-          : {}),
+        memo: track.memo,
+        trackNumber: track.trackNumber,
         duration: track.duration,
         ...(track.bpm === undefined ? {} : { bpm: track.bpm }),
         missing: track.missing,
@@ -258,4 +276,3 @@ export function remoteLibrary(
     groups: snapshot.groups,
   }
 }
-export type RemoteLibrary = ReturnType<typeof remoteLibrary>

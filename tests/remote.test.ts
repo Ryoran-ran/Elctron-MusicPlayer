@@ -112,12 +112,6 @@ async function setup(
   previewOrigin?: () => string | null,
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-remote-server-'))
-  await writeFile(
-    path.join(root, 'remote.html'),
-    '<!doctype html><html>Remote control</html>',
-  )
-  await mkdir(path.join(root, 'assets'))
-  await writeFile(path.join(root, 'assets', 'remote-test.js'), '/* remote */')
   const snapshot = structuredClone(library)
   if (withAudio) {
     snapshot.albums[0].tracks[0].filePath = 'audio.wav'
@@ -145,7 +139,6 @@ async function setup(
   const make = () => {
     const instance = new RemoteServer({
       previewOrigin,
-      staticRoot: root,
       storagePath: path.join(root, 'remote-devices.json'),
       library: () => snapshot,
       audioPath: async (id, token) => {
@@ -180,51 +173,53 @@ async function setup(
   }
 }
 async function start(server: RemoteServer) {
-  const status = await server.start()
-  const link = new URL(status.connections[0].url)
-  return {
-    status,
-    base: link.origin,
-    token: new URLSearchParams(link.hash.slice(1)).get('pair')!,
-  }
+  await server.start()
+  const status = await server.setPortableEnabled(true)
+  const link = parsePortableConnection(
+    readPortableLaunch(new URL(status.portableConnections[0].url).hash)!,
+  )
+  return { status, base: link.base, token: link.invitation! }
 }
+const portableOrigin = new URL(PORTABLE_APP_URL).origin
 const controls = new Map<string, string>()
 function post(
   base: string,
   route: string,
   data: unknown,
-  cookie?: string,
-  controlId = cookie ? controls.get(cookie) : undefined,
+  deviceToken?: string,
+  controlId = deviceToken ? controls.get(deviceToken) : undefined,
 ) {
   return fetch(base + route, {
     method: 'POST',
     headers: {
+      Origin: portableOrigin,
       'Content-Type': 'application/json',
-      ...(cookie ? { Cookie: cookie } : {}),
+      ...(deviceToken ? { Authorization: `Bearer ${deviceToken}` } : {}),
       ...(controlId ? { 'X-Remote-Control': controlId } : {}),
     },
     body: JSON.stringify(data),
   })
 }
 async function pair(base: string, token: string, name = '先生のスマホ') {
-  const response = await post(base, '/api/connect', { token, name })
+  const response = await post(base, '/api/portable/connect', { token, name })
   assert.equal(response.status, 200)
-  const session = await response.json()
+  assert.equal(response.headers.get('set-cookie'), null)
+  const { session, deviceToken } = await response.json()
   assert.equal(session.controlId, null)
-  const cookie = response.headers.get('set-cookie')!.split(';')[0]
-  assert.match(cookie, /^dance_device=[a-f0-9]{64}$/)
-  assert.match(response.headers.get('set-cookie')!, /Max-Age=31536000/)
-  return cookie
+  assert.match(deviceToken, /^[a-f0-9]{64}$/)
+  return deviceToken as string
 }
-async function claim(base: string, cookie: string) {
-  const response = await post(base, '/api/claim', {}, cookie)
+async function claim(base: string, deviceToken: string) {
+  const response = await post(base, '/api/claim', {}, deviceToken)
   assert.equal(response.status, 200)
   const session = await response.json()
-  controls.set(cookie, session.controlId)
+  controls.set(deviceToken, session.controlId)
   return session
 }
-const get = (base: string, route: string, cookie: string) =>
-  fetch(base + route, { headers: { Cookie: cookie } })
+const get = (base: string, route: string, deviceToken: string) =>
+  fetch(base + route, {
+    headers: { Origin: portableOrigin, Authorization: `Bearer ${deviceToken}` },
+  })
 function waitStatus(server: RemoteServer, connected: boolean) {
   if (server.status().connected === connected) return Promise.resolve()
   return new Promise<void>((resolve, reject) => {
@@ -250,8 +245,18 @@ test('registered devices claim explicitly, share the owner name and release with
   })
   try {
     const { base, token, status } = await start(server)
-    assert.match(status.connections[0].qrCode, /^data:image\/png;base64,/)
-    assert.equal((await fetch(base + '/api/library')).status, 401)
+    assert.match(
+      status.portableConnections[0].qrCode,
+      /^data:image\/png;base64,/,
+    )
+    assert.equal(
+      (
+        await fetch(base + '/api/library', {
+          headers: { Origin: portableOrigin },
+        })
+      ).status,
+      401,
+    )
     const first = await pair(base, token)
     assert.equal(server.status().controlled, false)
     assert.equal(
@@ -259,7 +264,8 @@ test('registered devices claim explicitly, share the owner name and release with
       409,
     )
     assert.equal(
-      (await post(base, '/api/connect', { token, name: '別の端末' })).status,
+      (await post(base, '/api/portable/connect', { token, name: '別の端末' }))
+        .status,
       401,
     )
     const secondQR = await start(server)
@@ -327,25 +333,25 @@ test('registered devices claim explicitly, share the owner name and release with
   }
 })
 
-test('device cookies and the bookmark port survive a PC restart, while ownership does not', async () => {
+test('Portable device tokens and the bookmark port survive a PC restart, while ownership does not', async () => {
   const { root, server, make, cleanup } = await setup()
   let restored: RemoteServer | undefined
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
-    await claim(base, cookie)
+    const deviceToken = await pair(base, token)
+    await claim(base, deviceToken)
     await server.close()
     restored = make()
     await restored.initialize()
     restored.publish(player)
     assert.equal(restored.status().addresses[0].url, base + '/')
     assert.equal(restored.status().controlled, false)
-    const session = await (await get(base, '/api/session', cookie)).json()
+    const session = await (await get(base, '/api/session', deviceToken)).json()
     assert.equal(session.device.name, '先生のスマホ')
     assert.equal(session.controlId, null)
-    await claim(base, cookie)
+    await claim(base, deviceToken)
     await restored.stop()
-    assert.equal((await post(base, '/api/claim', {}, cookie)).status, 409)
+    assert.equal((await post(base, '/api/claim', {}, deviceToken)).status, 403)
     assert.equal(restored.status().devices.length, 1)
     await restored.close()
     restored = make()
@@ -353,12 +359,12 @@ test('device cookies and the bookmark port survive a PC restart, while ownership
     restored.publish(player)
     assert.equal(restored.status().enabled, false)
     assert.equal(restored.status().devices.length, 1)
-    await restored.start()
-    await claim(base, cookie)
+    await start(restored)
+    await claim(base, deviceToken)
     const data = await (
       await import('node:fs/promises')
     ).readFile(path.join(root, 'remote-devices.json'), 'utf8')
-    assert.doesNotMatch(data, new RegExp(cookie.split('=')[1]))
+    assert.doesNotMatch(data, new RegExp(deviceToken))
   } finally {
     await restored?.close()
     await cleanup()
@@ -370,17 +376,20 @@ test('live state and ownership events reach spectators, reconnect keeps ownershi
   const abort = new AbortController()
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
-    const owner = await claim(base, cookie)
+    const deviceToken = await pair(base, token)
+    const owner = await claim(base, deviceToken)
     const other = await pair(base, (await start(server)).token, '別の端末')
     const data = await (await get(base, '/api/library', other)).text()
     assert.match(data, /Waltz/)
     assert.doesNotMatch(
       data,
-      /PRIVATE_|private\/source|folderPath|filePath|memo|token/,
+      /PRIVATE_MEDIA_TOKEN|PRIVATE_AUDIO_PATH|PRIVATE_FOLDER|private\/source|folderPath|filePath/,
     )
     const response = await fetch(base + '/api/events', {
-      headers: { Cookie: cookie },
+      headers: {
+        Origin: portableOrigin,
+        Authorization: `Bearer ${deviceToken}`,
+      },
       signal: abort.signal,
     })
     const reader = response.body!.getReader()
@@ -397,7 +406,7 @@ test('live state and ownership events reach spectators, reconnect keeps ownershi
     abort.abort()
     await waitStatus(server, false)
     assert.equal(server.status().controlled, true)
-    const resumed = await get(base, '/api/events', cookie)
+    const resumed = await get(base, '/api/events', deviceToken)
     const resumedReader = resumed.body!.getReader()
     assert.match(
       new TextDecoder().decode((await resumedReader.read()).value),
@@ -409,7 +418,7 @@ test('live state and ownership events reach spectators, reconnect keeps ownershi
       /event: revoked/,
     )
     await resumedReader.cancel()
-    assert.equal((await get(base, '/api/session', cookie)).status, 401)
+    assert.equal((await get(base, '/api/session', deviceToken)).status, 401)
     assert.equal((await get(base, '/api/session', other)).status, 200)
     assert.equal(server.status().controlled, false)
     await claim(base, other)
@@ -421,35 +430,20 @@ test('live state and ownership events reach spectators, reconnect keeps ownershi
 
 test('remote endpoints validate names, commands, origins and static paths and never forward unauthorized actions', async () => {
   const requests: RemoteRequest[] = []
-  const { root, server, cleanup } = await setup((request) =>
-    requests.push(request),
-  )
+  const { server, cleanup } = await setup((request) => requests.push(request))
   try {
-    const png = await sharp({
-      create: { width: 32, height: 32, channels: 3, background: '#6d5bd0' },
-    })
-      .png()
-      .toBuffer()
-    const svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="12" fill="#6d5bd0"/></svg>'
-    await writeFile(path.join(root, 'assets', 'icon-test.png'), png)
-    await writeFile(path.join(root, 'assets', 'icon-test.svg'), svg)
-    await writeFile(
-      path.join(root, 'assets', 'private.wav'),
-      'not a public asset',
-    )
     const { base, token } = await start(server)
     for (const name of ['', ' '.repeat(3), 'A'.repeat(41)])
       assert.equal(
-        (await post(base, '/api/connect', { token, name })).status,
+        (await post(base, '/api/portable/connect', { token, name })).status,
         400,
       )
-    const cookie = await pair(base, token, '  先生のスマホ  ')
+    const deviceToken = await pair(base, token, '  先生のスマホ  ')
     assert.equal(server.status().devices[0].name, '先生のスマホ')
     const nextQR = await start(server)
     assert.equal(
       (
-        await post(base, '/api/connect', {
+        await post(base, '/api/portable/connect', {
           token: nextQR.token,
           name: '先生のスマホ',
         })
@@ -458,14 +452,14 @@ test('remote endpoints validate names, commands, origins and static paths and ne
     )
     assert.equal(
       (
-        await post(base, '/api/connect', {
+        await post(base, '/api/portable/connect', {
           token: nextQR.token,
           name: '別の端末',
         })
       ).status,
       200,
     )
-    await claim(base, cookie)
+    await claim(base, deviceToken)
     for (const data of [
       { type: 'speed', value: 101 },
       { type: 'speed', value: 999 },
@@ -474,13 +468,16 @@ test('remote endpoints validate names, commands, origins and static paths and ne
       { type: 'stop', path: '/tmp' },
       { type: 'reserve', trackId: -1, kind: 'next' },
     ])
-      assert.equal((await post(base, '/api/command', data, cookie)).status, 400)
+      assert.equal(
+        (await post(base, '/api/command', data, deviceToken)).status,
+        400,
+      )
     assert.equal(
       (
         await fetch(base + '/api/command', {
           method: 'POST',
           headers: {
-            Cookie: cookie,
+            Authorization: `Bearer ${deviceToken}`,
             Origin: 'http://other.example',
             'Content-Type': 'application/json',
           },
@@ -499,19 +496,34 @@ test('remote endpoints validate names, commands, origins and static paths and ne
       '/assets/%2e%2e%2fprivate.png',
     ])
       assert.equal((await fetch(base + file)).status, 404)
-    assert.equal((await fetch(base + '/')).status, 200)
-    assert.equal((await fetch(base + '/assets/remote-test.js')).status, 200)
-    const pngResponse = await fetch(base + '/assets/icon-test.png')
-    assert.equal(pngResponse.status, 200)
-    assert.equal(pngResponse.headers.get('content-type'), 'image/png')
-    assert.deepEqual(Buffer.from(await pngResponse.arrayBuffer()), png)
-    const svgResponse = await fetch(base + '/assets/icon-test.svg')
-    assert.equal(svgResponse.status, 200)
-    assert.equal(svgResponse.headers.get('content-type'), 'image/svg+xml')
-    assert.equal(await svgResponse.text(), svg)
+    for (const route of ['/', '/remote.html']) {
+      const oldPage = await fetch(base + route, { redirect: 'manual' })
+      assert.equal(oldPage.status, 302)
+      assert.equal(
+        oldPage.headers.get('location'),
+        portableLaunchUrl(base + '/'),
+      )
+    }
+    assert.equal((await fetch(base + '/assets/remote-test.js')).status, 404)
+    assert.equal(
+      (await post(base, '/api/connect', { token, name: '旧リモコン' })).status,
+      404,
+    )
+    assert.equal(
+      (
+        await fetch(base + '/api/session', {
+          headers: {
+            Origin: portableOrigin,
+            Cookie: `dance_device=${deviceToken}`,
+          },
+        })
+      ).status,
+      401,
+    )
     server.publish({ ...player, ready: false })
     assert.equal(
-      (await post(base, '/api/command', { type: 'toggle' }, cookie)).status,
+      (await post(base, '/api/command', { type: 'toggle' }, deviceToken))
+        .status,
       409,
     )
     assert.equal(requests.length, 0)
@@ -532,7 +544,7 @@ test('queue editing commands validate occurrence IDs and require the current own
   })
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
+    const deviceToken = await pair(base, token)
     const id = crypto.randomUUID()
     const targetId = crypto.randomUUID()
     const commands = [
@@ -545,13 +557,13 @@ test('queue editing commands validate occurrence IDs and require the current own
     ]
     for (const command of commands)
       assert.equal(
-        (await post(base, '/api/command', command, cookie)).status,
+        (await post(base, '/api/command', command, deviceToken)).status,
         409,
       )
-    await claim(base, cookie)
+    await claim(base, deviceToken)
     for (const command of commands)
       assert.equal(
-        (await post(base, '/api/command', command, cookie)).status,
+        (await post(base, '/api/command', command, deviceToken)).status,
         200,
       )
     assert.deepEqual(
@@ -573,7 +585,7 @@ test('queue editing commands validate occurrence IDs and require the current own
       { type: 'clearQueue', trackIds: [1] },
     ])
       assert.equal(
-        (await post(base, '/api/command', invalid, cookie)).status,
+        (await post(base, '/api/command', invalid, deviceToken)).status,
         400,
       )
     const other = await pair(base, (await start(server)).token, '閲覧用')
@@ -585,7 +597,7 @@ test('queue editing commands validate occurrence IDs and require the current own
     server.disconnect()
     for (const command of commands)
       assert.equal(
-        (await post(base, '/api/command', command, cookie)).status,
+        (await post(base, '/api/command', command, deviceToken)).status,
         409,
       )
     assert.equal(requests.length, commands.length)
@@ -602,19 +614,19 @@ test('relative seeks accept only a signed step from the current controller and r
   })
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
+    const deviceToken = await pair(base, token)
     assert.equal(
       (
         await post(
           base,
           '/api/command',
           { type: 'seekBy', direction: 1 },
-          cookie,
+          deviceToken,
         )
       ).status,
       409,
     )
-    await claim(base, cookie)
+    await claim(base, deviceToken)
     for (const direction of [-1, 1])
       assert.equal(
         (
@@ -622,7 +634,7 @@ test('relative seeks accept only a signed step from the current controller and r
             base,
             '/api/command',
             { type: 'seekBy', direction },
-            cookie,
+            deviceToken,
           )
         ).status,
         200,
@@ -642,7 +654,7 @@ test('relative seeks accept only a signed step from the current controller and r
       { type: 'seekBy', direction: 1, seconds: 10 },
     ])
       assert.equal(
-        (await post(base, '/api/command', value, cookie)).status,
+        (await post(base, '/api/command', value, deviceToken)).status,
         400,
       )
     const spectator = await pair(base, (await start(server)).token, '見学端末')
@@ -664,7 +676,7 @@ test('relative seeks accept only a signed step from the current controller and r
           base,
           '/api/command',
           { type: 'seekBy', direction: 1 },
-          cookie,
+          deviceToken,
         )
       ).status,
       409,
@@ -683,15 +695,15 @@ test('PC release cancels in-flight acknowledgements and old ownership cannot com
   const { server, cleanup } = await setup((request) => received(request))
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
-    await claim(base, cookie)
-    const pending = post(base, '/api/command', { type: 'toggle' }, cookie)
+    const deviceToken = await pair(base, token)
+    await claim(base, deviceToken)
+    const pending = post(base, '/api/command', { type: 'toggle' }, deviceToken)
     const request = await arrived
     server.disconnect()
     assert.equal((await pending).status, 409)
     server.complete({ id: request.id })
     assert.equal(server.status().controlled, false)
-    assert.equal((await get(base, '/api/session', cookie)).status, 200)
+    assert.equal((await get(base, '/api/session', deviceToken)).status, 200)
   } finally {
     await cleanup()
   }
@@ -705,7 +717,7 @@ test('stopping a pending QR startup cannot turn remote access back on', async ()
     await server.stop()
     await rejected
     assert.equal(server.status().enabled, false)
-    assert.equal(server.status().connections.length, 0)
+    assert.equal(server.status().portableConnections.length, 0)
     await server.start()
     assert.equal(server.status().enabled, true)
   } finally {
@@ -722,22 +734,26 @@ test('a failed device save retains the invitation and does not publish a phantom
     await fs.rename(file, file + '.before')
     await mkdir(file)
     assert.equal(
-      (await post(base, '/api/connect', { token, name: '先生のスマホ' }))
-        .status,
+      (
+        await post(base, '/api/portable/connect', {
+          token,
+          name: '先生のスマホ',
+        })
+      ).status,
       500,
     )
     assert.deepEqual(server.status().devices, [])
     await rm(file, { recursive: true })
     await fs.rename(file + '.before', file)
-    const cookie = await pair(base, token)
-    await claim(base, cookie)
+    const deviceToken = await pair(base, token)
+    await claim(base, deviceToken)
     assert.equal(server.status().devices.length, 1)
   } finally {
     await cleanup()
   }
 })
 
-test('renaming registered devices updates ownership names without changing cookies or playback and persists across restart', async () => {
+test('renaming registered devices updates ownership names without changing credentials or playback and persists across restart', async () => {
   const requests: RemoteRequest[] = []
   const { server, make, cleanup } = await setup((request) =>
     requests.push(request),
@@ -802,14 +818,14 @@ test('a failed device rename leaves the registered name and active ownership int
   const file = path.join(root, 'remote-devices.json')
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
-    const owner = await claim(base, cookie)
+    const deviceToken = await pair(base, token)
+    const owner = await claim(base, deviceToken)
     await fs.rename(file, file + '.before')
     await mkdir(file)
     await assert.rejects(server.rename(owner.device.id, '新しい名前'))
     assert.equal(server.status().controllerName, '先生のスマホ')
     assert.equal(server.status().controllerId, owner.controlId)
-    assert.equal((await get(base, '/api/session', cookie)).status, 200)
+    assert.equal((await get(base, '/api/session', deviceToken)).status, 200)
     await rm(file, { recursive: true })
     await fs.rename(file + '.before', file)
     await server.rename(owner.device.id, '新しい名前')
@@ -974,16 +990,20 @@ test('remote cover thumbnails require registration, omit local paths and media t
   const fs = await import('node:fs/promises')
   try {
     const { base, token } = await start(server)
-    const cookie = await pair(base, token)
-    const data = await (await get(base, '/api/library', cookie)).json()
+    const deviceToken = await pair(base, token)
+    const data = await (await get(base, '/api/library', deviceToken)).json()
     const cover = data.albums[0].coverUrl as string
     assert.match(cover, /^\/api\/cover\/1\?v=[a-f0-9]{64}$/)
     assert.doesNotMatch(
       JSON.stringify(data),
-      /PRIVATE_|folderPath|coverPath|filePath/,
+      /PRIVATE_MEDIA_TOKEN|PRIVATE_AUDIO_PATH|PRIVATE_FOLDER|PRIVATE_cover|folderPath|coverPath|filePath/,
     )
-    assert.equal((await fetch(base + cover)).status, 401)
-    const response = await get(base, cover, cookie)
+    assert.equal(
+      (await fetch(base + cover, { headers: { Origin: portableOrigin } }))
+        .status,
+      401,
+    )
+    const response = await get(base, cover, deviceToken)
     assert.equal(response.status, 200)
     assert.equal(response.headers.get('content-type'), 'image/png')
     const first = Buffer.from(await response.arrayBuffer())
@@ -997,7 +1017,7 @@ test('remote cover thumbnails require registration, omit local paths and media t
       '/api/cover/999?v=bad',
       '/api/cover/0?v=bad',
     ])
-      assert.equal((await get(base, invalid, cookie)).status, 404)
+      assert.equal((await get(base, invalid, deviceToken)).status, 404)
     snapshot.albums[0].coverPath = 'PRIVATE_cover-two.png'
     await writeFile(
       path.join(root, snapshot.albums[0].coverPath),
@@ -1007,13 +1027,13 @@ test('remote cover thumbnails require registration, omit local paths and media t
         .png()
         .toBuffer(),
     )
-    const updated = await (await get(base, '/api/library', cookie)).json()
+    const updated = await (await get(base, '/api/library', deviceToken)).json()
     assert.notEqual(updated.albums[0].coverUrl, cover)
-    assert.equal((await get(base, cover, cookie)).status, 404)
+    assert.equal((await get(base, cover, deviceToken)).status, 404)
     assert.notDeepEqual(
       Buffer.from(
         await (
-          await get(base, updated.albums[0].coverUrl, cookie)
+          await get(base, updated.albums[0].coverUrl, deviceToken)
         ).arrayBuffer(),
       ),
       first,
@@ -1023,9 +1043,9 @@ test('remote cover thumbnails require registration, omit local paths and media t
       path.join(root, 'PRIVATE_cover-one.png'),
       path.join(root, snapshot.albums[0].coverPath),
     )
-    let broken = await (await get(base, '/api/library', cookie)).json()
+    let broken = await (await get(base, '/api/library', deviceToken)).json()
     assert.equal(
-      (await get(base, broken.albums[0].coverUrl, cookie)).status,
+      (await get(base, broken.albums[0].coverUrl, deviceToken)).status,
       404,
     )
     snapshot.albums[0].coverPath = 'PRIVATE_invalid.png'
@@ -1033,14 +1053,14 @@ test('remote cover thumbnails require registration, omit local paths and media t
       path.join(root, snapshot.albums[0].coverPath),
       'not an image',
     )
-    broken = await (await get(base, '/api/library', cookie)).json()
+    broken = await (await get(base, '/api/library', deviceToken)).json()
     assert.equal(
-      (await get(base, broken.albums[0].coverUrl, cookie)).status,
+      (await get(base, broken.albums[0].coverUrl, deviceToken)).status,
       404,
     )
     await server.forget(server.status().devices[0].id)
     assert.equal(
-      (await get(base, updated.albums[0].coverUrl, cookie)).status,
+      (await get(base, updated.albums[0].coverUrl, deviceToken)).status,
       401,
     )
   } finally {
@@ -1174,6 +1194,7 @@ test('smartphone launch links keep one-time invitations in a fragment and valida
   const f = await setup(undefined, false, true)
   try {
     const { base, token } = await start(f.server)
+    await f.server.setPortableEnabled(false)
     assert.deepEqual(f.server.status().portableConnections, [])
     await f.server.setPortableEnabled(true)
     const status = f.server.status()
@@ -1210,6 +1231,7 @@ test('the app preview accepts only its active exact origin and still requires op
         headers: { Origin: origin!, 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, name: 'Portableテスト画面' }),
       })
+    await f.server.setPortableEnabled(false)
     assert.equal((await register()).status, 403)
     await f.server.setPortableEnabled(true)
     const response = await register()
@@ -1316,6 +1338,7 @@ test('portable bridge is opt-in, uses origin-bound bearer registration, preserve
         headers: { Origin: origin, 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, name: 'PWA検証端末' }),
       })
+    await f.server.setPortableEnabled(false)
     assert.equal((await register()).status, 403)
     await f.server.setPortableEnabled(true)
     const preflight = await fetch(`${base}/api/portable/connect`, {
@@ -1449,7 +1472,7 @@ test('portable permission, bearer registration and port survive PC restart, whil
     assert.equal(restored.status().portableEnabled, true)
     assert.equal(restored.status().addresses[0].url, `${base}/`)
     assert.equal(restored.status().controlled, false)
-    assert.deepEqual(restored.status().connections, [])
+    assert.deepEqual(restored.status().portableConnections, [])
     const response = await fetch(`${base}/api/session`, { headers })
     assert.equal(response.status, 200)
     const session = await response.json()
@@ -1472,7 +1495,15 @@ test('portable permission, bearer registration and port survive PC restart, whil
       restored.status().devices.map((item) => item.id),
       [device],
     )
+    await claim(base, identity.deviceToken)
+    const events = await fetch(base + REMOTE_EVENTS_PATH, {
+      headers,
+      signal: AbortSignal.timeout(5000),
+    })
+    assert.equal(events.status, 200)
+    assert.equal(restored.status().connected, true)
     const stopping = restored.stop()
+    assert.equal(restored.status().connected, false)
     await restored.close()
     await stopping
     restored = f.make()
@@ -1495,8 +1526,9 @@ test('missing or corrupt portable permission stays off and a failed permission s
   const file = path.join(f.root, 'remote-devices.json.portable.json')
   try {
     const { base, token } = await start(f.server)
-    const cookie = await pair(base, token)
+    const deviceToken = await pair(base, token)
     await f.server.close()
+    await rm(file)
     restored = f.make()
     await restored.initialize()
     restored.publish(player)
@@ -1518,7 +1550,9 @@ test('missing or corrupt portable permission stays off and a failed permission s
     restored.publish(player)
     assert.equal(restored.status().portableEnabled, false)
     assert.equal(error.mock.callCount(), 1)
-    assert.equal((await get(base, '/api/session', cookie)).status, 200)
+    assert.equal((await get(base, '/api/session', deviceToken)).status, 403)
+    await restored.setPortableEnabled(true)
+    assert.equal((await get(base, '/api/session', deviceToken)).status, 200)
     assert.equal(restored.status().devices.length, 1)
   } finally {
     await restored?.close()

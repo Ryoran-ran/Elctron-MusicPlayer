@@ -6,20 +6,24 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test'
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import sharp from 'sharp'
 import QRCode from 'qrcode'
-import { portableLaunchUrl } from '../../shared/portable'
+import { portableLaunchUrl, readPortableLaunch } from '../../shared/portable'
 import { X509Certificate, createHash } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
 import { createTestCA } from '../helpers/certificate'
 import { expectFixedEditorFooter } from '../helpers/editor-footer'
+import { PORTABLE, server, stopServer } from '../helpers/portable-server'
 const require = createRequire(import.meta.url)
-const PORTABLE = 'http://localhost:4174/'
+
+function pcInvitation(portableUrl: string) {
+  return new URL(readPortableLaunch(new URL(portableUrl).hash)!)
+}
 
 test('PC exports a public CA, cancels without saving, offers native sharing on Mac and recovers from missing certificates', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-share-ui-'))
@@ -157,46 +161,6 @@ function silence() {
   data.write('data', 36)
   data.writeUInt32LE(data.length - 44, 40)
   return data
-}
-async function server() {
-  // Reuse only this workspace's static build; never stop a user-started server.
-  const existing = await fetch(`${PORTABLE}sw.js`)
-    .then((response) => (response.ok ? response.text() : null))
-    .catch(() => null)
-  if (
-    existing !== null &&
-    existing === (await readFile('out/portable/sw.js', 'utf8'))
-  )
-    return null
-  const child = spawn(process.execPath, ['portable/scripts/serve.mjs'], {
-    env: {
-      ...process.env,
-      PORTABLE_BASE: '/',
-      PORTABLE_PORT: '4174',
-      PORTABLE_HOST: '127.0.0.1',
-      DANCE_PWA_CERT: '',
-      DANCE_PWA_KEY: '',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  await new Promise<void>((resolve, reject) => {
-    child.once('error', reject)
-    child.once('exit', (code) =>
-      reject(new Error(`PWA test server exited: ${code}`)),
-    )
-    child.stdout!.on('data', (data) => {
-      if (String(data).includes('Portable PWA:')) resolve()
-    })
-  })
-  return child
-}
-async function stopServer(child: ChildProcess | null) {
-  if (!child || child.exitCode !== null) return
-  const ended = new Promise<void>((resolve) =>
-    child.once('exit', () => resolve()),
-  )
-  child.kill()
-  await ended
 }
 async function launch(
   profile: string,
@@ -807,7 +771,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       await window.libraryApi.startRemote()
       return window.libraryApi.setPortableRemoteEnabled(true)
     })
-    const connection = new URL(status.connections[0].url)
+    const connection = pcInvitation(status.portableConnections[0].url)
     connection.hostname = '127.0.0.1'
     await closePlayer(preview)
     await connectionPage(preview)
@@ -997,7 +961,7 @@ test('Portable reconnects after a PC app restart without QR registration and res
       await window.libraryApi.startRemote()
       return window.libraryApi.setPortableRemoteEnabled(true)
     })
-    const connection = new URL(status.connections[0].url)
+    const connection = pcInvitation(status.portableConnections[0].url)
     connection.hostname = '127.0.0.1'
     // Keep the Portable browser alive independently, like a real phone, while
     // only the PC server app exits and restarts. No PC preload is exposed.
@@ -1052,7 +1016,7 @@ app.on('window-all-closed', () => app.quit());`,
     )
     expect(restarted.portableEnabled).toBe(true)
     expect(restarted.controlled).toBe(false)
-    expect(restarted.connections).toEqual([])
+    expect(restarted.portableConnections).toEqual([])
     expect(restarted.devices.map((device) => device.id)).toEqual([registered])
     await expect(networkStatus(page)).toContainText('PC接続中')
     await pc.evaluate(() => window.libraryApi.setPortableRemoteEnabled(false))
@@ -1097,7 +1061,7 @@ test('connection settings persist and the disconnect banner stays visible across
       await window.libraryApi.startRemote()
       return window.libraryApi.setPortableRemoteEnabled(true)
     })
-    const connection = new URL(status.connections[0].url)
+    const connection = pcInvitation(status.portableConnections[0].url)
     connection.hostname = '127.0.0.1'
     const page = await portable(app)
     const settings = () => connectionPage(page)
@@ -1201,11 +1165,12 @@ test('connection settings persist and the disconnect banner stays visible across
     await settings()
     await expect(url).toHaveValue(connection.origin)
     // A PC-side revoked registration can still be replaced using a fresh QR.
-    const fresh = new URL(
+    const fresh = pcInvitation(
       await pc.evaluate(async () => {
         const status = await window.libraryApi.getRemoteStatus()
         await window.libraryApi.forgetRemoteDevice(status.devices[0].id)
-        return (await window.libraryApi.startRemote()).connections[0].url
+        return (await window.libraryApi.startRemote()).portableConnections[0]
+          .url
       }),
     )
     fresh.hostname = '127.0.0.1'
@@ -1246,9 +1211,10 @@ test('connection settings persist and the disconnect banner stays visible across
     await expect(network).toHaveAccessibleDescription(/この端末で操作中/)
     expect(page.url()).toBe(libraryURL)
 
-    const invitation = new URL(
+    const invitation = pcInvitation(
       await pc.evaluate(
-        async () => (await window.libraryApi.startRemote()).connections[0].url,
+        async () =>
+          (await window.libraryApi.startRemote()).portableConnections[0].url,
       ),
     )
     invitation.hostname = '127.0.0.1'
@@ -1559,9 +1525,9 @@ test('Portable album cards keep Japanese title order after saving and reloading 
     const registration = await pc.evaluate(async () => {
       await window.libraryApi.startRemote()
       const status = await window.libraryApi.setPortableRemoteEnabled(true)
-      return status.connections[0].url
+      return status.portableConnections[0].url
     })
-    const link = new URL(registration)
+    const link = pcInvitation(registration)
     link.hostname = '127.0.0.1'
     const page = await portable(app)
     await connectionPage(page)
@@ -3239,9 +3205,9 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     const url = await pc.evaluate(async () => {
       await window.libraryApi.startRemote()
       const status = await window.libraryApi.setPortableRemoteEnabled(true)
-      return status.connections[0].url
+      return status.portableConnections[0].url
     })
-    const link = new URL(url)
+    const link = pcInvitation(url)
     link.hostname = '127.0.0.1'
     const page = await portable(app)
     await connectionPage(page)
@@ -3595,9 +3561,9 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
     const original = await panel
-      .locator('[data-remote-url]')
-      .getAttribute('data-remote-url')
-    const link = new URL(original!)
+      .locator('[data-portable-url]')
+      .getAttribute('data-portable-url')
+    const link = pcInvitation(original!)
     link.hostname = '127.0.0.1'
     await expect(
       panel.getByRole('img', { name: 'PC・スマホ再生用QRコード', exact: true }),
@@ -4102,10 +4068,10 @@ test('playback modes share the album view and download while connected, without 
     await panel
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
-    const link = new URL(
+    const link = pcInvitation(
       (await panel
-        .locator('[data-remote-url]')
-        .getAttribute('data-remote-url'))!,
+        .locator('[data-portable-url]')
+        .getAttribute('data-portable-url'))!,
     )
     link.hostname = '127.0.0.1'
     const page = await portable(app)
@@ -4390,10 +4356,10 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await panel
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
-    const link = new URL(
+    const link = pcInvitation(
       (await panel
-        .locator('[data-remote-url]')
-        .getAttribute('data-remote-url'))!,
+        .locator('[data-portable-url]')
+        .getAttribute('data-portable-url'))!,
     )
     link.hostname = '127.0.0.1'
     const page = await portable(app)
@@ -5366,10 +5332,10 @@ test('device lists stay independent of PC lists, retain unavailable references a
     await panel
       .getByRole('checkbox', { name: /スマホでの再生・音源保存を許可/ })
       .check()
-    const link = new URL(
+    const link = pcInvitation(
       (await panel
-        .locator('[data-remote-url]')
-        .getAttribute('data-remote-url'))!,
+        .locator('[data-portable-url]')
+        .getAttribute('data-portable-url'))!,
     )
     link.hostname = '127.0.0.1'
     const page = await portable(app)

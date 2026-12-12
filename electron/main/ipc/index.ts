@@ -232,12 +232,9 @@ export function registerIpc(
     const status = remote.status()
     if (
       !status.enabled ||
-      ![
-        ...status.connections,
-        ...status.addresses,
-        ...(status.portableConnections ?? []),
-        ...(status.portableAddresses ?? []),
-      ].some((connection) => connection.url === url)
+      ![...status.portableConnections, ...status.portableAddresses].some(
+        (connection) => connection.url === url,
+      )
     )
       throw new Error(
         '接続先が変わりました。接続画面からコピーし直してください。',
