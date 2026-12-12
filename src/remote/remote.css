@@ -646,6 +646,12 @@ select {
 .remote-album-actions .remote-track-menu {
   top: calc(100% + 5px);
   bottom: auto;
+  max-height: min(420px, 60dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.remote-track-menu .remote-album-menu-forward {
+  justify-content: space-between;
 }
 .remote-album-heading small {
   color: #a08cbc;

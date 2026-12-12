@@ -23,10 +23,7 @@ import {
 } from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
 import { EMPTY_PREVIEW_QUERY } from '../../shared/preview'
-import {
-  ALBUM_CSV_EXPORT,
-  ALBUM_CSV_IMPORT,
-} from '../../shared/album-track-csv'
+import { ALBUM_CSV_IMPORT } from '../../shared/album-track-csv'
 import { downloadAlbumTrackCsv } from './storage/album-track-csv'
 import {
   deleteTracks,
@@ -76,6 +73,7 @@ import {
   type LibraryEditor,
 } from './PortableLibraryEditors'
 import type { RemoteLibraryAction } from '../../src/remote/useRemoteActionMenu'
+import type { RemoteAlbumMenu } from '../../src/remote/RemoteAlbumActions'
 import { PortableQRScanner } from './PortableQRScanner'
 import { PortableQRPhoto } from './PortableQRPhoto'
 import { PortableDiagnostics } from './PortableDiagnostics'
@@ -341,7 +339,7 @@ function App() {
       setBusy(false)
     }
   }
-  function albumActions(albumId: number): RemoteLibraryAction[] | undefined {
+  function albumActions(albumId: number): RemoteAlbumMenu | undefined {
     const selected = client.deviceAlbum(albumId)
     if (!selected) return
     const disabled = busy || !!download
@@ -352,7 +350,7 @@ function App() {
       ) =>
       () =>
         setLibraryEditor({ kind, albumId })
-    return [
+    const primary: RemoteLibraryAction[] = [
       {
         label: 'アルバム情報を編集',
         icon: <Pencil size={18} />,
@@ -360,7 +358,38 @@ function App() {
         disabled,
       },
       {
-        label: ALBUM_CSV_EXPORT,
+        label: '曲を追加',
+        icon: <Plus size={18} />,
+        action: open('add'),
+        disabled,
+      },
+    ]
+    if (selected.album.tracks.length > 1)
+      primary.push({
+        label: '曲を並べ替え',
+        icon: <ListOrdered size={18} />,
+        action: open('reorder'),
+        disabled,
+      })
+    const other: RemoteLibraryAction[] = [
+      {
+        label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
+        icon: <ImagePlus size={18} />,
+        action: open('cover'),
+        disabled,
+      },
+      ...(selected.album.coverUrl
+        ? [
+            {
+              label: '画像の位置を調整',
+              icon: <Move size={18} />,
+              action: open('adjust'),
+              disabled,
+            },
+          ]
+        : []),
+      {
+        label: 'CSVを書き出す',
         icon: <Download size={18} />,
         disabled: disabled || !selected.album.tracks.length,
         action: () => {
@@ -380,38 +409,6 @@ function App() {
         disabled: disabled || !selected.album.tracks.length,
         action: open('csv'),
       },
-      {
-        label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
-        icon: <ImagePlus size={18} />,
-        action: open('cover'),
-        disabled,
-      },
-      ...(selected.album.coverUrl
-        ? [
-            {
-              label: '画像の位置を調整',
-              icon: <Move size={18} />,
-              action: open('adjust'),
-              disabled,
-            },
-          ]
-        : []),
-      {
-        label: '曲を追加',
-        icon: <Plus size={18} />,
-        action: open('add'),
-        disabled,
-      },
-      ...(selected.album.tracks.length > 1
-        ? [
-            {
-              label: '曲を並べ替え',
-              icon: <ListOrdered size={18} />,
-              action: open('reorder'),
-              disabled,
-            },
-          ]
-        : []),
       ...(selected.deleted.length
         ? [
             {
@@ -435,6 +432,7 @@ function App() {
         danger: true,
       },
     ]
+    return { primary, other }
   }
   function trackActions(
     albumId: number,

@@ -67,7 +67,7 @@ import {
 import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
-import { RemoteAlbumActions } from './RemoteAlbumActions'
+import { RemoteAlbumActions, type RemoteAlbumMenu } from './RemoteAlbumActions'
 import { AlbumSearch } from '../components/AlbumSearch'
 import type { RemoteLibraryAction } from './useRemoteActionMenu'
 import {
@@ -182,7 +182,7 @@ export function RemoteApp({
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
   onRemoveSavedAlbum?: (albumId: number) => void
-  albumActions?: (albumId: number) => RemoteLibraryAction[] | undefined
+  albumActions?: (albumId: number) => RemoteAlbumMenu | undefined
   trackActions?: (
     albumId: number,
     trackId: number,
@@ -491,7 +491,7 @@ export function RemoteApp({
     ({ track }) => track.id === player?.reservation?.trackId,
   )
   const album = library?.albums.find((item) => item.id === albumId)
-  const activeAlbumActions = album && albumActions?.(album.id)
+  const activeAlbumMenu = album && albumActions?.(album.id)
   const playlist = library?.playlists.find((item) => item.id === playlistId)
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
@@ -1596,10 +1596,10 @@ export function RemoteApp({
                       </small>
                       <h2 className="remote-section-title">{album.title}</h2>
                       <p>{album.artist || 'アーティスト未登録'}</p>
-                      {activeAlbumActions && album.memo && (
+                      {activeAlbumMenu && album.memo && (
                         <p className="portable-edit-memo">{album.memo}</p>
                       )}
-                      {activeAlbumActions && !!album.tags.length && (
+                      {activeAlbumMenu && !!album.tags.length && (
                         <span className="portable-edit-tags">
                           {album.tags.map((tag) => (
                             <span key={tag}>{tag}</span>
@@ -1617,13 +1617,13 @@ export function RemoteApp({
                     </div>
                     {(onDownloadAlbum ||
                       onRemoveSavedAlbum ||
-                      activeAlbumActions) && (
+                      activeAlbumMenu) && (
                       <RemoteAlbumActions
                         title={album.title}
-                        actions={activeAlbumActions}
+                        menu={activeAlbumMenu}
                         download={
                           onDownloadAlbum &&
-                          !activeAlbumActions &&
+                          !activeAlbumMenu &&
                           !albumFullySaved(album)
                             ? {
                                 disabled:
@@ -1641,7 +1641,7 @@ export function RemoteApp({
                         }
                         remove={
                           onRemoveSavedAlbum &&
-                          !activeAlbumActions &&
+                          !activeAlbumMenu &&
                           album.tracks.some((track) =>
                             savedTrackIds?.has(track.id),
                           )

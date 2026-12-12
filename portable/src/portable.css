@@ -1,3 +1,8 @@
+:root {
+  --portable-page-background: #f7f8fc;
+  background: var(--portable-page-background);
+}
+
 .remote-shell [hidden] {
   display: none !important;
 }
@@ -171,7 +176,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color: #eee9fa;
-    background: #171520;
+    --portable-page-background: #171520;
     --muted: #b3acc7;
     --line: #494156;
     --accent: #b6a4ff;
@@ -209,10 +214,16 @@
   }
 }
 
+.portable-shell .remote-topbar {
+  display: flow-root;
+  background: var(--portable-page-background);
+}
+
 .portable-header {
   min-height: calc(58px + env(safe-area-inset-top, 0px));
   padding: calc(6px + env(safe-area-inset-top, 0px)) 0 6px;
   gap: 10px;
+  background: inherit;
 }
 .portable-header h1 {
   flex: 1;
@@ -450,8 +461,9 @@ button.portable-update-button {
 }
 .portable-desktop .portable-update-notice {
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% - 2 * var(--portable-gutter));
   margin-inline-start: auto;
+  margin-inline-end: var(--portable-gutter);
 }
 .portable-update-notice-copy {
   display: grid;
@@ -779,15 +791,16 @@ button.portable-update-button {
   ) {
   display: none;
 }
+.portable-desktop .remote-topbar {
+  margin-inline: calc(-1 * var(--portable-gutter));
+}
 .portable-desktop .portable-header {
   min-height: calc(62px + env(safe-area-inset-top, 0px));
-  margin-inline: calc(-1 * var(--portable-gutter));
   padding: calc(8px + env(safe-area-inset-top, 0px)) var(--portable-gutter) 8px;
   border-bottom: 1px solid var(--line);
   background: #fff;
 }
 .portable-desktop .remote-album-back {
-  margin-inline: calc(-1 * var(--portable-gutter));
   padding-inline: var(--portable-gutter);
   background: #fff;
 }

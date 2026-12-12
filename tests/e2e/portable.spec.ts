@@ -338,6 +338,11 @@ async function albumMenu(page: Page, title: string) {
   if ((await details.getAttribute('open')) === null) await button.click()
   return details.locator('.remote-track-menu')
 }
+async function otherAlbumMenu(page: Page, title: string) {
+  const menu = await albumMenu(page, title)
+  await menu.getByRole('button', { name: 'その他の操作', exact: true }).click()
+  return menu
+}
 async function downloadAlbum(page: Page, title: string) {
   await (
     await albumMenu(page, title)
@@ -1483,6 +1488,12 @@ test('Portable checks for updates when reopened and shows an update action at th
       name: 'アプリを更新',
       exact: true,
     })
+    const shell = page.locator('.portable-shell')
+    const topbar = page.locator('.remote-topbar')
+    const toolbar = page.getByRole('navigation', {
+      name: '再生先',
+      exact: true,
+    })
     await expect(page.locator('body')).toHaveAttribute(
       'data-update-checks',
       /\d+/,
@@ -1493,6 +1504,7 @@ test('Portable checks for updates when reopened and shows an update action at th
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await page.setViewportSize({ width: 320, height: 568 })
+    await page.emulateMedia({ colorScheme: 'light' })
     await expect(notice.getByRole('status')).toContainText(
       'アプリの更新があります',
     )
@@ -1508,7 +1520,56 @@ test('Portable checks for updates when reopened and shows an update action at th
       ),
     ).toBe(true)
     await page.screenshot({ path: test.info().outputPath('update-notice.png') })
-    await page.setViewportSize({ width: 1440, height: 900 })
+
+    await importAudioFiles(
+      page,
+      Array.from({ length: 10 }, (_, index) => {
+        const buffer = silence()
+        buffer[100] = index
+        return { name: `Track ${index + 1}.wav`, mimeType: 'audio/wav', buffer }
+      }),
+    )
+    await closeMenu(page)
+    await page
+      .getByRole('button', {
+        name: '通知を閉じる：10曲を端末に取り込みました。',
+      })
+      .click()
+    await expect(page.getByText('10曲を端末に取り込みました。')).toHaveCount(0)
+    await page
+      .getByRole('button', { name: '端末から取り込み 10曲', exact: true })
+      .click()
+    await expect(
+      topbar.getByRole('button', { name: 'アルバム一覧' }),
+    ).toBeVisible()
+    const topbarBounds = (await topbar.boundingBox())!
+    expect((await toolbar.boundingBox())!.y).toBeGreaterThanOrEqual(
+      topbarBounds.y + topbarBounds.height - 1,
+    )
+    const tabs = await page
+      .getByRole('navigation', { name: '音楽一覧', exact: true })
+      .boundingBox()
+    const scroll = tabs!.y + tabs!.height - topbarBounds.y - topbarBounds.height
+    await shell.evaluate(
+      (element, offset) => element.scrollTo({ top: offset }),
+      Math.ceil(scroll),
+    )
+    await expect
+      .poll(() => shell.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(0)
+    expect((await toolbar.boundingBox())!.y).toBeLessThan(
+      topbarBounds.y + topbarBounds.height,
+    )
+    await expect(update).toBeInViewport({ ratio: 1 })
+    await expect(topbar).toHaveCSS('background-color', 'rgb(247, 248, 252)')
+    await page.screenshot({
+      path: test.info().outputPath('update-notice-scrolled.png'),
+    })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(topbar).toHaveCSS('background-color', 'rgb(23, 21, 32)')
+    await page.emulateMedia({ colorScheme: 'light' })
+
+    await page.setViewportSize({ width: 1440, height: 700 })
     await expect(page.locator('.portable-desktop')).toBeVisible()
     await expect(notice.getByRole('status')).toContainText(
       '右のアイコンを押して更新してください。',
@@ -1517,8 +1578,35 @@ test('Portable checks for updates when reopened and shows an update action at th
     expect(
       await notice.evaluate((element) => element.getBoundingClientRect().width),
     ).toBeLessThan(400)
+    await page.evaluate(() => window.scrollTo({ top: 0 }))
+    const track = page.locator('.remote-track').nth(1)
+    const noticeBounds = (await notice.boundingBox())!
+    const trackBounds = (await track.boundingBox())!
+    const noticeCenter = noticeBounds.y + noticeBounds.height / 2
+    const trackCenter = trackBounds.y + trackBounds.height / 2
+    await page.evaluate(
+      (offset) => window.scrollTo({ top: offset }),
+      Math.round(trackCenter - noticeCenter),
+    )
+    const scrolledTrack = (await track.boundingBox())!
+    expect(scrolledTrack.y).toBeLessThan(noticeCenter)
+    expect(scrolledTrack.y + scrolledTrack.height).toBeGreaterThan(noticeCenter)
+    const leftOfNotice = scrolledTrack.x + 16
+    expect(leftOfNotice).toBeLessThan(noticeBounds.x)
+    expect(
+      await topbar.evaluate(
+        (element, { x, y }) =>
+          element.contains(document.elementFromPoint(x, y)),
+        { x: leftOfNotice, y: noticeCenter },
+      ),
+    ).toBe(true)
+    await expect(topbar).toHaveCSS('background-color', 'rgb(247, 248, 252)')
+    const desktopTopbar = (await topbar.boundingBox())!
+    const desktopHeader = (await topbar.locator('header').boundingBox())!
+    expect(desktopTopbar.x).toBeCloseTo(desktopHeader.x, 0)
+    expect(desktopTopbar.width).toBeCloseTo(desktopHeader.width, 0)
     await page.screenshot({
-      path: test.info().outputPath('desktop-update-notice.png'),
+      path: test.info().outputPath('desktop-update-notice-scrolled.png'),
     })
     await expect(page.locator('body')).not.toHaveAttribute(
       'data-update-message',
@@ -2002,7 +2090,7 @@ test('Portable previews a ZIP as one album and plays its saved songs offline', a
 
     page.removeAllListeners('dialog')
     const removeAlbum = async (accept: boolean) => {
-      const menu = await albumMenu(page, 'クラスの音源')
+      const menu = await otherAlbumMenu(page, 'クラスの音源')
       const confirmation = page.waitForEvent('dialog')
       const click = menu
         .getByRole('button', { name: 'アルバムを削除', exact: true })
@@ -2028,12 +2116,13 @@ test('Portable previews a ZIP as one album and plays its saved songs offline', a
   }
 })
 
-test('Portable album overflow exports and updates a device album through CSV', async () => {
+test('Portable keeps primary album actions visible and groups CSV in the same menu', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-album-csv-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
   try {
     const page = await portable(app)
+    await page.setViewportSize({ width: 390, height: 844 })
     const second = silence()
     second[200] = 1
     await importAudioFiles(page, [
@@ -2044,6 +2133,33 @@ test('Portable album overflow exports and updates a device album through CSV', a
     await page
       .getByRole('button', { name: '端末から取り込み 2曲', exact: true })
       .click()
+    const menu = await albumMenu(page, '端末から取り込み')
+    const more = menu.getByRole('button', { name: 'その他の操作', exact: true })
+    const back = menu.getByRole('button', { name: '戻る', exact: true })
+    await expect(menu.getByRole('button')).toHaveText([
+      'アルバム情報を編集',
+      '曲を追加',
+      '曲を並べ替え',
+      'その他の操作',
+    ])
+    await page.screenshot({ path: test.info().outputPath('album-menu.png') })
+    await more.press('Enter')
+    await expect(back).toBeFocused()
+    await expect(menu.getByRole('button')).toHaveText([
+      '戻る',
+      '画像を登録',
+      'CSVを書き出す',
+      'CSVから一括更新',
+      'アルバムを削除',
+    ])
+    await back.press('Enter')
+    await expect(more).toBeFocused()
+    await more.click()
+    await page.keyboard.press('Escape')
+    await expect(menu).not.toBeVisible()
+    await albumMenu(page, '端末から取り込み')
+    await expect(more).toBeVisible()
+
     const exported = path.join(root, 'album.csv')
     await app.evaluate(({ session }, file) => {
       session
@@ -2051,9 +2167,9 @@ test('Portable album overflow exports and updates a device album through CSV', a
         .once('will-download', (_event, item) => item.setSavePath(file))
     }, exported)
     await (
-      await albumMenu(page, '端末から取り込み')
+      await otherAlbumMenu(page, '端末から取り込み')
     )
-      .getByRole('button', { name: '曲情報をCSVで書き出す' })
+      .getByRole('button', { name: 'CSVを書き出す' })
       .click()
     await expect
       .poll(async () =>
@@ -2066,7 +2182,7 @@ test('Portable album overflow exports and updates a device album through CSV', a
       '"練習曲","","0","132","ジルバ","デモ",""',
     )
     await (
-      await albumMenu(page, '端末から取り込み')
+      await otherAlbumMenu(page, '端末から取り込み')
     )
       .getByRole('button', { name: 'CSVから一括更新' })
       .click()
@@ -2166,14 +2282,14 @@ test('Portable imports folders and manages directly imported albums offline', as
     await expect(cover).toBeVisible()
     const artwork = page.getByRole('dialog', { name: 'ジャケット画像を登録' })
     await (
-      await albumMenu(page, 'Lesson')
+      await otherAlbumMenu(page, 'Lesson')
     )
       .getByRole('button', { name: '画像を変更・削除' })
       .click()
     await artwork.getByRole('button', { name: '画像を削除' }).click()
     await expect(cover).not.toBeVisible()
     await (
-      await albumMenu(page, 'Lesson')
+      await otherAlbumMenu(page, 'Lesson')
     )
       .getByRole('button', { name: '画像を登録' })
       .click()
@@ -2185,7 +2301,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     await expect(cover).toBeVisible()
     const registeredCover = (await cover.getAttribute('src'))!
     await (
-      await albumMenu(page, 'Lesson')
+      await otherAlbumMenu(page, 'Lesson')
     )
       .getByRole('button', { name: '画像の位置を調整' })
       .click()
@@ -2413,7 +2529,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     await expect(cover).toHaveJSProperty('naturalWidth', 32)
     const openDeleted = async () => {
       await (
-        await albumMenu(page, 'Lesson')
+        await otherAlbumMenu(page, 'Lesson')
       )
         .getByRole('button', { name: '削除した曲' })
         .click()
