@@ -4858,11 +4858,20 @@ test('album batch editor registers a dance style for a selected range and review
     await page
       .getByRole('button', { name: '01 Waltz Practice', exact: true })
       .click()
-    const start = page.getByRole('button', {
-      name: 'まとめて編集',
+    const albumMenu = page.getByRole('button', {
+      name: '01 Waltz Practiceのアルバム操作',
       exact: true,
     })
-    await start.click()
+    const openBatch = async () => {
+      await albumMenu.click()
+      await page
+        .getByRole('menuitem', { name: 'まとめて編集', exact: true })
+        .click()
+    }
+    await expect(
+      page.getByRole('button', { name: 'まとめて編集', exact: true }),
+    ).toHaveCount(0)
+    await openBatch()
     const dialog = page.getByRole('dialog', {
       name: 'まとめて編集',
       exact: true,
@@ -4909,7 +4918,7 @@ test('album batch editor registers a dance style for a selected range and review
       .getByRole('button', { name: 'キャンセル', exact: true })
       .click()
     expect((await loadTracks())[1].tags).toContain('Tango')
-    await start.click()
+    await openBatch()
     await selectRangeAndStyle()
     await dialog
       .getByRole('button', { name: '種目を上書きして保存', exact: true })
@@ -4935,7 +4944,7 @@ test('album batch editor registers a dance style for a selected range and review
     expect(saved[3].tags).toEqual([])
     await expect(toast).toHaveCount(0, { timeout: 5500 })
 
-    await start.click()
+    await openBatch()
     await openTool('曲名から種目を推測')
     const candidate = (title: string) =>
       dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
@@ -4960,6 +4969,16 @@ test('album batch editor registers a dance style for a selected range and review
     expect(
       (await loadTracks()).slice(3).every(({ tags }) => !tags.length),
     ).toBe(true)
+    const previewAudio = dialog.locator('audio')
+    await dialog.getByRole('button', { name: '04_Jaaaaを試聴' }).click()
+    await expect
+      .poll(() =>
+        previewAudio.evaluate((audio: HTMLAudioElement) => audio.currentTime),
+      )
+      .toBeGreaterThan(0)
+    await expect(previewAudio).toHaveAttribute('src', /\/track\/\d+$/)
+    await dialog.getByRole('button', { name: '04_Jaaaaの試聴を停止' }).click()
+    await expect(previewAudio).not.toHaveAttribute('src')
     await candidate('06_VienneseWaltz-Libiamo').selectOption('タンゴ')
     await candidate('07_R').selectOption('')
     await dialog
@@ -4994,7 +5013,7 @@ test('album batch editor registers a dance style for a selected range and review
         )
       }
     })
-    await start.click()
+    await openBatch()
     await openTool('CD情報から種目・BPMを取得')
     const catalog = page.getByRole('dialog', {
       name: 'CD情報から種目・BPMを取得',
@@ -5018,6 +5037,28 @@ test('album batch editor registers a dance style for a selected range and review
     ).toBeDisabled()
     expect(await loadCoverPath()).toMatch(/^\.dance-covers\/.+\.png$/)
     await expect(catalog.getByText('保存するBPM 87')).toBeVisible()
+    const tempoUnit = catalog.getByRole('group', {
+      name: '単位の記載がないテンポ',
+    })
+    const referenceTempo = tempoUnit.getByRole('radio', {
+      name: '参考値 表示のみ',
+    })
+    const measuresPerMinute = tempoUnit.getByRole('radio', {
+      name: '小節/分 MPM',
+    })
+    const beatsPerMinute = tempoUnit.getByRole('radio', { name: '拍/分 BPM' })
+    await expect(referenceTempo).toBeChecked()
+    await referenceTempo.press('ArrowRight')
+    await expect(measuresPerMinute).toBeChecked()
+    await measuresPerMinute.press('ArrowRight')
+    await expect(beatsPerMinute).toBeChecked()
+    await expect(
+      catalog.getByText('保存するBPM 42', { exact: true }),
+    ).toBeVisible()
+    await referenceTempo.check()
+    await expect(
+      catalog.getByText('保存するBPM 42', { exact: true }),
+    ).toHaveCount(0)
     await expect(
       catalog.getByText('掲載テンポ 42 （単位の記載なし）'),
     ).toBeVisible()
@@ -5034,7 +5075,7 @@ test('album batch editor registers a dance style for a selected range and review
     expect(catalogSaved[3].bpm ?? null).toBeNull()
     expect(catalogSaved[3].tags).toEqual(['ジャイブ'])
 
-    await start.click()
+    await openBatch()
     await openTool('CD情報から種目・BPMを取得')
     await catalog.getByLabel('フオノのCD品番・曲目ページURL').fill('BED-3')
     await catalog.getByRole('button', { name: '曲目と照合' }).click()

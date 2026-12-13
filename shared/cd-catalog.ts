@@ -102,6 +102,12 @@ export interface CdCatalogTrack {
 
 const isNumber = /^\d{1,3}$/u
 const durationPattern = /^(\d{1,3}):([0-5]\d)$/u
+const filmCredit = /\(\s*from\b([^)]*)\)\s*$/iu
+const catalogTranslation =
+  /\([^)]*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][^)]*\)\s*$/u
+const finalParentheses = /\(([^()]*)\)\s*$/u
+const recordingVersion =
+  /\b(?:live|remix|mix|edit|version|demo|instrumental|karaoke|acoustic|remaster(?:ed)?|extended|alternate|re-?recorded)\b|ライブ|別録音|別テイク|別バージョン|リミックス|インスト/iu
 
 function catalogStyle(value: string): DanceStyle | undefined {
   const normalized = value.replace(/[・\s]/gu, '')
@@ -179,42 +185,72 @@ export function readCdCatalogRows(
   return [...tracks.values()]
 }
 
-function titleKey(title: string, catalogTitle = false): string {
-  let normalized = title
-    .normalize('NFKC')
+function titleKey(title: string): string {
+  return title
     .toLowerCase()
     .replace(/^\d+[\s._-]+/u, '')
-    .replace(/\(\s*from\b[^)]*\)\s*$/u, '')
-  if (catalogTitle)
-    normalized = normalized.replace(
-      /\([^)]*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][^)]*\)\s*$/u,
-      '',
-    )
-  return normalized
+    .replaceAll('&', ' and ')
     .normalize('NFD')
     .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .normalize('NFC')
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, '')
 }
 
+// A catalog can omit a subtitle from a soundtrack title. Keep the film name
+// as a separate check and never discard a recording-version qualifier.
+function matchesShortenedFilmTitle(title: string, catalogTitle: string) {
+  const film = filmCredit.exec(title)
+  const catalogFilm = finalParentheses.exec(catalogTitle)
+  if (!film || !catalogFilm) return false
+  const movie = titleKey(film[1])
+  if (!movie || movie !== titleKey(catalogFilm[1].replace(/^\s*from\b/iu, '')))
+    return false
+  const song = title.slice(0, film.index).trimEnd()
+  const subtitle = finalParentheses.exec(song)
+  return (
+    !!subtitle &&
+    !recordingVersion.test(subtitle[1]) &&
+    titleKey(song.slice(0, subtitle.index)) ===
+      titleKey(catalogTitle.slice(0, catalogFilm.index))
+  )
+}
+
 export function matchCdTrack(
   track: { title: string; trackNumber?: number; duration?: number | null },
   catalog: readonly CdCatalogTrack[],
 ): CdCatalogTrack | undefined {
-  const key = titleKey(track.title)
+  const title = track.title.normalize('NFKC')
+  const key = titleKey(title.replace(filmCredit, ''))
   if (!key) return
-  const compatible = catalog.filter(
-    (entry) =>
-      titleKey(entry.title, true) === key &&
-      (!track.duration ||
-        entry.duration === undefined ||
-        Math.abs(track.duration - entry.duration) <= 4),
-  )
-  if (track.trackNumber)
-    return compatible.find((entry) => entry.number === track.trackNumber)
+  // Keep the film name available when the catalog prints it without “From”.
+  const creditedKey = titleKey(title.replace(filmCredit, '($1)'))
+  // Compare the whole seconds that are shown in the library and catalog.
+  const duration = track.duration ? Math.floor(track.duration) : undefined
+  const compatible = catalog.filter((entry) => {
+    if (track.trackNumber && track.trackNumber !== entry.number) return false
+    const catalogDuration = entry.duration
+    const hasBothDurations =
+      duration !== undefined && catalogDuration !== undefined
+    if (hasBothDurations && Math.abs(duration - catalogDuration) > 4)
+      return false
+    const catalogTitle = entry.title
+      .normalize('NFKC')
+      .replace(catalogTranslation, '')
+    const catalogKey = titleKey(catalogTitle.replace(filmCredit, '($1)'))
+    return (
+      catalogKey === key ||
+      catalogKey === creditedKey ||
+      (key === creditedKey &&
+        titleKey(catalogTitle.replace(filmCredit, '')) === key) ||
+      (!!track.trackNumber &&
+        hasBothDurations &&
+        matchesShortenedFilmTitle(title, catalogTitle))
+    )
+  })
+  if (track.trackNumber) return compatible[0]
   if (
     compatible.length === 1 &&
-    track.duration &&
+    duration !== undefined &&
     compatible[0].duration !== undefined
   )
     return compatible[0]

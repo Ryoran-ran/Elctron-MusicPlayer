@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import {
   cdCatalogCoverUrl,
   cdCatalogUrl,
@@ -17,6 +17,16 @@ import { EditorSaveFooter } from './EditorSaveFooter'
 import { TrackDialog } from './TrackDialogs'
 
 export const cdCatalogLabel = 'CD情報から種目・BPMを取得'
+
+const tempoUnitOptions: {
+  unit?: CdTempoUnit
+  label: string
+  detail: string
+}[] = [
+  { label: '参考値', detail: '表示のみ' },
+  { unit: 'mpm', label: '小節/分', detail: 'MPM' },
+  { unit: 'bpm', label: '拍/分', detail: 'BPM' },
+]
 
 export type CatalogArtwork = {
   fetch: (reference: string, source: string) => Promise<string>
@@ -49,6 +59,7 @@ export function AlbumCatalogDialog({
   onBack: () => void
   onClose: () => void
 }) {
+  const tempoUnitId = useId()
   const [reference, setReference] = useState(() => suggestedCdReference(title))
   const [preview, setPreview] = useState<{
     source: string
@@ -294,27 +305,30 @@ export function AlbumCatalogDialog({
               {matches.some(
                 ({ entry }) => entry.tempo && !entry.tempo.unit,
               ) && (
-                <label>
-                  単位の記載がないテンポ
-                  <select
-                    value={unit ?? ''}
-                    disabled={busy}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value
-                      setUnit(
-                        value === 'mpm' || value === 'bpm' ? value : undefined,
-                      )
-                      setUpdateBpm(false)
-                    }}
-                  >
-                    <option value="">参考値として表示</option>
-                    <option value="mpm">小節/分（MPM）として扱う</option>
-                    <option value="bpm">拍/分（BPM）として扱う</option>
-                  </select>
+                <fieldset className="cd-catalog-tempo-unit" disabled={busy}>
+                  <legend>単位の記載がないテンポ</legend>
+                  <div className="cd-catalog-tempo-options">
+                    {tempoUnitOptions.map((option) => (
+                      <label key={option.label}>
+                        <input
+                          type="radio"
+                          name={tempoUnitId}
+                          value={option.unit ?? ''}
+                          checked={unit === option.unit}
+                          onChange={() => {
+                            setUnit(option.unit)
+                            setUpdateBpm(false)
+                          }}
+                        />
+                        <span>{option.label}</span>
+                        <small>{option.detail}</small>
+                      </label>
+                    ))}
+                  </div>
                   <small className="cd-catalog-source-name">
-                    単位を選ぶと、掲載テンポから保存できるBPMを表示します。
+                    小節/分を選ぶと、種目に合わせてBPMに換算します。
                   </small>
-                </label>
+                </fieldset>
               )}
               {matches.some(({ replacement }) => replacement !== undefined) && (
                 <label className="cd-catalog-update-bpm">

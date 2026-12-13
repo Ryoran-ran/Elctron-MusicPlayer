@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { Disc3, TextSearch } from 'lucide-react'
+import { Disc3, LoaderCircle, Play, Square, TextSearch } from 'lucide-react'
 import {
   danceStyle,
   danceStyleGroups,
@@ -21,6 +21,7 @@ import { TrackDialog } from './TrackDialogs'
 import { TrackMenu } from './TrackMenu'
 import { DanceStyleGroups } from './Tags'
 import { useTrackSelection } from './useTrackSelection'
+import { useTrackPreview } from './useTrackPreview'
 import '../styles/dance-style-batch.css'
 
 export const danceStyleBatchLabel = 'まとめて編集'
@@ -35,6 +36,8 @@ export function DanceStyleBatchDialog({
   tracks,
   fetchCdCatalog,
   catalogArtwork,
+  loadPreview,
+  previewOutput,
   onSave,
   onClose,
 }: {
@@ -42,10 +45,13 @@ export function DanceStyleBatchDialog({
   tracks: readonly CatalogTargetTrack[]
   fetchCdCatalog?: (reference: string) => Promise<string>
   catalogArtwork?: CatalogArtwork
+  loadPreview: (id: number) => string | Promise<Blob>
+  previewOutput: { active: boolean; volume: number; muted: boolean }
   onSave: (changes: TrackDanceStyleChange[], message: string) => Promise<void>
   onClose: () => void
 }) {
   const selection = useTrackSelection()
+  const audition = useTrackPreview(loadPreview, previewOutput.active)
   const [step, setStep] = useState<
     'tracks' | 'style' | 'suggestions' | 'catalog'
   >('tracks')
@@ -103,12 +109,14 @@ export function DanceStyleBatchDialog({
   }
 
   function backToTracks() {
+    audition.stop()
     setError(null)
     setStep('tracks')
   }
 
   async function save() {
     if (saving || !changes.length) return
+    audition.stop()
     setSaving(true)
     setError(null)
     try {
@@ -252,45 +260,94 @@ export function DanceStyleBatchDialog({
             <p className="dance-style-suggestions-help">
               種目が未登録の曲を一覧にしました。候補を確認し、必要に応じて選び直してください。
             </p>
+            {previewOutput.active && (
+              <p className="dance-style-suggestions-help">
+                通常の再生が止まると試聴できます。
+              </p>
+            )}
+            {audition.notice && (
+              <p className="dance-style-suggestions-help" role="status">
+                {audition.notice}
+              </p>
+            )}
+            <audio
+              ref={audition.attachAudio}
+              hidden
+              onEnded={audition.stop}
+              onError={audition.onMediaError}
+            />
             <ul
               className="dance-style-suggestions"
               aria-label="種目が未登録の曲"
             >
-              {suggestions.map(({ id, title, suggested, style }) => (
-                <li key={id}>
-                  <label>
-                    <span>{title}</span>
-                    <select
-                      aria-label={`${title}の種目`}
-                      data-unassigned={style ? undefined : ''}
-                      value={style ?? ''}
-                      disabled={saving}
-                      onChange={(event) => {
-                        const style = danceStyle(event.currentTarget.value)
-                        setSuggestions((previous) =>
-                          previous.map((item) =>
-                            item.id === id ? { ...item, style } : item,
-                          ),
+              {suggestions.map(({ id, title, suggested, style }) => {
+                const phase =
+                  audition.preview?.id === id ? audition.preview.phase : null
+                const active = phase === 'playing' || phase === 'loading'
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      className="icon-button dance-style-preview-button"
+                      aria-label={
+                        active ? `${title}の試聴を停止` : `${title}を試聴`
+                      }
+                      data-active={active ? '' : undefined}
+                      disabled={saving || previewOutput.active}
+                      onClick={() =>
+                        void audition.toggle(
+                          id,
+                          previewOutput.volume,
+                          previewOutput.muted,
                         )
-                        setError(null)
-                      }}
+                      }
                     >
-                      <option value="">
-                        {suggested ? '登録しない' : '候補なし'}
-                      </option>
-                      {danceStyleGroups.map(({ label, styles }) => (
-                        <optgroup key={label} label={label}>
-                          {styles.map((name) => (
-                            <option key={name} value={name}>
-                              {name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </label>
-                </li>
-              ))}
+                      {phase === 'loading' ? (
+                        <LoaderCircle size={18} aria-hidden="true" />
+                      ) : active ? (
+                        <Square size={16} aria-hidden="true" />
+                      ) : (
+                        <Play
+                          size={18}
+                          fill="currentColor"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                    <label>
+                      <span>{title}</span>
+                      <select
+                        aria-label={`${title}の種目`}
+                        data-unassigned={style ? undefined : ''}
+                        value={style ?? ''}
+                        disabled={saving}
+                        onChange={(event) => {
+                          const style = danceStyle(event.currentTarget.value)
+                          setSuggestions((previous) =>
+                            previous.map((item) =>
+                              item.id === id ? { ...item, style } : item,
+                            ),
+                          )
+                          setError(null)
+                        }}
+                      >
+                        <option value="">
+                          {suggested ? '登録しない' : '候補なし'}
+                        </option>
+                        {danceStyleGroups.map(({ label, styles }) => (
+                          <optgroup key={label} label={label}>
+                            {styles.map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
+                  </li>
+                )
+              })}
             </ul>
           </div>
         ) : step === 'style' ? (

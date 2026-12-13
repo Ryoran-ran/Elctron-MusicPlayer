@@ -1281,6 +1281,108 @@ test('CD catalog matching uses the recording title, order and duration and only 
   assert.equal(cdTempoBpm(ambiguous), undefined)
 })
 
+test('CD catalog matching accepts the same film credit with or without From', () => {
+  const rows = readCdCatalogRows([
+    ['7', 'Suite Punta del Este(12 Monkeys)', 'タンゴ', '32', '2:02'],
+  ])
+  const track = {
+    title: "Suite Punta Del Este (From '12 Monkeys')",
+    trackNumber: 7,
+    duration: 124,
+  }
+  const match = matchCdTrack(track, rows)
+  assert.ok(match)
+  assert.deepEqual(match, rows[0])
+  assert.equal(match.style, 'タンゴ')
+  assert.equal(cdTempoBpm(match, 'mpm'), 128)
+  assert.equal(matchCdTrack({ ...track, duration: 127 }, rows), undefined)
+  assert.equal(matchCdTrack({ ...track, trackNumber: 8 }, rows), undefined)
+  assert.equal(
+    matchCdTrack(
+      { ...track, title: 'Suite Punta Del Este (From Other Film)' },
+      rows,
+    ),
+    undefined,
+  )
+  assert.equal(
+    matchCdTrack({ ...track, title: 'Suite Punta Del Este (Live)' }, rows),
+    undefined,
+  )
+  assert.equal(
+    matchCdTrack({ ...track, title: 'Suite Punta del Este (12 Monkeys)' }, [
+      { ...rows[0], title: "Suite Punta del Este (From '12 Monkeys')" },
+    ])?.number,
+    7,
+  )
+})
+
+test('Ballroom Miracles matches abbreviated soundtrack titles and compares displayed seconds', () => {
+  const rows = readCdCatalogRows([
+    [
+      '12',
+      "Annie's Theme(Father Of The Bride)",
+      'ベニーズ・ワルツ',
+      '59',
+      '2:54',
+    ],
+    [
+      '13',
+      'Until(Kate & Leopold)(アンティル)',
+      'ベニーズ・ワルツ',
+      '59',
+      '3:29',
+    ],
+    ['19', 'Holding Back The Years', 'スロー・フォックス', '28', '3:02'],
+    [
+      '20',
+      'My Rival(Viva Las Vegas)(マイ・ライバル)',
+      'クイックステップ',
+      '50',
+      '2:01',
+    ],
+  ])
+  const rival = {
+    title: "My Rival (Is A Baby Blue Racing Car) (From 'Viva Las Vegas')",
+    trackNumber: 20,
+    duration: 123,
+  }
+  const tracks = [
+    {
+      title: "Annie's Theme (From 'Father Of The Bride')",
+      trackNumber: 12,
+      duration: 174,
+    },
+    {
+      title: "Until (From 'Kate And Leopold')",
+      trackNumber: 13,
+      duration: 208,
+    },
+    { title: 'Holding Back The Years', trackNumber: 19, duration: 186.75 },
+    rival,
+  ]
+  assert.deepEqual(
+    tracks.map((track) => matchCdTrack(track, rows)),
+    rows,
+  )
+  assert.deepEqual(
+    rows.map((track) => cdTempoBpm(track, 'mpm')),
+    [177, 177, 112, 200],
+  )
+  for (const track of [
+    { ...tracks[2], duration: 187 },
+    { ...rival, trackNumber: undefined },
+    { ...rival, duration: undefined },
+    { ...rival, duration: 126 },
+    { ...rival, title: "My Rival (Live) (From 'Viva Las Vegas')" },
+    {
+      ...rival,
+      title: "My Rival (Is A Baby Blue Racing Car) (From 'Other Film')",
+    },
+  ]) {
+    assert.equal(matchCdTrack(track, rows), undefined)
+  }
+})
+
 test('the CD catalog jacket must be a cover for the same catalog entry', () => {
   assert.equal(
     cdCatalogCoverUrl('BED-3', '../Jacket-b/BED-3.jpg'),

@@ -38,9 +38,7 @@ import {
   Tag,
   PanelLeft,
   PanelRight,
-  Pencil,
 } from 'lucide-react'
-import { danceStyleBatchLabel } from '../components/DanceStyleBatchDialog'
 import { PlaybackNext } from '../components/PlaybackNext'
 import { PlaybackModeSelect } from '../components/PlaybackModeSelect'
 import {
@@ -127,11 +125,6 @@ export interface RemoteHeaderContext {
 
 export type PlayerDetailsSide = 'left' | 'right'
 
-export interface RemoteAlbumDetailActions {
-  menu: RemoteAlbumMenu
-  editTracks: { disabled: boolean; onSelect: () => void }
-}
-
 type OwnershipAction =
   | { type: 'claim'; controller: RemoteSession['controller'] }
   | { type: 'release'; controlId: string }
@@ -191,7 +184,7 @@ export function RemoteApp({
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
   onRemoveSavedAlbum?: (albumId: number) => void
-  albumActions?: (albumId: number) => RemoteAlbumDetailActions | undefined
+  albumActions?: (albumId: number) => RemoteAlbumMenu | undefined
   trackActions?: (
     albumId: number,
     trackId: number,
@@ -500,8 +493,7 @@ export function RemoteApp({
     ({ track }) => track.id === player?.reservation?.trackId,
   )
   const album = library?.albums.find((item) => item.id === albumId)
-  const activeAlbumActions = album && albumActions?.(album.id)
-  const activeAlbumMenu = activeAlbumActions?.menu
+  const activeAlbumMenu = album ? albumActions?.(album.id) : undefined
   const playlist = library?.playlists.find((item) => item.id === playlistId)
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
@@ -1665,19 +1657,6 @@ export function RemoteApp({
                       />
                     )}
                   </div>
-                  {activeAlbumActions && (
-                    <div className="remote-album-track-tools">
-                      <button
-                        type="button"
-                        className="remote-album-edit-tracks"
-                        disabled={activeAlbumActions.editTracks.disabled}
-                        onClick={activeAlbumActions.editTracks.onSelect}
-                      >
-                        <Pencil size={16} aria-hidden="true" />
-                        {danceStyleBatchLabel}
-                      </button>
-                    </div>
-                  )}
                   {visibleAlbumTracks.map(({ track, index }, visibleIndex) =>
                     trackRow(
                       { album, track },

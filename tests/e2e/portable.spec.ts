@@ -2138,6 +2138,7 @@ test('Portable keeps primary album actions visible and groups CSV in the same me
     const back = menu.getByRole('button', { name: '戻る', exact: true })
     await expect(menu.getByRole('button')).toHaveText([
       'アルバム情報を編集',
+      'まとめて編集',
       '曲を追加',
       '曲を並べ替え',
       'その他の操作',
@@ -8040,13 +8041,14 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
   const app = await launch(path.join(root, 'profile'))
   try {
     const page = await portable(app)
+    const longTitle = 'Third_Waltz-RecuerdosdeAlhambra'
     await page.setViewportSize({ width: 390, height: 844 })
     await importAudioFiles(
       page,
       [
         'First',
         'Second',
-        'Third',
+        longTitle,
         '04_J',
         '05_Jaaaa',
         '17_ChaChaCha-BonitoYSabroso',
@@ -8076,22 +8078,54 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(editor).not.toBeVisible()
 
-    const batch = page.getByRole('button', {
-      name: 'まとめて編集',
-      exact: true,
-    })
+    const openBatch = async () => {
+      const menu = await albumMenu(page, '端末から取り込み')
+      await menu
+        .getByRole('button', { name: 'まとめて編集', exact: true })
+        .click()
+    }
     for (const viewport of [
       { width: 1180, height: 820 },
       { width: 320, height: 568 },
     ]) {
       await page.setViewportSize(viewport)
-      await expect(batch).toBeVisible()
+      await expect(
+        page.getByRole('button', { name: 'まとめて編集', exact: true }),
+      ).toHaveCount(0)
+      await openBatch()
+      const batchDialog = page.getByRole('dialog', {
+        name: 'まとめて編集',
+        exact: true,
+      })
+      await expect(batchDialog).toBeVisible()
+      await batchDialog
+        .getByRole('button', { name: 'キャンセル', exact: true })
+        .click()
     }
-    await batch.click()
+    await openBatch()
     const dialog = page.getByRole('dialog', {
       name: 'まとめて編集',
       exact: true,
     })
+    const longTitleCheckbox = dialog.getByRole('checkbox', {
+      name: `${longTitle}を選択`,
+      exact: true,
+    })
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 320, height: 568 },
+    ]) {
+      await page.setViewportSize(viewport)
+      await expect(longTitleCheckbox).toHaveCSS('width', '18px')
+      await expect(longTitleCheckbox).toHaveCSS('height', '18px')
+      const title = (await dialog
+        .getByText(longTitle, { exact: true })
+        .boundingBox())!
+      const checkbox = (await longTitleCheckbox.boundingBox())!
+      expect(title.x).toBeGreaterThan(checkbox.x + checkbox.width)
+      expect(title.width).toBeGreaterThan(160)
+      expect(title.height).toBeLessThan(64)
+    }
     const tools = dialog.getByRole('button', { name: '種目・BPM', exact: true })
     const openTool = async (name: string) => {
       await tools.click()
@@ -8134,9 +8168,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await dialog.getByRole('button', { name: '曲に戻る', exact: true }).click()
     await expect(search).toHaveValue('ＴＨＩＲＤ')
     await expect(dialog.getByRole('status')).toHaveText('2曲を選択中')
-    await expect(
-      dialog.getByRole('checkbox', { name: 'Thirdを選択', exact: true }),
-    ).toBeChecked()
+    await expect(longTitleCheckbox).toBeChecked()
     await next.click()
     await dialog
       .getByRole('button', { name: 'チャチャチャ', exact: true })
@@ -8167,13 +8199,13 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await skipped
       .getByRole('button', { name: 'キャンセル', exact: true })
       .click()
-    const third = await edit('Third')
+    const third = await edit(longTitle)
     await expect(
       third.getByRole('button', { name: 'チャチャチャ', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
     await third.getByRole('button', { name: 'キャンセル', exact: true }).click()
 
-    await batch.click()
+    await openBatch()
     await openTool('曲名から種目を推測')
     const candidate = (title: string) =>
       dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
@@ -8187,11 +8219,25 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     )
     await expect(candidate('22_PasoDoble-EspañaCani')).toHaveValue('パソドブレ')
     await expect(candidate('23_Salsa-IWillSurvive')).toHaveValue('マンボ')
+    const previewAudio = dialog.locator('audio')
+    await dialog.getByRole('button', { name: '05_Jaaaaを試聴' }).click()
+    await expect
+      .poll(() =>
+        previewAudio.evaluate((audio: HTMLAudioElement) => audio.currentTime),
+      )
+      .toBeGreaterThan(0)
+    await expect(previewAudio).toHaveAttribute('src', /^blob:/)
+    const firstPreview = await previewAudio.getAttribute('src')
+    await dialog.getByRole('button', { name: '04_Jを試聴' }).click()
+    await expect(previewAudio).not.toHaveAttribute('src', firstPreview!)
+    await expect(previewAudio).toHaveJSProperty('paused', false)
+    await expect(page.locator('body > audio')).toHaveJSProperty('paused', true)
     await candidate('17_ChaChaCha-BonitoYSabroso').selectOption('タンゴ')
     await dialog
       .getByRole('button', { name: '種目を保存', exact: true })
       .click()
     await expect(dialog).toHaveCount(0)
+    await expect(page.locator('audio')).toHaveCount(1)
     for (const [title, style, assigned] of [
       ['04_J', 'ジャイブ', 'true'],
       ['05_Jaaaa', 'ジャイブ', 'false'],
@@ -8207,11 +8253,21 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
         .getByRole('button', { name: 'キャンセル', exact: true })
         .click()
     }
-    await batch.click()
+    await openBatch()
     await openTool('CD情報から種目・BPMを取得')
     const catalog = page.getByRole('dialog', {
       name: 'CD情報から種目・BPMを取得',
     })
+    const tempoUnit = catalog.getByRole('group', {
+      name: '単位の記載がないテンポ',
+    })
+    const referenceTempo = tempoUnit.getByRole('radio', {
+      name: '参考値 表示のみ',
+    })
+    const measuresPerMinute = tempoUnit.getByRole('radio', {
+      name: '小節/分 MPM',
+    })
+    const beatsPerMinute = tempoUnit.getByRole('radio', { name: '拍/分 BPM' })
     const catalogFile = {
       name: 'catalog.htm',
       mimeType: 'text/html',
@@ -8225,19 +8281,32 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
         .setInputFiles(catalogFile)
     await chooseCatalogFile()
     await expect(catalog.getByRole('status')).toContainText('1曲を保存予定')
+    await expect(referenceTempo).toBeChecked()
+    const unitButtons = await Promise.all(
+      [referenceTempo, measuresPerMinute, beatsPerMinute].map((radio) =>
+        radio.boundingBox(),
+      ),
+    )
+    for (const button of unitButtons) {
+      expect(button!.y).toBe(unitButtons[0]!.y)
+      expect(button!.height).toBeGreaterThanOrEqual(44)
+      expect(button!.x + button!.width).toBeLessThanOrEqual(320)
+    }
     await expect(
       catalog.getByText('保存するBPM', { exact: false }),
     ).toHaveCount(0)
     await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
     await expect(catalog).toHaveCount(0)
 
-    await batch.click()
+    await openBatch()
     await openTool('CD情報から種目・BPMを取得')
     await chooseCatalogFile()
     await expect(
       catalog.getByRole('button', { name: 'CD情報を保存' }),
     ).toBeDisabled()
-    await catalog.getByLabel('単位の記載がないテンポ').selectOption('mpm')
+    await beatsPerMinute.check()
+    await expect(catalog.getByText('保存するBPM 31')).toBeVisible()
+    await measuresPerMinute.check()
     await expect(catalog.getByText('保存するBPM 124')).toBeVisible()
     await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
     await expect(catalog).toHaveCount(0)
@@ -8281,7 +8350,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
       .click()
     await expect(networkStatus(page)).toContainText('PC接続中')
     await closeMenu(page)
-    await batch.click()
+    await openBatch()
     await openTool('CD情報から種目・BPMを取得')
     await catalog.getByLabel('フオノのCD品番・曲目ページURL').fill('BED-3')
     await catalog.getByRole('button', { name: '曲目と照合' }).click()
@@ -8294,7 +8363,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await expect(
       catalog.getByRole('button', { name: 'ジャケット画像を登録済み' }),
     ).toBeDisabled()
-    await catalog.getByLabel('単位の記載がないテンポ').selectOption('mpm')
+    await measuresPerMinute.check()
     await expect(catalog.getByText('CDのBPM 128')).toBeVisible()
     await catalog
       .getByRole('checkbox', { name: '登録済みのBPMも更新する' })

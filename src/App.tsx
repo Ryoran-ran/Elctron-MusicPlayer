@@ -33,6 +33,7 @@ import {
   RotateCcw,
   Move,
   ListMusic,
+  ListChecks,
   ListPlus,
   Clock,
   Tablet,
@@ -48,7 +49,7 @@ import type {
   Track,
   TrackDetails,
 } from '../shared/types'
-import { coverUrl } from '../shared/types'
+import { coverUrl, mediaUrl } from '../shared/types'
 import { Cover } from './components/Cover'
 import { HistoryPanel } from './components/HistoryPanel'
 import { recordHistory } from './features/player/history'
@@ -1224,6 +1225,16 @@ export default function App() {
                       disabled={busy || !ready}
                       items={[
                         {
+                          label: danceStyleBatchLabel,
+                          ariaLabel: danceStyleBatchLabel,
+                          icon: <ListChecks size={16} />,
+                          disabled: !selected.tracks.some(
+                            (track) => !track.missing,
+                          ),
+                          onSelect: () =>
+                            setDanceStyleBatchAlbumId(selected.id),
+                        },
+                        {
                           label: ALBUM_CSV_EXPORT,
                           ariaLabel: ALBUM_CSV_EXPORT,
                           icon: <Download size={16} />,
@@ -1301,18 +1312,6 @@ export default function App() {
                       }}
                     >
                       {selectingTracks ? '選択を終了' : '曲を選択'}
-                    </button>
-                    <button
-                      className="button secondary"
-                      disabled={
-                        busy ||
-                        !ready ||
-                        !selected.tracks.some((track) => !track.missing)
-                      }
-                      onClick={() => setDanceStyleBatchAlbumId(selected.id)}
-                    >
-                      <Pencil size={15} aria-hidden="true" />
-                      {danceStyleBatchLabel}
                     </button>
                     <button
                       className="button secondary"
@@ -1924,6 +1923,12 @@ export default function App() {
           key={`${library.token}:${danceStyleBatchAlbum.id}`}
           title={danceStyleBatchAlbum.title}
           tracks={danceStyleBatchAlbum.tracks.filter((track) => !track.missing)}
+          loadPreview={(id) => mediaUrl(library.token, 'track', id)}
+          previewOutput={{
+            active: player.playing || player.waiting !== null,
+            volume: player.volume,
+            muted: player.muted,
+          }}
           fetchCdCatalog={window.libraryApi.fetchCdCatalog}
           catalogArtwork={
             !danceStyleBatchAlbum.coverPath &&

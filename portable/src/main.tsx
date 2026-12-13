@@ -10,9 +10,9 @@ import { version } from '../package.json'
 import {
   RemoteApp,
   type PlayerDetailsSide,
-  type RemoteAlbumDetailActions,
   type RemoteHeaderContext,
 } from '../../src/remote/RemoteApp'
+import type { RemoteAlbumMenu } from '../../src/remote/RemoteAlbumActions'
 import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
@@ -58,6 +58,7 @@ import {
   ImagePlus,
   Move,
   ListOrdered,
+  ListChecks,
   Pencil,
   Plus,
   Trash2,
@@ -65,6 +66,7 @@ import {
   Activity,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
+import { danceStyleBatchLabel } from '../../src/components/DanceStyleBatchDialog'
 import { PortableDrawer } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
 import { PortableStoragePage } from './PortableStoragePage'
@@ -339,7 +341,7 @@ function App() {
       setBusy(false)
     }
   }
-  function albumActions(albumId: number): RemoteAlbumDetailActions | undefined {
+  function albumActions(albumId: number): RemoteAlbumMenu | undefined {
     const selected = client.deviceAlbum(albumId)
     if (!selected) return
     const disabled = busy || !!download
@@ -363,6 +365,12 @@ function App() {
         icon: <Pencil size={18} />,
         action: open('album'),
         disabled,
+      },
+      {
+        label: danceStyleBatchLabel,
+        icon: <ListChecks size={18} />,
+        action: open('dance-style'),
+        disabled: disabled || !selected.album.tracks.length,
       },
       {
         label: '曲を追加',
@@ -439,13 +447,7 @@ function App() {
         danger: true,
       },
     ]
-    return {
-      menu: { primary, other },
-      editTracks: {
-        disabled: disabled || !selected.album.tracks.length,
-        onSelect: open('dance-style'),
-      },
-    }
+    return { primary, other }
   }
   function trackActions(
     albumId: number,

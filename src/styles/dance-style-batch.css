@@ -116,7 +116,8 @@
   padding-block: 5px;
 }
 .dance-style-batch .dance-style-batch-tracks label {
-  display: flex;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   min-height: 44px;
@@ -127,12 +128,15 @@
 .dance-style-batch-tracks label:has(:checked) {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-.dance-style-batch .dance-style-batch-tracks input {
-  flex: 0 0 auto;
+.album-editor
+  :is(.dance-style-batch-tracks, .cd-catalog-fields)
+  input[type='checkbox'] {
+  flex: none;
   width: 18px;
   height: 18px;
   min-height: 0;
   margin: 0;
+  padding: 0;
   accent-color: var(--accent);
 }
 .dance-style-batch small {
@@ -145,13 +149,30 @@
   font-size: 0.85rem;
   line-height: 1.5;
 }
+.dance-style-suggestions > li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+}
+.album-editor .dance-style-preview-button {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  color: var(--accent);
+}
+.album-editor .dance-style-preview-button[data-active] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
 .album-editor .dance-style-suggestions label {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(148px, 43%);
   align-items: center;
   gap: 6px 12px;
   margin: 0;
-  padding: 6px 0;
+  padding: 0;
 }
 .album-editor .dance-style-suggestions select {
   width: 100%;
@@ -170,7 +191,10 @@
   border-color: #b5733d;
   background-color: color-mix(in srgb, #df8c44 17%, transparent);
 }
-@media (max-width: 420px) {
+@media (max-width: 480px) {
+  .album-editor .dance-style-preview-button {
+    align-self: start;
+  }
   .album-editor .dance-style-suggestions label {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -198,12 +222,63 @@
 .album-editor .cd-catalog-fields input {
   margin: 0;
 }
-.album-editor .cd-catalog-fields select {
-  min-height: 44px;
-  max-width: 100%;
-  font-size: 16px;
-  font-family: inherit;
-  color: inherit;
+.album-editor .cd-catalog-tempo-unit {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.cd-catalog-tempo-unit legend {
+  margin-block-end: 6px;
+  padding: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.cd-catalog-tempo-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.album-editor .cd-catalog-tempo-options label {
+  position: relative;
+  gap: 2px;
+  align-content: center;
+  min-height: 48px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  text-align: center;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.album-editor .cd-catalog-tempo-options input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.cd-catalog-tempo-options small {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.cd-catalog-tempo-options label:has(:checked) {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.cd-catalog-tempo-options label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.cd-catalog-tempo-unit:disabled .cd-catalog-tempo-options {
+  opacity: 0.55;
+}
+.cd-catalog-tempo-unit:disabled label {
+  cursor: default;
 }
 .album-editor .cd-catalog-fields .cd-catalog-update-bpm {
   display: flex;
@@ -239,13 +314,6 @@
   padding: 8px 0;
   min-height: 44px;
   border-block-start: 1px solid var(--border, var(--line));
-}
-.album-editor .cd-catalog-fields input[type='checkbox'] {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  min-height: 0;
-  accent-color: var(--accent);
 }
 .cd-catalog-matches small {
   display: block;

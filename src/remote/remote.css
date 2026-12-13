@@ -303,8 +303,7 @@ select {
   font-weight: 600;
 }
 .remote-collection-create,
-.remote-collection-add,
-.remote-album-edit-tracks {
+.remote-collection-add {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -643,11 +642,6 @@ select {
 }
 .remote-album-actions {
   align-self: flex-start;
-}
-.remote-album-track-tools {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 10px;
 }
 .remote-album-actions .remote-track-menu {
   top: calc(100% + 5px);

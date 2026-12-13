@@ -19,7 +19,7 @@ import {
   preparePortableCover,
 } from './PortableLibraryDialog'
 import { editAlbum } from './storage/album-edits'
-import { editTracks, savedAlbumKey } from './storage/library'
+import { editTracks, mediaBlob, savedAlbumKey } from './storage/library'
 import { trackDanceMetadataPatch } from '../../shared/tags'
 import { DanceStyleBatchDialog } from '../../src/components/DanceStyleBatchDialog'
 import { errorMessage } from '../../src/utils/errors'
@@ -92,11 +92,31 @@ export function PortableLibraryEditors({
     return stored.key
   }
   switch (editor.kind) {
-    case 'dance-style':
+    case 'dance-style': {
+      const device = client.local.snapshot()
+      const computer =
+        client.target === 'remote' ? client.remote.snapshot() : null
       return (
         <DanceStyleBatchDialog
           title={album.title}
           tracks={album.tracks}
+          loadPreview={(id) => {
+            const track = client.deviceTrack(id)
+            if (!track || track.deletedAt)
+              throw new Error('端末で取り込んだ曲が見つかりません。')
+            return mediaBlob(track.hash)
+          }}
+          previewOutput={{
+            active: !!(
+              device.loadingTrack ||
+              device.player?.playing ||
+              device.player?.waiting != null ||
+              computer?.player?.playing ||
+              computer?.player?.waiting != null
+            ),
+            volume: device.player?.volume ?? 1,
+            muted: device.player?.muted ?? false,
+          }}
           fetchCdCatalog={fetchCdCatalog}
           catalogArtwork={
             !album.coverUrl && fetchCdCatalogCover
@@ -156,6 +176,7 @@ export function PortableLibraryEditors({
           onClose={onClose}
         />
       )
+    }
 
     case 'csv':
       return (
