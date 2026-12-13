@@ -6,8 +6,10 @@ import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
 import type { AudioImportDraft, ImportProgress } from './import'
 import type { BackupInfo, BackupProgress, RestoreResult } from './backup'
 import type { AlbumCsvPreview } from './album-track-csv'
+import type { TrackDanceStyleChange } from './tags'
 import type { AlbumGroup, AlbumGroupDetails } from './groups'
 import type { HistoryInput, HistoryFilter, HistoryPage } from './history'
+import type { TempoUnit } from './tempo'
 import type {
   RemoteStatus,
   RemotePlayback,
@@ -71,13 +73,20 @@ export interface LibrarySnapshot {
   importSummary?: { imported: number; skipped: number; cancelled?: boolean }
 }
 
+export interface PurgeDeletedTracksResult {
+  library: LibrarySnapshot
+  failure: string | null
+}
+
 export interface Preferences extends PlaybackSettings {
   libraryRoot: string | null
   volume: number
   speed: number
   playbackMode: PlaybackMode
   tagPriority: boolean
+  tempoUnit: TempoUnit
   showOtherTagSuggestions: boolean
+  sidebarCollapsed: boolean
   width: number
   height: number
 }
@@ -141,6 +150,13 @@ export interface LibraryApi {
   updateAlbum(albumId: number, details: AlbumDetails): Promise<LibrarySnapshot>
   addTracks(albumId: number): Promise<LibrarySnapshot | null>
   updateTrack(trackId: number, details: TrackDetails): Promise<LibrarySnapshot>
+  setAlbumDanceStyle(change: {
+    token: string
+    albumId: number
+    tracks: TrackDanceStyleChange[]
+  }): Promise<LibrarySnapshot>
+  fetchCdCatalog(reference: string): Promise<string>
+  fetchCdCatalogCover(reference: string, source: string): Promise<string>
   exportAlbumTrackCsv(albumId: number): Promise<boolean>
   previewAlbumTrackCsv(albumId: number, csv: string): Promise<AlbumCsvPreview>
   applyAlbumTrackCsv(
@@ -150,12 +166,21 @@ export interface LibraryApi {
   ): Promise<LibrarySnapshot>
   deleteTrack(trackId: number): Promise<LibrarySnapshot>
   purgeTrack(trackId: number, libraryToken: string): Promise<LibrarySnapshot>
+  purgeDeletedTracks(
+    albumId: number,
+    trackIds: number[],
+    libraryToken: string,
+  ): Promise<PurgeDeletedTracksResult>
   restoreTrack(trackId: number): Promise<LibrarySnapshot>
   showTrackInFolder(trackId: number): Promise<void>
   openAlbumFolder(albumId: number): Promise<void>
   rescan(): Promise<LibrarySnapshot>
   chooseCover(albumId: number): Promise<LibrarySnapshot | null>
-  importCover(albumId: number, bytes: ArrayBuffer): Promise<LibrarySnapshot>
+  importCover(
+    albumId: number,
+    bytes: ArrayBuffer,
+    whenEmpty?: { token: string },
+  ): Promise<LibrarySnapshot>
   adjustCover(
     albumId: number,
     adjustment: CoverAdjustment,
@@ -178,7 +203,9 @@ export interface LibraryApi {
       Partial<PlaybackSettings>,
   ): Promise<void>
   saveTagPriority(enabled: boolean): Promise<void>
+  saveTempoUnit(unit: TempoUnit): Promise<void>
   saveOtherTagSuggestions(enabled: boolean): Promise<void>
+  saveSidebarCollapsed(collapsed: boolean): Promise<void>
 }
 
 export function mediaUrl(

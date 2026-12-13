@@ -33,6 +33,10 @@
   margin: 0 0 10px;
   overflow-wrap: anywhere;
 }
+.album-metadata-field {
+  display: grid;
+  min-width: 0;
+}
 
 .album-editor .track-editor-fields {
   display: grid;
@@ -50,8 +54,7 @@
 .track-editor-field {
   min-width: 0;
 }
-.album-editor .track-editor-field label,
-.album-editor .track-editor-fields .tag-input > label {
+.album-editor .track-editor-field label {
   display: block;
   margin: 0 0 5px;
 }
@@ -69,14 +72,6 @@
 .track-editor-fields > .tag-input {
   min-width: 0;
   margin: 0;
-  padding: 10px 0;
-  border-block: 1px solid var(--border, var(--line));
-}
-.track-editor-fields .tag-input-heading {
-  margin-top: 0;
-}
-.track-editor-fields .dance-tag-options {
-  margin: 0 0 10px;
 }
 .track-editor-fields .tag-list:empty {
   display: none;

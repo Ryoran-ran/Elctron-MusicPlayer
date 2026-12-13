@@ -127,9 +127,9 @@ test('native file/folder drops name albums, add tracks to the chosen album, skip
     ).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await dropFiles(page, tracks, [additional])
-    await expect(page.locator('.import-summary')).toContainText(
-      '1曲は取り込み済み',
-    )
+    await expect(
+      page.getByRole('region', { name: '通知', exact: true }),
+    ).toContainText('1曲は取り込み済み')
     await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await dropFiles(
@@ -215,7 +215,12 @@ test('import dialog cancellation, native picker naming, invalid drops and cover 
     await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
     // Native audio files dropped on the cover must not be imported as audio.
     await dropFiles(page, page.locator('.cover-drop'), [files[0]])
-    await expect(page.getByRole('alert')).toContainText('画像を1枚')
+    await expect(
+      page
+        .getByRole('region', { name: '通知', exact: true })
+        .getByRole('status')
+        .filter({ hasText: '画像を1枚' }),
+    ).toBeVisible()
     await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(await readFile(invalid, 'utf8')).toBe('keep')

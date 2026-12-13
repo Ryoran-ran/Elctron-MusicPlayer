@@ -2,13 +2,16 @@ import sharp from 'sharp'
 
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
-export async function prepareCover(bytes: Uint8Array): Promise<Buffer> {
+export async function prepareCover(
+  bytes: Uint8Array,
+  maxDimension?: number,
+): Promise<Buffer> {
   if (!bytes.byteLength || bytes.byteLength > MAX_IMAGE_BYTES) {
     throw new Error('画像は20MB以下にしてください。')
   }
   try {
     const image = sharp(bytes, {
-      limitInputPixels: 144_000_000,
+      limitInputPixels: maxDimension ? 16_000_000 : 144_000_000,
       animated: false,
     })
     const metadata = await image.metadata()
@@ -23,7 +26,13 @@ export async function prepareCover(bytes: Uint8Array): Promise<Buffer> {
     ) {
       throw new Error('画像の幅・高さは12,000px以下にしてください。')
     }
-    return await image.rotate().png().toBuffer()
+    image.rotate()
+    if (maxDimension)
+      image.resize(maxDimension, maxDimension, {
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+    return await image.png().toBuffer()
   } catch (error) {
     if (
       error instanceof Error &&

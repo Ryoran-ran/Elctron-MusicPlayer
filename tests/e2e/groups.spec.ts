@@ -307,7 +307,7 @@ test('group UI creates shared album shelves, filters by album and track tags, re
     await expect(page.locator('.group-album-card')).toHaveCount(2)
     await page.screenshot({ path: 'test-results/group-albums.png' })
     await page
-      .getByRole('combobox', { name: '絞り込みタグを追加' })
+      .getByRole('combobox', { name: '絞り込み種目を追加' })
       .selectOption('ルンバ')
     await expect(page.locator('.group-album-card')).toHaveCount(1)
     await page.getByRole('button', { name: rumba.title, exact: true }).click()

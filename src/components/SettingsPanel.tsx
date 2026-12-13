@@ -1,20 +1,50 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Archive,
+  ArrowLeft,
   ChevronRight,
   History,
   ExternalLink,
+  Library,
+  Monitor,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   X,
+  type LucideIcon,
 } from 'lucide-react'
 import {
   PREVIEW_VIEWPORTS,
   type PreviewMode,
   type PreviewViewport,
 } from '../../shared/preview'
+import type { TempoUnit } from '../../shared/tempo'
+import { TempoUnitSetting } from './TempoUnitSetting'
 import { errorMessage } from '../utils/errors'
 import '../styles/settings.css'
+
+const settingsPages = [
+  {
+    id: 'display',
+    title: '表示設定',
+    description: 'タグ優先表示、BPM・MPM',
+    icon: Monitor,
+  },
+  {
+    id: 'library',
+    title: 'ライブラリ管理',
+    description: 'バックアップ、使用履歴、タグ候補',
+    icon: Library,
+  },
+  {
+    id: 'preview',
+    title: 'Portable版のテスト画面',
+    description: '画面サイズを選び、通常または空のテスト画面を開きます。',
+    icon: Smartphone,
+  },
+] as const
+
+type SettingsPage = (typeof settingsPages)[number]['id']
 
 export function SettingsPanel({
   backupDisabled,
@@ -22,9 +52,11 @@ export function SettingsPanel({
   onHistory,
   onPlaybackSettings,
   tagPriority,
+  tempoUnit,
   showOtherTagSuggestions,
   displayDisabled,
   onTagPriorityChange,
+  onTempoUnitChange,
   onOtherTagSuggestionsChange,
   onClose,
 }: {
@@ -33,19 +65,27 @@ export function SettingsPanel({
   onHistory: () => void
   onPlaybackSettings: () => void
   tagPriority: boolean
+  tempoUnit: TempoUnit
   showOtherTagSuggestions: boolean
   displayDisabled: boolean
   onTagPriorityChange: (enabled: boolean) => Promise<void>
+  onTempoUnitChange: (unit: TempoUnit) => Promise<void>
   onOtherTagSuggestionsChange: (enabled: boolean) => Promise<void>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const previousPage = useRef<SettingsPage | null>(null)
+  const [page, setPage] = useState<SettingsPage | null>(null)
+  const title = settingsPages.find(({ id }) => id === page)?.title ?? '設定'
   const [viewport, setViewport] = useState<PreviewViewport>('phone')
   const [openingPreview, setOpeningPreview] = useState<PreviewMode | null>(null)
   const working = openingPreview !== null
   const [savingDisplay, setSavingDisplay] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [displayError, setDisplayError] = useState<string | null>(null)
+  const navigationDisabled = working || savingDisplay
   useEffect(() => {
     const focus = document.activeElement
     const element = dialog.current
@@ -55,6 +95,24 @@ export function SettingsPanel({
       if (focus instanceof HTMLElement && focus.isConnected) focus.focus()
     }
   }, [])
+  useLayoutEffect(() => {
+    body.current?.scrollTo(0, 0)
+    if (page) {
+      previousPage.current = page
+      heading.current?.focus({ preventScroll: true })
+    } else if (previousPage.current) {
+      body.current
+        ?.querySelector<HTMLButtonElement>(
+          `[data-settings-page="${previousPage.current}"]`,
+        )
+        ?.focus({ preventScroll: true })
+    }
+  }, [page])
+  function backToList() {
+    setDisplayError(null)
+    setPreviewError(null)
+    setPage(null)
+  }
   async function openPreview(mode: PreviewMode) {
     if (working) return
     setOpeningPreview(mode)
@@ -85,114 +143,117 @@ export function SettingsPanel({
       aria-labelledby="settings-title"
       onCancel={(event) => {
         event.preventDefault()
-        if (!working) onClose()
+        if (navigationDisabled) return
+        if (page) backToList()
+        else onClose()
       }}
     >
       <header className="settings-heading">
-        <h2 id="settings-title">
-          <span className="settings-heading-icon">
-            <Settings size={20} aria-hidden="true" />
-          </span>
-          設定
-        </h2>
+        <div className="settings-heading-title">
+          {page ? (
+            <button
+              type="button"
+              className="icon-button settings-back"
+              aria-label="設定一覧に戻る"
+              title="設定一覧に戻る"
+              disabled={navigationDisabled}
+              onClick={backToList}
+            >
+              <ArrowLeft size={20} aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="settings-heading-icon">
+              <Settings size={20} aria-hidden="true" />
+            </span>
+          )}
+          <h2 id="settings-title" ref={heading} tabIndex={-1}>
+            {title}
+          </h2>
+        </div>
         <button
           className="icon-button"
           aria-label="設定を閉じる"
-          disabled={working}
+          disabled={navigationDisabled}
           onClick={onClose}
         >
           <X size={22} />
         </button>
       </header>
-      <div className="settings-body">
-        <div className="settings-choices">
-          <button
-            type="button"
-            aria-label="再生設定"
-            disabled={working}
-            onClick={onPlaybackSettings}
-          >
-            <SlidersHorizontal size={20} aria-hidden="true" />
-            <span>
-              <strong>再生設定</strong>
-              <small>曲の選択、タイマー、フェードアウト</small>
-            </span>
-            <ChevronRight
-              size={16}
-              aria-hidden="true"
-              className="settings-choice-arrow"
+      <div className="settings-body" ref={body}>
+        {!page && (
+          <nav className="settings-choices settings-menu" aria-label="設定項目">
+            <SettingsChoice
+              title="再生設定"
+              description="曲の選択、タイマー、フェードアウト"
+              icon={SlidersHorizontal}
+              onClick={onPlaybackSettings}
             />
-          </button>
-        </div>
-        <section aria-labelledby="display-title">
-          <h3 id="display-title">表示設定</h3>
+            {settingsPages.map(({ id, ...item }) => (
+              <SettingsChoice
+                key={id}
+                page={id}
+                {...item}
+                onClick={() => setPage(id)}
+              />
+            ))}
+          </nav>
+        )}
+        {page === 'display' && (
           <div className="settings-switches">
             <SettingSwitch
               label="タグを優先"
-              description="このPCの曲一覧でダンス種目と再生時間を強調します。"
+              description="曲一覧と曲の情報でダンス種目を先に表示します。"
               checked={tagPriority}
               disabled={working || savingDisplay || displayDisabled}
               onChange={(enabled) =>
                 void saveDisplay(() => onTagPriorityChange(enabled))
               }
             />
-            <SettingSwitch
-              label="その他のタグ候補を表示"
-              description="曲・アルバムの編集画面に候補ボタンを表示します。"
-              checked={showOtherTagSuggestions}
+            <TempoUnitSetting
+              value={tempoUnit}
               disabled={working || savingDisplay || displayDisabled}
-              onChange={(enabled) =>
-                void saveDisplay(() => onOtherTagSuggestionsChange(enabled))
+              onChange={(unit) =>
+                void saveDisplay(() => onTempoUnitChange(unit))
               }
             />
           </div>
-          {displayError && (
-            <p className="notice error" role="alert">
-              {displayError}
-            </p>
-          )}
-        </section>
-        <section aria-labelledby="settings-library-title">
-          <h3 id="settings-library-title">ライブラリ管理</h3>
-          <div className="settings-choices">
-            <button
-              type="button"
-              aria-label="バックアップ"
-              disabled={working || backupDisabled}
-              onClick={onBackup}
-            >
-              <Archive size={20} aria-hidden="true" />
-              <span>
-                <strong>バックアップ</strong>
-                <small>ライブラリの保存・復元</small>
-              </span>
-              <ChevronRight
-                size={16}
-                aria-hidden="true"
-                className="settings-choice-arrow"
+        )}
+        {page === 'library' && (
+          <>
+            <div className="settings-choices">
+              <SettingsChoice
+                title="バックアップ"
+                description="ライブラリの保存・復元"
+                icon={Archive}
+                disabled={working || backupDisabled}
+                onClick={onBackup}
               />
-            </button>
-            <button
-              type="button"
-              aria-label="使用履歴"
-              disabled={working}
-              onClick={onHistory}
-            >
-              <History size={20} aria-hidden="true" />
-              <span>
-                <strong>使用履歴</strong>
-                <small>再生・操作の記録</small>
-              </span>
-              <ChevronRight
-                size={16}
-                aria-hidden="true"
-                className="settings-choice-arrow"
+              <SettingsChoice
+                title="使用履歴"
+                description="再生・操作の記録"
+                icon={History}
+                onClick={onHistory}
               />
-            </button>
-          </div>
-        </section>
-        <section aria-labelledby="preview-title">
-          <h3 id="preview-title">Portable版のテスト画面</h3>
+            </div>
+            <div className="settings-switches">
+              <SettingSwitch
+                label="その他のタグ候補を表示"
+                description="曲・アルバムの編集画面に候補ボタンを表示します。"
+                checked={showOtherTagSuggestions}
+                disabled={working || savingDisplay || displayDisabled}
+                onChange={(enabled) =>
+                  void saveDisplay(() => onOtherTagSuggestionsChange(enabled))
+                }
+              />
+            </div>
+          </>
+        )}
+        {displayError && (
+          <p className="notice error" role="alert">
+            {displayError}
+          </p>
+        )}
+        {page === 'preview' && (
           <div className="settings-preview">
             <div className="settings-preview-controls">
               <label>
@@ -244,9 +305,46 @@ export function SettingsPanel({
               </p>
             )}
           </div>
-        </section>
+        )}
       </div>
     </dialog>
+  )
+}
+
+function SettingsChoice({
+  title,
+  description,
+  icon: Icon,
+  page,
+  disabled,
+  onClick,
+}: {
+  title: string
+  description: string
+  icon: LucideIcon
+  page?: SettingsPage
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={title}
+      data-settings-page={page}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon size={20} aria-hidden="true" />
+      <span>
+        <strong>{title}</strong>
+        <small>{description}</small>
+      </span>
+      <ChevronRight
+        size={16}
+        aria-hidden="true"
+        className="settings-choice-arrow"
+      />
+    </button>
   )
 }
 

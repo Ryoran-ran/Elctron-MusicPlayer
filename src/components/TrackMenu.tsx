@@ -6,7 +6,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { MoreHorizontal } from 'lucide-react'
+import { ChevronDown, MoreHorizontal } from 'lucide-react'
+import '../styles/track-menu.css'
 
 export interface TrackMenuItem {
   label: string
@@ -20,10 +21,12 @@ export interface TrackMenuItem {
 
 export function TrackMenu({
   label,
+  triggerText,
   disabled,
   items,
 }: {
   label: string
+  triggerText?: string
   disabled: boolean
   items: TrackMenuItem[]
 }) {
@@ -103,9 +106,11 @@ export function TrackMenu({
       <button
         ref={trigger}
         type="button"
-        className="icon-button track-menu-trigger"
+        className={
+          triggerText ? 'button secondary' : 'icon-button track-menu-trigger'
+        }
         aria-label={label}
-        title="その他の操作"
+        title={triggerText ? undefined : 'その他の操作'}
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -123,7 +128,14 @@ export function TrackMenu({
           }
         }}
       >
-        <MoreHorizontal size={19} />
+        {triggerText ? (
+          <>
+            {triggerText}
+            <ChevronDown size={15} aria-hidden="true" />
+          </>
+        ) : (
+          <MoreHorizontal size={19} />
+        )}
       </button>
       <div
         ref={menu}

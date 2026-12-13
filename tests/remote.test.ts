@@ -237,6 +237,39 @@ function waitStatus(server: RemoteServer, connected: boolean) {
   })
 }
 
+test('registered Portable devices can request a CD catalog from the PC', async (context) => {
+  const { server, cleanup } = await setup()
+  const original = globalThis.fetch
+  const source = 'https://musicmarket.jp/www_imp_CD/DBED-3.htm'
+  const html = '<table><tr><td>1</td><td>Practice</td></tr></table>'
+  let catalogRequests = 0
+  context.mock.method(
+    globalThis,
+    'fetch',
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== source) return original(input, init)
+      catalogRequests++
+      return new Response(html, { headers: { 'Content-Type': 'text/html' } })
+    },
+  )
+  try {
+    const { base, token } = await start(server)
+    const route = '/api/portable/cd-catalog?ref=BED-3'
+    const unregistered = await original(base + route, {
+      headers: { Origin: portableOrigin },
+    })
+    assert.equal(unregistered.status, 401)
+    assert.equal(catalogRequests, 0)
+    const device = await pair(base, token)
+    const response = await get(base, route, device)
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { html })
+    assert.equal(catalogRequests, 1)
+  } finally {
+    await cleanup()
+  }
+})
+
 test('registered devices claim explicitly, share the owner name and release without losing registration or stopping audio', async () => {
   const requests: RemoteRequest[] = []
   const { server, cleanup } = await setup((request, server) => {

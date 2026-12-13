@@ -1626,7 +1626,7 @@ test('timed fade measures actual playback, pauses both the wait and fade, restor
       page.getByRole('slider', { name: '音量', exact: true }),
     ).toHaveValue('0.6')
     await expect(
-      page.getByRole('button', { name: '予約を変更', exact: true }),
+      page.getByRole('button', { name: '予約方法を変更', exact: true }),
     ).toHaveCount(0)
     await expect(
       page.locator('.workspace > .reservation-status'),
@@ -1842,7 +1842,7 @@ test('timed fade and natural end during fade both advance playlists and honor re
     ).toBeLessThan(2)
     expect(await effectiveVolume(page)).toBe(0.6)
     await expect(
-      page.getByRole('button', { name: '予約を変更', exact: true }),
+      page.getByRole('button', { name: '予約方法を変更', exact: true }),
     ).toHaveCount(0)
     await expect(
       page.locator('.workspace > .reservation-status'),

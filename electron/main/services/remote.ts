@@ -33,7 +33,13 @@ import {
 import type { LibrarySnapshot } from '../../../shared/types'
 import { RemoteDeviceStore } from './remote-devices'
 import { PORTABLE_ORIGINS, portableLaunchUrl } from '../../../shared/portable'
+import { CD_CATALOG_API_PATH } from '../../../shared/cd-catalog'
 import { portableAudio } from './portable-audio'
+import {
+  cdCatalogRequest,
+  fetchCdCatalog,
+  fetchCdCatalogCover,
+} from './cd-catalog'
 
 export function localAddresses(): { label: string; address: string }[] {
   return Object.entries(networkInterfaces()).flatMap(([name, interfaces]) =>
@@ -669,6 +675,31 @@ export class RemoteServer {
     }
     if (url.pathname.startsWith('/api/')) {
       const device = this.authorized(request)
+      if (url.pathname === CD_CATALOG_API_PATH && request.method === 'GET') {
+        const query = cdCatalogRequest(url.searchParams)
+        if (!query)
+          throw new HttpError(
+            400,
+            'CDの品番または曲目ページを確認してください。',
+          )
+        try {
+          const { reference, cover } = query
+          const result = cover
+            ? { image: await fetchCdCatalogCover(reference, cover) }
+            : { html: await fetchCdCatalog(reference) }
+          this.authorized(request)
+          json(response, 200, result)
+        } catch (error) {
+          if (error instanceof HttpError) throw error
+          throw new HttpError(
+            502,
+            error instanceof Error
+              ? error.message
+              : '曲目表を取得できませんでした。',
+          )
+        }
+        return
+      }
       const audio = /^\/api\/portable\/audio\/([1-9]\d*)(\/metadata)?$/.exec(
         url.pathname,
       )

@@ -1,10 +1,10 @@
 # Mac版の配布と更新
 
-現在のソースのバージョンはPC版 **0.2.1**／Portable版 **0.0.22**（初回テスト配布は **0.1.0**）。変更内容は[更新履歴](../CHANGELOG.md)を参照してください。
+現在のソースのバージョンはPC版 **0.3.0**／Portable版 **0.1.0** です。変更内容は[更新履歴](../CHANGELOG.md)を参照してください。
 
 ## 利用者の更新操作
 
-1. 左下の `Dance Music Library · v…` を押し、「更新を確認」を押します。
+1. 左下の `Dance Music Library · v…` を押し、「更新を確認」を押します。サイドバーを折りたたんでいるときは、左下の情報アイコンから開けます。
 2. 新しい版があれば「ダウンロードページを開く」でGitHub Releasesを開きます。
 3. 画面に表示されたCPUに合うDMGを選びます。`arm64`はApple Silicon、`x64`はIntel Macです。
 4. バックアップを作成し、再生・取り込み・復元などの作業を終えてアプリを終了します。
@@ -25,8 +25,8 @@ npm run test:packaged
 
 `release/`へ次のファイルを作ります（Apple Siliconの場合）。Intel Macで実行すると`x64`になります。
 
-- `Dance-Music-Library-0.2.1-mac-arm64.dmg`
-- `Dance-Music-Library-0.2.1-mac-arm64.zip`
+- `Dance-Music-Library-0.3.0-mac-arm64.dmg`
+- `Dance-Music-Library-0.3.0-mac-arm64.zip`
 - `mac-arm64/Dance Music Library.app`
 
 `dist:mac`はバージョンと更新履歴を確認してからビルドし、公開はしません。`test:packaged`は作成済みアプリを使い、起動・バージョン・SQLite・音源の取り込み・画像処理・再起動後の保存状態を一時プロファイルで検証します。普段のデータには触れません。
@@ -43,8 +43,8 @@ PC版とPortable版は、変更がある製品のバージョンだけを上げ�
 
 ## 次のバージョンを作る
 
-1. PC版の修正では `npm version patch --no-git-tag-version` を実行します（例: 0.1.0 → 0.1.1）。機能追加なら `minor` を使います（例: 0.1.0 → 0.2.0）。Portable版の修正では `npm --prefix portable version patch --no-git-tag-version` を実行します。
-2. `CHANGELOG.md` に、その版の見出しと変更内容を追記します。Portable版だけの更新は `## Portable 0.0.22` のように記載します。
+1. 修正は `patch`、機能追加は `minor` を使います。PC版は `npm version patch --no-git-tag-version`、Portable版は `npm --prefix portable version patch --no-git-tag-version` を実行します。機能追加の場合はコマンドの `patch` を `minor` に変更します。
+2. `CHANGELOG.md` に、その版の見出しと変更内容を追記します。Portable版だけの更新は `## Portable 0.1.1` のように記載します。
 3. `npm run release:check`、`npm run lint`、`npm test`、`npm run test:e2e`を実行します。
 4. バージョン変更を含むPRを`main`へマージします。`main`への直接pushでも同じ処理が動きます。手元でのタグ作成・pushは不要です。
 5. GitHub Actionsの「Build Mac release」が、`package.json`に対応するタグがまだない場合だけ、Apple Silicon・Intel向けのDMGとZIPを作成・検証します。両方の成功後、その実行のコミットへタグ（例: `v0.1.1`）を自動作成し、GitHub Releaseの**下書き**へファイルを添付します。テスト・ビルドの失敗時には新しいタグや下書きを作りません。

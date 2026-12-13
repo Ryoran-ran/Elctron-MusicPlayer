@@ -4,6 +4,24 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
+.tag-input-sections {
+  display: grid;
+  gap: 12px;
+}
+.tag-input-section {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 10px;
+}
+.tag-input-other {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.tag-input-section > :is(.tag-input-heading, label) {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+}
 .tag-input .tag-suggestions {
   display: flex;
   flex-wrap: wrap;
@@ -29,6 +47,9 @@
 }
 .tag-input .dance-tag-options {
   margin-bottom: 14px;
+}
+.tag-input-section .dance-tag-options {
+  margin: 0;
 }
 .dance-style-groups {
   display: grid;
@@ -63,7 +84,15 @@
 }
 .tag-input .other-tag-options button {
   min-height: 36px;
-  color: #655384;
+  padding: 4px 10px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.8125rem;
+}
+.tag-input .other-tag-options button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 @media (pointer: coarse) {
   .tag-input .dance-tag-options button,

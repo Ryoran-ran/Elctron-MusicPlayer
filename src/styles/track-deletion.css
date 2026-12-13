@@ -1,0 +1,15 @@
+.deleted-tracks-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border, var(--line));
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.deleted-tracks-toolbar .button.secondary {
+  min-height: 44px;
+  color: #a23c4e;
+}

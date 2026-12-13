@@ -8,7 +8,10 @@ import { LibraryRepository } from '../repositories/library'
 import { safePath, validateDatabaseFiles } from './paths'
 import { scanLibrary } from './scanner'
 import { purgeTrackCopy, recoverTrackPurge } from './track-purge'
-import type { LibrarySnapshot } from '../../../shared/types'
+import type {
+  LibrarySnapshot,
+  PurgeDeletedTracksResult,
+} from '../../../shared/types'
 import {
   discoverAudioImport,
   prepareAudioImport,
@@ -34,6 +37,7 @@ import {
   type BackupManifest,
 } from './backup'
 import {
+  albumDanceStyleSchema,
   albumDetailsSchema,
   idSchema,
   trackDetailsSchema,
@@ -44,6 +48,7 @@ import {
   importAlbumNamesSchema,
   groupDetailsSchema,
 } from '../../../shared/validation'
+import { trackDanceMetadataPatch } from '../../../shared/tags'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
 import type { QueueEntry } from '../../../shared/queue'
@@ -344,6 +349,34 @@ export class LibraryService {
     })
   }
 
+  setAlbumDanceStyle(input: unknown): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      const { albumId, token, tracks } = albumDanceStyleSchema.parse(input)
+      if (token !== this.token)
+        throw new Error(
+          'ライブラリが切り替わりました。画面を開き直してください。',
+        )
+      const repository = this.requireRepository()
+      const album = repository.list().find((item) => item.id === albumId)
+      if (!album) throw new Error('アルバムが見つかりません。')
+      const byId = new Map(album.tracks.map((track) => [track.id, track]))
+      const updates = tracks.flatMap((change) => {
+        const { id } = change
+        const track = byId.get(id)
+        if (!track || track.missing)
+          throw new Error(
+            '選んだ曲が見つかりません。画面を開き直してください。',
+          )
+        const patch = trackDanceMetadataPatch(track, change)
+        if (!patch.tags && patch.bpm === undefined) return []
+        const { title, artist, trackNumber, memo } = track
+        return [{ id, details: { title, artist, trackNumber, memo, ...patch } }]
+      })
+      repository.updateTracks(updates)
+      return this.snapshot()
+    })
+  }
+
   private albumTrackCsvRows(id: number) {
     const album = this.requireRepository()
       .list()
@@ -497,13 +530,60 @@ export class LibraryService {
         )
       const repository = this.requireRepository()
       await purgeTrackCopy(this.root, repository, idSchema.parse(id))
-      const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
-      this.warnings = [
-        ...purgeWarnings,
-        ...this.warnings.filter((warning) => warning !== pendingPurgeWarning),
-      ]
-      return this.snapshot()
+      return this.snapshotAfterTrackPurge(repository)
     })
+  }
+
+  purgeDeletedTracks(
+    albumId: number,
+    trackIds: number[],
+    token: string,
+  ): Promise<PurgeDeletedTracksResult> {
+    return this.exclusive(async () => {
+      if (token !== this.token)
+        throw new Error(
+          'ライブラリが切り替わりました。アルバムを開き直してください。',
+        )
+      const repository = this.requireRepository()
+      const ids = [...new Set(idSchema.array().nonempty().parse(trackIds))]
+      if (
+        ids.some((id) => {
+          const track = repository.track(id)
+          return track?.albumId !== albumId || !track.deletedAt
+        })
+      )
+        throw new Error(
+          '削除した曲の一覧が変わりました。対象を確認してください。',
+        )
+
+      let deleted = 0
+      let failure: string | null = null
+      try {
+        for (const id of ids) {
+          await purgeTrackCopy(this.root, repository, id)
+          deleted++
+        }
+      } catch (error) {
+        const detail =
+          error instanceof Error
+            ? error.message
+            : '音源の保存先を確認してください。'
+        failure = `${ids.length}曲中${deleted}曲を削除し、処理を中断しました。${detail}`
+      }
+      return {
+        library: await this.snapshotAfterTrackPurge(repository),
+        failure,
+      }
+    })
+  }
+
+  private async snapshotAfterTrackPurge(repository: LibraryRepository) {
+    const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
+    this.warnings = [
+      ...purgeWarnings,
+      ...this.warnings.filter((warning) => warning !== pendingPurgeWarning),
+    ]
+    return this.snapshot()
   }
 
   private async trackPurgeWarnings(
@@ -804,6 +884,7 @@ export class LibraryService {
     id: number,
     png: Uint8Array,
     expectedToken: string,
+    whenEmpty = false,
   ): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       if (expectedToken !== this.token)
@@ -812,6 +893,8 @@ export class LibraryService {
         )
       const repository = this.requireRepository()
       if (!repository.hasAlbum(id)) throw new Error('CDが見つかりません。')
+      if (whenEmpty && repository.coverPath(id))
+        throw new Error('このアルバムにはジャケット画像が登録されています。')
       const relativeDir = '.dance-covers'
       await mkdir(path.join(this.root, relativeDir), { recursive: true })
       const directory = await safePath(this.root, relativeDir)

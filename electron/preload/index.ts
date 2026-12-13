@@ -97,6 +97,12 @@ const api: LibraryApi = {
   updateAlbum: (id, details) => ipcRenderer.invoke('album:update', id, details),
   addTracks: (id) => ipcRenderer.invoke('album:add-tracks', id),
   updateTrack: (id, details) => ipcRenderer.invoke('track:update', id, details),
+  setAlbumDanceStyle: (change) =>
+    ipcRenderer.invoke('album:set-dance-style', change),
+  fetchCdCatalog: (reference) =>
+    ipcRenderer.invoke('album:cd-catalog', reference),
+  fetchCdCatalogCover: (reference, source) =>
+    ipcRenderer.invoke('album:cd-catalog-cover', reference, source),
   exportAlbumTrackCsv: (id) => ipcRenderer.invoke('album:csv-export', id),
   previewAlbumTrackCsv: (id, csv) =>
     ipcRenderer.invoke('album:csv-preview', id, csv),
@@ -104,6 +110,8 @@ const api: LibraryApi = {
     ipcRenderer.invoke('album:csv-apply', id, csv, revision),
   deleteTrack: (id) => ipcRenderer.invoke('track:delete', id),
   purgeTrack: (id, token) => ipcRenderer.invoke('track:purge', id, token),
+  purgeDeletedTracks: (albumId, trackIds, token) =>
+    ipcRenderer.invoke('album:purge-deleted-tracks', albumId, trackIds, token),
   restoreTrack: (id) => ipcRenderer.invoke('track:restore', id),
   showTrackInFolder: (id) => ipcRenderer.invoke('track:show-in-folder', id),
   openAlbumFolder: (id) => ipcRenderer.invoke('album:open-folder', id),
@@ -116,14 +124,18 @@ const api: LibraryApi = {
   deleteGroup: (id) => ipcRenderer.invoke('group:delete', id),
   queuePlaylist: (id, mode) => ipcRenderer.invoke('playlist:queue', id, mode),
   chooseCover: (id) => ipcRenderer.invoke('cover:choose', id),
-  importCover: (id, bytes) => ipcRenderer.invoke('cover:import', id, bytes),
+  importCover: (id, bytes, whenEmpty) =>
+    ipcRenderer.invoke('cover:import', id, bytes, whenEmpty),
   adjustCover: (id, adjustment, expectedCoverPath) =>
     ipcRenderer.invoke('cover:adjust', id, adjustment, expectedCoverPath),
   savePreferences: (values) =>
     ipcRenderer.invoke('preferences:playback', values),
   saveTagPriority: (enabled) =>
     ipcRenderer.invoke('preferences:tag-priority', enabled),
+  saveTempoUnit: (unit) => ipcRenderer.invoke('preferences:tempo-unit', unit),
   saveOtherTagSuggestions: (enabled) =>
     ipcRenderer.invoke('preferences:other-tag-suggestions', enabled),
+  saveSidebarCollapsed: (collapsed) =>
+    ipcRenderer.invoke('preferences:sidebar-collapsed', collapsed),
 }
 contextBridge.exposeInMainWorld('libraryApi', api)

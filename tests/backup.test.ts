@@ -111,6 +111,55 @@ test('restoring an older v8 backup migrates groups, retains previous data and pr
   }
 })
 
+test('a library opened by the tempo prototype remains readable and restorable', async () => {
+  const { workspace, root, backups, service } = await setup()
+  try {
+    const before = service.snapshot()
+    const track = before.albums[0].tracks[0]
+    const database = path.join(root, 'library.sqlite')
+    service.close()
+    const prototype = new Database(database)
+    prototype.exec(
+      'ALTER TABLE tracks ADD COLUMN tempo TEXT; PRAGMA user_version = 11;',
+    )
+    const tempo = JSON.stringify({ style: 'ワルツ', beats: 3 })
+    prototype
+      .prepare('UPDATE tracks SET bpm = ?, tempo = ? WHERE id = ?')
+      .run(90.5, tempo, track.id)
+    prototype.close()
+
+    const reopened = await service.open(root)
+    assert.equal(reopened.albums[0].tracks[0].bpm, 90.5)
+    await service.updateTrack(track.id, {
+      title: track.title,
+      artist: track.artist,
+      trackNumber: track.trackNumber,
+      memo: '編集の確認',
+    })
+    const backup = (await service.createBackup(backups))!
+    const preview = (await service.inspectBackup(backup.path))!
+    const restored = (await service.restoreBackup(preview.id))!
+    const restoredTrack = restored.library.albums[0].tracks[0]
+    assert.equal(restoredTrack.bpm, 90.5)
+    assert.equal(restoredTrack.memo, '編集の確認')
+
+    service.close()
+    const check = new Database(database, { readonly: true })
+    try {
+      assert.equal(check.pragma('user_version', { simple: true }), 11)
+      assert.deepEqual(
+        check.prepare('SELECT tempo FROM tracks WHERE id = ?').get(track.id),
+        { tempo },
+      )
+    } finally {
+      check.close()
+    }
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('full backup restores audio, covers, crop, metadata, deleted/missing tracks, tags, queue, playlists and import history, retaining a usable recovery backup', async () => {
   const { workspace, root, source, backups, service } = await setup()
   try {

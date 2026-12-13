@@ -30,6 +30,7 @@ const session: RemoteSession = {
 interface CoverSource {
   url: string
   editRevision?: string | null
+  remoteSource?: string
 }
 
 export class LocalClient implements MusicClient {
@@ -68,6 +69,9 @@ export class LocalClient implements MusicClient {
   }
   albumKey(id: number) {
     return this.albumKeys.get(id)
+  }
+  albumCoverSource(key: string) {
+    return this.covers.get(key)?.remoteSource
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -192,20 +196,25 @@ export class LocalClient implements MusicClient {
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const covers = new Map<string, CoverSource>()
     const tracks = new Map<number, SavedTrack>()
-    const coverUrl = (key: string, edit?: AlbumEdit, savedCover?: Blob) => {
-      const cover = edit?.cover ?? savedCover
+    const coverUrl = (key: string, edit?: AlbumEdit, track?: SavedTrack) => {
+      const cover = edit?.cover ?? track?.cover
       if (!cover) return null
       // IndexedDB returns a new Blob on every read. Reuse the URL for the
-      // same registered image, including covers stored before revisions existed.
+      // same image using its device revision or versioned PC URL.
       const editRevision = edit?.cover
         ? (edit.coverRevision ?? null)
         : undefined
+      const remoteSource = edit?.cover
+        ? undefined
+        : (track?.coverSource ?? undefined)
       const previous = this.covers.get(key)
-      const url =
-        editRevision !== undefined && previous?.editRevision === editRevision
-          ? previous.url
-          : URL.createObjectURL(cover)
-      covers.set(key, { url, editRevision })
+      const sameCover =
+        previous &&
+        (editRevision !== undefined || remoteSource !== undefined) &&
+        previous.editRevision === editRevision &&
+        previous.remoteSource === remoteSource
+      const url = sameCover ? previous.url : URL.createObjectURL(cover)
+      covers.set(key, { url, editRevision, remoteSource })
       return url
     }
     for (const track of saved) {
@@ -229,7 +238,7 @@ export class LocalClient implements MusicClient {
             edit?.adjustment ??
             track.metadata?.album.coverAdjustment ??
             DEFAULT_COVER_ADJUSTMENT,
-          coverUrl: coverUrl(key, edit, track.cover),
+          coverUrl: coverUrl(key, edit, track),
           tracks: [],
         }
         albums.set(key, album)

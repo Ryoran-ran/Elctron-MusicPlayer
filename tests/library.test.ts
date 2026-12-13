@@ -45,10 +45,21 @@ import { DATABASE_VERSION, openDatabase } from '../electron/main/database'
 import { nextTrackAfterEnd, PLAYBACK_MODES } from '../shared/playback'
 import {
   albumMatchesTags,
+  suggestDanceStyleFromTitle,
   trackMatchesTags,
   trackTagHeading,
+  type TrackDanceStyleChange,
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
+import { formatTrackTempo } from '../shared/tempo'
+import {
+  cdCatalogCoverUrl,
+  cdCatalogUrl,
+  cdTempoBpm,
+  matchCdTrack,
+  readCdCatalogRows,
+  suggestedCdReference,
+} from '../shared/cd-catalog'
 import {
   planAlbumTrackCsv,
   writeAlbumTrackCsv,
@@ -1183,6 +1194,275 @@ test('tag-priority headings show recognized dance styles and keep custom tags ou
   assert.equal(trackTagHeading(['タンゴ'], false), '')
 })
 
+test('title suggestions recognize separate dance codes and specific names', () => {
+  for (const [title, style] of [
+    ['01_J', 'ジャイブ'],
+    ['01_J - 曲名', 'ジャイブ'],
+    ['０２＿Ｗ', 'ワルツ'],
+    ['03_VW - 曲名', 'ヴェニーズワルツ'],
+    ['04_Waltz-Nocturne', 'ワルツ'],
+    ['05_曲名（Viennese Waltz）', 'ヴェニーズワルツ'],
+    ['Square Rumba', 'スクエアルンバ'],
+    ['Cha-Cha-Cha - 曲名', 'チャチャチャ'],
+    ['曲名 - パソ・ドブレ', 'パソドブレ'],
+    ['12_VienneseWaltz-Libiamo', 'ヴェニーズワルツ'],
+    ['17_ChaChaCha-BonitoYSabroso', 'チャチャチャ'],
+    ['18_ChaChaCha-Finally', 'チャチャチャ'],
+    ['chachacha', 'チャチャチャ'],
+    ['22_PasoDoble-EspañaCani', 'パソドブレ'],
+    ['23_Salsa-IWillSurvive', 'マンボ'],
+    ['23_サルサ-IWillSurvive', 'マンボ'],
+    ['24_S - 曲名', 'サンバ'],
+  ]) {
+    assert.equal(suggestDanceStyleFromTitle(title), style, title)
+  }
+  for (const title of [
+    'Jaaaa',
+    '01_Jaaaa',
+    '01_J2',
+    '01J',
+    'J - 曲名',
+    '曲名 - J',
+    'Blue Waltzing',
+    '12_VienneseWaltzing',
+    '17_ChaChaChaRemix',
+    '23_Salsaland',
+    '01_T - Waltz',
+    'Waltz - 曲名 - Rumba',
+  ]) {
+    assert.equal(suggestDanceStyleFromTitle(title), undefined, title)
+  }
+})
+
+test('CD catalog matching uses the recording title, order and duration and only converts a confirmed tempo unit', () => {
+  assert.equal(
+    suggestedCdReference('Beautiful Dance Vol. 3 Fantasy Standard'),
+    'BED-3',
+  )
+  assert.equal(
+    cdCatalogUrl('ＢＥＤ－３'),
+    'https://musicmarket.jp/www_imp_CD/DBED-3.htm',
+  )
+  assert.throws(
+    () => cdCatalogUrl('http://127.0.0.1/www_imp_CD/DBED-3.htm'),
+    /フオノ/,
+  )
+  assert.throws(
+    () => cdCatalogUrl('https://musicmarket.jp/www_imp_CD/DBED-3.htm?next=1'),
+    /フオノ/,
+  )
+  const rows = readCdCatalogRows([
+    ['*', '2', 'The Prayer(ザ・プレイヤー)', '映画名', 'ワルツ', '28', '3:52'],
+    ['', '3', 'Second Waltz', 'ワルツ', '29.5 MPM', '3:00'],
+    ['', '4', 'Different Tango', 'タンゴ', '31 MPM', '3:00'],
+    ['', '5', 'English BPM', 'タンゴ', '120 BPM', '3:00'],
+  ])
+  const track = {
+    title: "The Prayer (from 'Quest For Camelot')",
+    trackNumber: 2,
+    duration: 234,
+  }
+  assert.deepEqual(matchCdTrack(track, rows), rows[0])
+  assert.equal(matchCdTrack({ ...track, trackNumber: 7 }, rows), undefined)
+  assert.equal(matchCdTrack({ ...track, duration: 252 }, rows), undefined)
+  assert.equal(
+    matchCdTrack({ ...track, title: 'The Prayer (ライブ版)' }, rows),
+    undefined,
+  )
+  assert.equal(cdTempoBpm(rows[0]), undefined)
+  assert.equal(cdTempoBpm(rows[0], 'mpm'), 84)
+  assert.equal(cdTempoBpm(rows[1]), 88.5)
+  assert.equal(cdTempoBpm(rows[2]), 124)
+  assert.equal(cdTempoBpm({ ...rows[2], style: undefined }), undefined)
+  assert.equal(cdTempoBpm(rows[3]), 120)
+  const [ambiguous] = readCdCatalogRows([
+    ['曲順', '曲名', '種目', 'BPM / MPM'],
+    ['1', 'Waltz', 'ワルツ', '29'],
+  ])
+  assert.equal(cdTempoBpm(ambiguous), undefined)
+})
+
+test('CD catalog matching accepts the same film credit with or without From', () => {
+  const rows = readCdCatalogRows([
+    ['7', 'Suite Punta del Este(12 Monkeys)', 'タンゴ', '32', '2:02'],
+  ])
+  const track = {
+    title: "Suite Punta Del Este (From '12 Monkeys')",
+    trackNumber: 7,
+    duration: 124,
+  }
+  const match = matchCdTrack(track, rows)
+  assert.ok(match)
+  assert.deepEqual(match, rows[0])
+  assert.equal(match.style, 'タンゴ')
+  assert.equal(cdTempoBpm(match, 'mpm'), 128)
+  assert.equal(matchCdTrack({ ...track, duration: 127 }, rows), undefined)
+  assert.equal(matchCdTrack({ ...track, trackNumber: 8 }, rows), undefined)
+  assert.equal(
+    matchCdTrack(
+      { ...track, title: 'Suite Punta Del Este (From Other Film)' },
+      rows,
+    ),
+    undefined,
+  )
+  assert.equal(
+    matchCdTrack({ ...track, title: 'Suite Punta Del Este (Live)' }, rows),
+    undefined,
+  )
+  assert.equal(
+    matchCdTrack({ ...track, title: 'Suite Punta del Este (12 Monkeys)' }, [
+      { ...rows[0], title: "Suite Punta del Este (From '12 Monkeys')" },
+    ])?.number,
+    7,
+  )
+})
+
+test('Ballroom Miracles matches abbreviated soundtrack titles and compares displayed seconds', () => {
+  const rows = readCdCatalogRows([
+    [
+      '12',
+      "Annie's Theme(Father Of The Bride)",
+      'ベニーズ・ワルツ',
+      '59',
+      '2:54',
+    ],
+    [
+      '13',
+      'Until(Kate & Leopold)(アンティル)',
+      'ベニーズ・ワルツ',
+      '59',
+      '3:29',
+    ],
+    ['19', 'Holding Back The Years', 'スロー・フォックス', '28', '3:02'],
+    [
+      '20',
+      'My Rival(Viva Las Vegas)(マイ・ライバル)',
+      'クイックステップ',
+      '50',
+      '2:01',
+    ],
+  ])
+  const rival = {
+    title: "My Rival (Is A Baby Blue Racing Car) (From 'Viva Las Vegas')",
+    trackNumber: 20,
+    duration: 123,
+  }
+  const tracks = [
+    {
+      title: "Annie's Theme (From 'Father Of The Bride')",
+      trackNumber: 12,
+      duration: 174,
+    },
+    {
+      title: "Until (From 'Kate And Leopold')",
+      trackNumber: 13,
+      duration: 208,
+    },
+    { title: 'Holding Back The Years', trackNumber: 19, duration: 186.75 },
+    rival,
+  ]
+  assert.deepEqual(
+    tracks.map((track) => matchCdTrack(track, rows)),
+    rows,
+  )
+  assert.deepEqual(
+    rows.map((track) => cdTempoBpm(track, 'mpm')),
+    [177, 177, 112, 200],
+  )
+  for (const track of [
+    { ...tracks[2], duration: 187 },
+    { ...rival, trackNumber: undefined },
+    { ...rival, duration: undefined },
+    { ...rival, duration: 126 },
+    { ...rival, title: "My Rival (Live) (From 'Viva Las Vegas')" },
+    {
+      ...rival,
+      title: "My Rival (Is A Baby Blue Racing Car) (From 'Other Film')",
+    },
+  ]) {
+    assert.equal(matchCdTrack(track, rows), undefined)
+  }
+})
+
+test('the CD catalog jacket must be a cover for the same catalog entry', () => {
+  assert.equal(
+    cdCatalogCoverUrl('BED-3', '../Jacket-b/BED-3.jpg'),
+    'https://musicmarket.jp/Jacket-b/BED-3.jpg',
+  )
+  assert.equal(cdCatalogCoverUrl('BED-3', '../Jacket-b/BED-4.jpg'), undefined)
+  assert.equal(cdCatalogCoverUrl('BED-3', '/image/BED-3.jpg'), undefined)
+  assert.equal(
+    cdCatalogCoverUrl('BED-3', 'https://example.org/Jacket-b/BED-3.jpg'),
+    undefined,
+  )
+})
+
+test('saving title suggestions rejects a stale title or newly registered style atomically', async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'dance-suggestion-save-'))
+  const source = path.join(folder, 'source')
+  const library = path.join(folder, 'Library')
+  const service = new LibraryService()
+  try {
+    await mkdir(source)
+    await writeFile(path.join(source, '01_J.wav'), tone())
+    const secondAudio = tone()
+    secondAudio[100] = 1
+    await writeFile(path.join(source, '02_W.wav'), secondAudio)
+    await prepareManagedLibrary(library, null)
+    await service.open(library)
+    const {
+      token,
+      albums: [album],
+    } = await service.importAudio([source])
+    const [first, second] = album.tracks
+    const tracks: TrackDanceStyleChange[] = [
+      {
+        id: first.id,
+        style: 'ジャイブ',
+        before: [],
+        expectedTitle: first.title,
+      },
+      {
+        id: second.id,
+        style: 'ワルツ',
+        before: [],
+        expectedTitle: second.title,
+      },
+    ]
+    const save = () =>
+      service.setAlbumDanceStyle({ token, albumId: album.id, tracks })
+
+    const { title, artist, trackNumber, memo } = second
+    const details = { title, artist, trackNumber, memo }
+    await service.updateTrack(second.id, { ...details, title: '曲名を更新' })
+    await assert.rejects(save, /曲名が変わりました/)
+    assert.deepEqual(service.snapshot().albums[0].tracks[0].tags, [])
+
+    await service.updateTrack(second.id, { ...details, tags: ['タンゴ'] })
+    await assert.rejects(save, /種目が変わりました/)
+    assert.deepEqual(
+      service.snapshot().albums[0].tracks.map((track) => track.tags),
+      [[], ['タンゴ']],
+    )
+
+    const saveBpm = (bpm: number, expectedBpm?: number) =>
+      service.setAlbumDanceStyle({
+        token,
+        albumId: album.id,
+        tracks: [{ id: second.id, before: ['タンゴ'], bpm, expectedBpm }],
+      })
+    await saveBpm(124)
+    await assert.rejects(saveBpm(128), /BPMが変わりました/)
+    await assert.rejects(saveBpm(128, 120), /BPMが変わりました/)
+    const updated = await saveBpm(128, 124)
+    assert.deepEqual(updated.albums[0].tracks[1].tags, ['タンゴ'])
+    assert.equal(updated.albums[0].tracks[1].bpm, 128)
+  } finally {
+    service.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test('album CSV round trips spreadsheet text and matches shuffled rows by ID', () => {
   const tracks = [
     {
@@ -1242,6 +1522,20 @@ test('album CSV round trips spreadsheet text and matches shuffled rows by ID', (
   )
 })
 
+test('MPM display uses consistent registered dance styles and preserves BPM when the meter is unknown', () => {
+  assert.equal(formatTrackTempo(92.5, 'bpm', ['ワルツ']), '92.5 BPM')
+  assert.equal(formatTrackTempo(92.5, 'mpm', ['Waltz', 'デモ']), '30.8 MPM')
+  assert.equal(
+    formatTrackTempo(128, 'mpm', ['タンゴ', 'スローフォックス']),
+    '32 MPM',
+  )
+  assert.equal(formatTrackTempo(128, 'mpm', ['タンゴ', 'ワルツ']), '128 BPM')
+  assert.equal(formatTrackTempo(104, 'mpm', ['サンバ']), '52 MPM')
+  assert.equal(formatTrackTempo(120, 'mpm', ['パソドブレ']), '60 MPM')
+  assert.equal(formatTrackTempo(126, 'mpm', ['マンボ']), '126 BPM')
+  assert.equal(formatTrackTempo(126, 'mpm', []), '126 BPM')
+})
+
 test('settings persist with serialized atomic writes', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-prefs-'))
   try {
@@ -1255,6 +1549,7 @@ test('settings persist with serialized atomic writes', async () => {
       }),
       store.updateDisplay({
         tagPriority: true,
+        tempoUnit: 'mpm',
         showOtherTagSuggestions: false,
       }),
       store.updatePlayback({
@@ -1271,11 +1566,13 @@ test('settings persist with serialized atomic writes', async () => {
     const {
       playbackMode: _mode,
       tagPriority,
+      tempoUnit,
       showOtherTagSuggestions,
       ...oldSettings
     } = reopened.values
     assert.equal(_mode, 'repeat-album')
     assert.equal(tagPriority, true)
+    assert.equal(tempoUnit, 'mpm')
     assert.equal(showOtherTagSuggestions, false)
     await writeFile(
       path.join(root, 'preferences.json'),
@@ -1286,6 +1583,7 @@ test('settings persist with serialized atomic writes', async () => {
       ...oldSettings,
       playbackMode: 'single',
       tagPriority: false,
+      tempoUnit: 'bpm',
       showOtherTagSuggestions: true,
     })
     const legacy = {
@@ -2161,6 +2459,88 @@ test('permanent deletion removes only the managed copy, playlist entries and imp
       (await service.purgeTrack(again.id, reopened.token)).albums[0]
         .deletedTracks,
       [],
+    )
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('bulk purge validates the album and deleted status, and reports remaining tracks after a filesystem failure', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-bulk-track-purge-'),
+  )
+  const root = path.join(workspace, 'Library')
+  const source = path.join(workspace, 'Source')
+  const service = new LibraryService()
+  try {
+    const albumTitles = ['First album', 'Second album']
+    for (const [albumIndex, title] of albumTitles.entries()) {
+      const folder = path.join(source, title)
+      await mkdir(folder, { recursive: true })
+      for (let index = 1; index <= 3; index++) {
+        const audio = tone()
+        audio[44] = albumIndex * 3 + index
+        await writeFile(path.join(folder, `${index}.wav`), audio)
+      }
+    }
+    await prepareManagedLibrary(root, null)
+    await service.open(root)
+    const {
+      albums: [album, other],
+      token,
+    } = await service.importAudio([source])
+    const [first, second, active] = album.tracks
+    const foreign = other.tracks[0]
+    for (const track of [first, second, foreign])
+      await service.deleteTrack(track.id)
+    for (const invalid of [active, foreign])
+      await assert.rejects(
+        service.purgeDeletedTracks(album.id, [first.id, invalid.id], token),
+        /一覧が変わりました/,
+      )
+    assert.deepEqual(
+      service.snapshot().albums[0].deletedTracks.map(({ id }) => id),
+      [first.id, second.id],
+    )
+
+    const secondCopy = path.join(root, second.filePath)
+    const secondSource = path.join(source, albumTitles[0], '2.wav')
+    await rename(secondCopy, `${secondCopy}.tmp`)
+    await symlink(secondSource, secondCopy)
+    const partial = await service.purgeDeletedTracks(
+      album.id,
+      [first.id, second.id],
+      token,
+    )
+    assert.match(partial.failure ?? '', /2曲中1曲/)
+    assert.deepEqual(
+      partial.library.albums[0].deletedTracks.map(({ id }) => id),
+      [second.id],
+    )
+    assert.deepEqual(
+      partial.library.albums[0].tracks.map(({ id }) => id),
+      [active.id],
+    )
+    assert.deepEqual(
+      partial.library.albums[1].deletedTracks.map(({ id }) => id),
+      [foreign.id],
+    )
+    await assert.rejects(lstat(path.join(root, first.filePath)), {
+      code: 'ENOENT',
+    })
+
+    await rm(secondCopy)
+    await rename(`${secondCopy}.tmp`, secondCopy)
+    const final = await service.purgeDeletedTracks(album.id, [second.id], token)
+    assert.equal(final.failure, null)
+    assert.deepEqual(final.library.albums[0].deletedTracks, [])
+    await assert.rejects(lstat(secondCopy), { code: 'ENOENT' })
+    assert.equal((await lstat(secondSource)).isFile(), true)
+    assert.equal((await lstat(path.join(root, active.filePath))).isFile(), true)
+    assert.equal(
+      (await lstat(path.join(root, foreign.filePath))).isFile(),
+      true,
     )
   } finally {
     service.close()

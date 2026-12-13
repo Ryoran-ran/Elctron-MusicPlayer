@@ -1,10 +1,15 @@
 .toast-viewport {
+  --toast-edge: 12px;
+  --toast-left: max(var(--toast-edge), env(safe-area-inset-left, 0px));
+  --toast-right: max(var(--toast-edge), env(safe-area-inset-right, 0px));
   position: fixed;
   z-index: 200;
-  top: calc(env(safe-area-inset-top, 0px) + 64px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(440px, calc(100% - 24px));
+  right: var(--toast-right);
+  bottom: calc(
+    var(--toast-edge) +
+      max(var(--toast-footer-height, 0px), env(safe-area-inset-bottom, 0px))
+  );
+  width: min(440px, calc(100% - var(--toast-left) - var(--toast-right)));
   display: grid;
   gap: 8px;
   pointer-events: none;
@@ -65,13 +70,13 @@
 }
 .toast-closing {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(6px);
   pointer-events: none;
 }
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;

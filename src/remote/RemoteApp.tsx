@@ -58,6 +58,7 @@ import {
   type DanceStyle,
 } from '../../shared/tags'
 import { TrackBpm } from '../components/TrackBpm'
+import type { TempoUnit } from '../../shared/tempo'
 import {
   TrackOtherTagsDialog,
   TrackTagPreview,
@@ -67,7 +68,7 @@ import {
 import { RemoteCover, PlaylistCover } from './RemoteCover'
 import { RemoteSettingsDialog, MODE_LABELS } from './RemoteSettings'
 import { RemoteTrackActions } from './RemoteTrackActions'
-import { RemoteAlbumActions } from './RemoteAlbumActions'
+import { RemoteAlbumActions, type RemoteAlbumMenu } from './RemoteAlbumActions'
 import { AlbumSearch } from '../components/AlbumSearch'
 import type { RemoteLibraryAction } from './useRemoteActionMenu'
 import {
@@ -143,6 +144,7 @@ export function RemoteApp({
   libraryIntro,
   emptyAlbumAction,
   renderManagement,
+  notifications,
   onNotice,
   onDownload,
   onDownloadAlbum,
@@ -156,6 +158,7 @@ export function RemoteApp({
   savedAlbumsOnly = false,
   onSavedAlbumsOnlyChange,
   tagPriority = false,
+  tempoUnit = 'bpm',
   downloadableTrackIds,
   canPlayTrack,
   sharedLibrary = false,
@@ -168,7 +171,7 @@ export function RemoteApp({
   renderSidebar?: (navigation: ReactNode) => ReactNode
   desktopLayout?: boolean
   compactPlayer?: boolean
-  sidebarLayout?: 'full' | 'compact' | 'hidden'
+  sidebarLayout?: 'full' | 'compact'
   playerDetailsSide?: PlayerDetailsSide
   onPlayerDetailsSideChange?: (side: PlayerDetailsSide) => void
   libraryIntro?: ReactNode
@@ -178,11 +181,12 @@ export function RemoteApp({
     openSettings: () => void
     settingsDisabled: boolean
   }) => ReactNode
+  notifications?: ReactNode
   onNotice?: (kind: ToastKind, message: string) => void
   onDownload?: (trackId: number) => void
   onDownloadAlbum?: (albumId: number) => void
   onRemoveSavedAlbum?: (albumId: number) => void
-  albumActions?: (albumId: number) => RemoteLibraryAction[] | undefined
+  albumActions?: (albumId: number) => RemoteAlbumMenu | undefined
   trackActions?: (
     albumId: number,
     trackId: number,
@@ -194,6 +198,7 @@ export function RemoteApp({
   savedAlbumsOnly?: boolean
   onSavedAlbumsOnlyChange?: (value: boolean) => void
   tagPriority?: boolean
+  tempoUnit?: TempoUnit
   downloadableTrackIds?: ReadonlySet<number>
   canPlayTrack?: (id: number) => boolean
   sharedLibrary?: boolean
@@ -247,6 +252,7 @@ export function RemoteApp({
   const compactPlayer = compactPlayerOverride ?? phone
   const dockedPlayer = sharedLibrary && desktopLayout
   const dockedPlayerOpen = dockedPlayer && playerExpanded
+  const infoToggleOnLeft = dockedPlayer && playerDetailsSide === 'left'
   const modalPlayerOpen = compactPlayer && !dockedPlayer && playerExpanded
   const previousPlayerLayout = useRef({ compactPlayer, dockedPlayer })
   const playerPanel = useRef<HTMLElement>(null)
@@ -326,12 +332,12 @@ export function RemoteApp({
       )
     resize()
     const observer = new ResizeObserver(resize)
-    observer.observe(element)
+    observer.observe(element, { box: 'border-box' })
     return () => {
       observer.disconnect()
       shell.style.removeProperty('--remote-player-height')
     }
-  }, [compactPlayer, dockedPlayerOpen, modalPlayerOpen, phase])
+  }, [compactPlayer, modalPlayerOpen, phase])
 
   function openOwnership(trigger: HTMLButtonElement) {
     if (local || phase !== 'connected' || !session) return
@@ -491,7 +497,7 @@ export function RemoteApp({
     ({ track }) => track.id === player?.reservation?.trackId,
   )
   const album = library?.albums.find((item) => item.id === albumId)
-  const activeAlbumActions = album && albumActions?.(album.id)
+  const activeAlbumMenu = album ? albumActions?.(album.id) : undefined
   const playlist = library?.playlists.find((item) => item.id === playlistId)
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
@@ -955,7 +961,11 @@ export function RemoteApp({
             </small>
           )}
         </button>
-        <TrackBpm value={tagHeading ? item.track.bpm : undefined} />
+        <TrackBpm
+          value={tagHeading ? item.track.bpm : undefined}
+          tags={item.track.tags}
+          unit={tempoUnit}
+        />
         <span className="remote-duration">{time(item.track.duration)}</span>
         {indicator && (
           <span
@@ -1183,11 +1193,12 @@ export function RemoteApp({
       <span>{time(player?.duration ?? 0)}</span>
     </div>
   )
-  const modeSelect = (
+  const modeSelect = (ariaLabel?: string) => (
     <PlaybackModeSelect
       className="remote-icon portable-footer-mode"
       mode={player?.mode ?? 'single'}
       labels={MODE_LABELS}
+      ariaLabel={ariaLabel}
       disabled={disabled}
       onChange={(value) => void command({ type: 'mode', value })}
     />
@@ -1197,7 +1208,7 @@ export function RemoteApp({
       {seekControl(label)}
       {dockedPlayer ? (
         <div className="portable-footer-options">
-          {modeSelect}
+          {modeSelect()}
           {settingsButton()}
         </div>
       ) : (
@@ -1296,7 +1307,7 @@ export function RemoteApp({
           {compactPlayer ? playerTimeline() : seekControl()}
           {dockedPlayer && (
             <div className="portable-footer-options">
-              {modeSelect}
+              {modeSelect('再生バーのモード')}
               {settingsButton('再生バーから再生設定を開く')}
             </div>
           )}
@@ -1333,6 +1344,25 @@ export function RemoteApp({
       </div>
       {!dockedPlayer && playbackAdjustments}
     </>
+  )
+  const InfoToggleIcon = infoToggleOnLeft ? PanelLeft : PanelRight
+  const infoToggle = dockedPlayer && (
+    <button
+      {...playerInfoButtonProps}
+      ref={playerDetailsTrigger}
+      type="button"
+      className="remote-icon portable-info-toggle"
+      aria-label={
+        playerExpanded ? '再生バーから再生詳細を閉じる' : '再生詳細を開く'
+      }
+      aria-haspopup="dialog"
+      aria-expanded={playerExpanded}
+      aria-controls={playerExpanded ? playerDetailsId : undefined}
+      title={playerExpanded ? '曲の情報を閉じる' : '曲の情報を表示'}
+      onClick={() => setPlayerExpanded(!playerExpanded)}
+    >
+      <InfoToggleIcon size={19} aria-hidden="true" />
+    </button>
   )
   const navigation = (
     <nav className="remote-tabs" aria-label="音楽一覧">
@@ -1449,6 +1479,65 @@ export function RemoteApp({
       )}
     </section>
   )
+  const albumOpen = album && (tab === 'albums' || (tab === 'groups' && group))
+  const librarySearch = (
+    <div className="remote-search">
+      {albumOpen && styleOptions.length > 0 ? (
+        <AlbumSearch
+          key={album.id}
+          query={query}
+          styles={selectedStyles}
+          options={styleOptions}
+          onApply={(search) => {
+            setQuery(search.query)
+            setAlbumStyles(search.styles)
+          }}
+        />
+      ) : (
+        <div>
+          <Search size={19} />
+          <input
+            type="search"
+            aria-label={
+              tab === 'groups' && !group
+                ? 'グループを検索'
+                : '曲・アルバムを検索'
+            }
+            placeholder={
+              tab === 'groups' && !group
+                ? 'グループ名で検索'
+                : '曲名・アルバム名で検索'
+            }
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
+            <button
+              className="remote-icon"
+              aria-label="検索をクリア"
+              onClick={() => setQuery('')}
+            >
+              <X size={17} />
+            </button>
+          )}
+        </div>
+      )}
+      {tab === 'albums' && !album && !!library?.groups.length && (
+        <select
+          aria-label="グループで絞り込み"
+          value={groupId}
+          onChange={(event) => setGroupId(Number(event.target.value))}
+        >
+          <option value={0}>すべてのグループ</option>
+          {library.groups.map((group) => (
+            <option value={group.id} key={group.id}>
+              {group.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  )
   return (
     <CoverLoaderContext.Provider value={coverLoader}>
       <div
@@ -1461,7 +1550,7 @@ export function RemoteApp({
           {typeof header === 'function'
             ? header({ title: pageTitle, openOwnership })
             : header}
-          {album && (tab === 'albums' || (tab === 'groups' && group)) && (
+          {albumOpen && (
             <div className="remote-album-back">
               <button className="remote-back" onClick={backFromAlbum}>
                 <ArrowLeft size={18} />
@@ -1475,6 +1564,7 @@ export function RemoteApp({
           openSettings,
           settingsDisabled: disabled,
         })}
+        {notifications}
         {toolbar}
         {error && !onNotice && (
           <p className="remote-error" role="alert">
@@ -1523,62 +1613,7 @@ export function RemoteApp({
               </>
             )}
             {desktopLayout && tab === 'albums' && !album && libraryIntro}
-            <div className="remote-search">
-              {album && styleOptions.length > 0 ? (
-                <AlbumSearch
-                  key={album.id}
-                  query={query}
-                  styles={selectedStyles}
-                  options={styleOptions}
-                  onApply={(search) => {
-                    setQuery(search.query)
-                    setAlbumStyles(search.styles)
-                  }}
-                />
-              ) : (
-                <div>
-                  <Search size={19} />
-                  <input
-                    type="search"
-                    aria-label={
-                      tab === 'groups' && !group
-                        ? 'グループを検索'
-                        : '曲・アルバムを検索'
-                    }
-                    placeholder={
-                      tab === 'groups' && !group
-                        ? 'グループ名で検索'
-                        : '曲名・アルバム名で検索'
-                    }
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                  {query && (
-                    <button
-                      className="remote-icon"
-                      aria-label="検索をクリア"
-                      onClick={() => setQuery('')}
-                    >
-                      <X size={17} />
-                    </button>
-                  )}
-                </div>
-              )}
-              {tab === 'albums' && !album && !!library?.groups.length && (
-                <select
-                  aria-label="グループで絞り込み"
-                  value={groupId}
-                  onChange={(event) => setGroupId(Number(event.target.value))}
-                >
-                  <option value={0}>すべてのグループ</option>
-                  {library.groups.map((group) => (
-                    <option value={group.id} key={group.id}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
+            {!albumOpen && librarySearch}
             {(tab === 'albums' || (tab === 'groups' && group)) &&
               (album ? (
                 <>
@@ -1596,10 +1631,10 @@ export function RemoteApp({
                       </small>
                       <h2 className="remote-section-title">{album.title}</h2>
                       <p>{album.artist || 'アーティスト未登録'}</p>
-                      {activeAlbumActions && album.memo && (
+                      {activeAlbumMenu && album.memo && (
                         <p className="portable-edit-memo">{album.memo}</p>
                       )}
-                      {activeAlbumActions && !!album.tags.length && (
+                      {activeAlbumMenu && !!album.tags.length && (
                         <span className="portable-edit-tags">
                           {album.tags.map((tag) => (
                             <span key={tag}>{tag}</span>
@@ -1617,13 +1652,13 @@ export function RemoteApp({
                     </div>
                     {(onDownloadAlbum ||
                       onRemoveSavedAlbum ||
-                      activeAlbumActions) && (
+                      activeAlbumMenu) && (
                       <RemoteAlbumActions
                         title={album.title}
-                        actions={activeAlbumActions}
+                        menu={activeAlbumMenu}
                         download={
                           onDownloadAlbum &&
-                          !activeAlbumActions &&
+                          !activeAlbumMenu &&
                           !albumFullySaved(album)
                             ? {
                                 disabled:
@@ -1641,7 +1676,7 @@ export function RemoteApp({
                         }
                         remove={
                           onRemoveSavedAlbum &&
-                          !activeAlbumActions &&
+                          !activeAlbumMenu &&
                           album.tracks.some((track) =>
                             savedTrackIds?.has(track.id),
                           )
@@ -1654,6 +1689,7 @@ export function RemoteApp({
                       />
                     )}
                   </div>
+                  {librarySearch}
                   {visibleAlbumTracks.map(({ track, index }, visibleIndex) =>
                     trackRow(
                       { album, track },
@@ -1951,7 +1987,6 @@ export function RemoteApp({
             </section>
             <footer
               ref={playerPanel}
-              hidden={dockedPlayerOpen}
               {...(compactPlayer ? miniPlayerSwipe : {})}
               className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${modalPlayerOpen ? 'remote-obscured' : ''}`}
               role="contentinfo"
@@ -2117,6 +2152,7 @@ export function RemoteApp({
               ) : (
                 <>
                   <div className="remote-mini-track">
+                    {infoToggleOnLeft && infoToggle}
                     {dockedPlayer ? (
                       <button
                         type="button"
@@ -2185,26 +2221,7 @@ export function RemoteApp({
                     )}
                   </div>
                   {playbackControls}
-                  {dockedPlayer && (
-                    <button
-                      {...playerInfoButtonProps}
-                      ref={playerDetailsTrigger}
-                      type="button"
-                      className="remote-icon portable-info-toggle"
-                      aria-label="再生詳細を開く"
-                      aria-haspopup="dialog"
-                      aria-expanded={playerExpanded}
-                      aria-controls={
-                        playerExpanded ? playerDetailsId : undefined
-                      }
-                      title={
-                        playerExpanded ? '曲の情報を閉じる' : '曲の情報を表示'
-                      }
-                      onClick={() => setPlayerExpanded(!playerExpanded)}
-                    >
-                      <PanelRight size={19} aria-hidden="true" />
-                    </button>
-                  )}
+                  {!infoToggleOnLeft && infoToggle}
                 </>
               )}
             </footer>
@@ -2292,6 +2309,13 @@ export function RemoteApp({
                       >
                         <TrackTagPreview tags={detailPreviewTags} />
                       </div>
+                    )}
+                    {playerTagPriority && current && (
+                      <TrackBpm
+                        value={current.track.bpm}
+                        tags={current.track.tags}
+                        unit={tempoUnit}
+                      />
                     )}
                   </div>
                   {showNextPlayback && <PlaybackNext next={nextPlayback} />}

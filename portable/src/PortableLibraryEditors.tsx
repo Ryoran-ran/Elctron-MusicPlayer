@@ -19,7 +19,9 @@ import {
   preparePortableCover,
 } from './PortableLibraryDialog'
 import { editAlbum } from './storage/album-edits'
-import { editTracks } from './storage/library'
+import { editTracks, mediaBlob, savedAlbumKey } from './storage/library'
+import { trackDanceMetadataPatch } from '../../shared/tags'
+import { DanceStyleBatchDialog } from '../../src/components/DanceStyleBatchDialog'
 import { errorMessage } from '../../src/utils/errors'
 import { AlbumTrackCsvDialog } from '../../src/components/AlbumTrackCsvDialog'
 import {
@@ -29,7 +31,15 @@ import {
 
 export type LibraryEditor = { albumId: number } & (
   | {
-      kind: 'album' | 'cover' | 'adjust' | 'add' | 'deleted' | 'reorder' | 'csv'
+      kind:
+        | 'album'
+        | 'cover'
+        | 'adjust'
+        | 'add'
+        | 'deleted'
+        | 'reorder'
+        | 'csv'
+        | 'dance-style'
     }
   | { kind: 'track' | 'delete'; trackId: number }
 )
@@ -47,6 +57,8 @@ export function PortableLibraryEditors({
   busy,
   showOtherTagSuggestions,
   run,
+  fetchCdCatalog,
+  fetchCdCatalogCover,
   onClose,
   onComplete,
 }: {
@@ -55,6 +67,8 @@ export function PortableLibraryEditors({
   busy: boolean
   showOtherTagSuggestions: boolean
   run: (save: () => Promise<void>) => Promise<void>
+  fetchCdCatalog?: (reference: string) => Promise<string>
+  fetchCdCatalogCover?: (reference: string, source: string) => Promise<string>
   onClose: () => void
   onComplete: (message: string) => void
 }) {
@@ -78,6 +92,92 @@ export function PortableLibraryEditors({
     return stored.key
   }
   switch (editor.kind) {
+    case 'dance-style': {
+      const device = client.local.snapshot()
+      const computer =
+        client.target === 'remote' ? client.remote.snapshot() : null
+      return (
+        <DanceStyleBatchDialog
+          title={album.title}
+          tracks={album.tracks}
+          loadPreview={(id) => {
+            const track = client.deviceTrack(id)
+            if (!track || track.deletedAt)
+              throw new Error('端末で取り込んだ曲が見つかりません。')
+            return mediaBlob(track.hash)
+          }}
+          previewOutput={{
+            active: !!(
+              device.loadingTrack ||
+              device.player?.playing ||
+              device.player?.waiting != null ||
+              computer?.player?.playing ||
+              computer?.player?.waiting != null
+            ),
+            volume: device.player?.volume ?? 1,
+            muted: device.player?.muted ?? false,
+          }}
+          fetchCdCatalog={fetchCdCatalog}
+          catalogArtwork={
+            !album.coverUrl && fetchCdCatalogCover
+              ? {
+                  fetch: fetchCdCatalogCover,
+                  save: async (cover) => {
+                    const latest = client.deviceAlbum(editor.albumId)
+                    if (!latest || latest.key !== key)
+                      throw new Error('アルバムを開き直してください。')
+                    if (latest.album.coverUrl)
+                      throw new Error(
+                        'このアルバムにはジャケット画像が登録されています。',
+                      )
+                    let saved = false
+                    await saveAlbum((previous) => {
+                      if (previous.cover) return previous
+                      saved = true
+                      return {
+                        ...previous,
+                        cover,
+                        adjustment: DEFAULT_COVER_ADJUSTMENT,
+                      }
+                    })
+                    if (!saved)
+                      throw new Error(
+                        'このアルバムにはジャケット画像が登録されています。',
+                      )
+                  },
+                }
+              : undefined
+          }
+          onSave={async (changes, message) => {
+            const changesByKey = new Map(
+              changes.map((change) => [keyFor(change.id), change]),
+            )
+            await run(() =>
+              editTracks([...changesByKey.keys()], (stored) => {
+                if (stored.deletedAt || savedAlbumKey(stored) !== key)
+                  throw new Error(
+                    '選んだ曲が見つかりません。画面を開き直してください。',
+                  )
+                const patch = trackDanceMetadataPatch(
+                  {
+                    title: stored.edits?.title ?? stored.title,
+                    tags: stored.edits?.tags ?? [],
+                    bpm: stored.edits?.bpm,
+                  },
+                  changesByKey.get(stored.key)!,
+                )
+                return patch.tags || patch.bpm !== undefined
+                  ? { ...stored, edits: { ...stored.edits, ...patch } }
+                  : stored
+              }),
+            )
+            onComplete(message)
+          }}
+          onClose={onClose}
+        />
+      )
+    }
+
     case 'csv':
       return (
         <AlbumTrackCsvDialog
@@ -94,6 +194,7 @@ export function PortableLibraryEditors({
       return (
         <AlbumEditor
           album={{ ...album, memo: album.memo ?? '' }}
+          compact
           tagSuggestions={[...tags]}
           showOtherTagSuggestions={showOtherTagSuggestions}
           showSelectedOtherTags={showOtherTagSuggestions}
@@ -200,10 +301,21 @@ export function PortableLibraryEditors({
           />
         )
       )
-    case 'deleted':
+    case 'deleted': {
+      const purge = (ids: number[]) =>
+        run(async () => {
+          await editAlbum(key, (previous) => ({
+            title: album.title,
+            ...previous,
+          }))
+          await client.purgeDeletedDeviceTracks(key, ids)
+        })
       return (
         <DeletedTracks
-          album={{ deletedTracks: deleted.map(trackDetails) }}
+          album={{
+            title: album.title,
+            deletedTracks: deleted.map(trackDetails),
+          }}
           onRestore={(id) =>
             run(() =>
               editTracks([keyFor(id)], (stored) => ({
@@ -212,18 +324,12 @@ export function PortableLibraryEditors({
               })),
             )
           }
-          onPurge={(id) =>
-            run(async () => {
-              await editAlbum(key, (previous) => ({
-                title: album.title,
-                ...previous,
-              }))
-              await client.purgeDeletedDeviceTrack(id)
-            })
-          }
+          onPurge={(id) => purge([id])}
+          onPurgeAll={purge}
           onClose={onClose}
         />
       )
+    }
     case 'reorder':
       return (
         <ReorderDialog

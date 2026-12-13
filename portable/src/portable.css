@@ -1,3 +1,8 @@
+:root {
+  --portable-page-background: #f7f8fc;
+  background: var(--portable-page-background);
+}
+
 .remote-shell [hidden] {
   display: none !important;
 }
@@ -171,7 +176,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color: #eee9fa;
-    background: #171520;
+    --portable-page-background: #171520;
     --muted: #b3acc7;
     --line: #494156;
     --accent: #b6a4ff;
@@ -209,10 +214,16 @@
   }
 }
 
+.portable-shell .remote-topbar {
+  display: flow-root;
+  background: var(--portable-page-background);
+}
+
 .portable-header {
   min-height: calc(58px + env(safe-area-inset-top, 0px));
   padding: calc(6px + env(safe-area-inset-top, 0px)) 0 6px;
   gap: 10px;
+  background: inherit;
 }
 .portable-header h1 {
   flex: 1;
@@ -295,10 +306,11 @@
   color: var(--accent);
 }
 .portable-drawer {
+  --portable-drawer-width: min(380px, 92vw);
   position: fixed;
   inset: 0 auto 0 0;
   margin: 0;
-  width: min(380px, 92vw);
+  width: var(--portable-drawer-width);
   max-width: none;
   height: 100%;
   max-height: none;
@@ -426,10 +438,10 @@
   margin-top: 4px;
 }
 .portable-drawer .toast-viewport {
-  left: 12px;
-  right: auto;
-  width: min(356px, calc(92vw - 24px));
-  transform: none;
+  right: calc(100vw - var(--portable-drawer-width) + var(--toast-right));
+  width: calc(
+    var(--portable-drawer-width) - var(--toast-left) - var(--toast-right)
+  );
 }
 button.portable-update-button {
   color: var(--accent);
@@ -450,8 +462,9 @@ button.portable-update-button {
 }
 .portable-desktop .portable-update-notice {
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% - 2 * var(--portable-gutter));
   margin-inline-start: auto;
+  margin-inline-end: var(--portable-gutter);
 }
 .portable-update-notice-copy {
   display: grid;
@@ -572,6 +585,9 @@ button.portable-update-button {
   padding-bottom: calc(var(--portable-footer-space) + 16px);
   scroll-padding-bottom: calc(var(--portable-footer-space) + 16px);
 }
+.portable-shell > .toast-viewport {
+  --toast-footer-height: var(--portable-footer-space);
+}
 .portable-shell:not(.portable-desktop) {
   padding-left: max(14px, env(safe-area-inset-left, 0px));
   padding-right: max(14px, env(safe-area-inset-right, 0px));
@@ -625,7 +641,6 @@ button.portable-update-button {
   font-size: 14px;
 }
 .remote-shell.portable-desktop.portable-player-open {
-  --portable-footer-space: 0px;
   padding-right: calc(var(--portable-gutter) + var(--portable-info-width));
 }
 .remote-shell.portable-desktop.portable-player-left {
@@ -637,9 +652,6 @@ button.portable-update-button {
 }
 .portable-player-open .portable-library-intro {
   flex-wrap: wrap;
-}
-.remote-shell.portable-desktop.portable-sidebar-hidden {
-  --portable-sidebar-width: 0px;
 }
 .remote-shell.portable-desktop.portable-sidebar-compact {
   --portable-sidebar-width: 64px;
@@ -779,15 +791,16 @@ button.portable-update-button {
   ) {
   display: none;
 }
+.portable-desktop .remote-topbar {
+  margin-inline: calc(-1 * var(--portable-gutter));
+}
 .portable-desktop .portable-header {
   min-height: calc(62px + env(safe-area-inset-top, 0px));
-  margin-inline: calc(-1 * var(--portable-gutter));
   padding: calc(8px + env(safe-area-inset-top, 0px)) var(--portable-gutter) 8px;
   border-bottom: 1px solid var(--line);
   background: #fff;
 }
 .portable-desktop .remote-album-back {
-  margin-inline: calc(-1 * var(--portable-gutter));
   padding-inline: var(--portable-gutter);
   background: #fff;
 }
@@ -978,6 +991,12 @@ button.portable-update-button {
   display: block;
   min-width: 0;
   padding: 0;
+}
+.portable-desktop .remote-mini-track:has(> .portable-info-toggle) {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
 }
 .portable-desktop .remote-mini-track .remote-play-status {
   display: block;
@@ -1177,14 +1196,15 @@ button.portable-update-button {
 }
 .portable-desktop .portable-player-info {
   z-index: 24;
-  inset: 0 0 0 auto;
+  inset: 0 0 var(--portable-footer-space) auto;
   margin: 0;
   width: var(--portable-info-width);
   height: auto;
   border-left: 1px solid var(--line);
 }
 .portable-desktop.portable-player-left .portable-player-info {
-  inset: 0 auto 0 0;
+  right: auto;
+  left: 0;
   border-left: 0;
   border-right: 1px solid var(--line);
 }
@@ -1632,6 +1652,85 @@ button.portable-update-button {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.album-editor-compact > .editor-heading {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.album-editor-compact .editor-heading h2:focus {
+  outline: none;
+}
+.album-editor-compact .editor-form-fields {
+  padding-block: 14px 16px;
+}
+.album-editor-compact .album-metadata-fields {
+  gap: 14px;
+  margin: 0;
+}
+.album-editor-compact .album-metadata-field {
+  gap: 5px;
+}
+.album-editor-compact .album-metadata-field textarea {
+  min-height: 64px;
+}
+.album-editor-compact .tag-input {
+  display: grid;
+  gap: 8px;
+}
+.tag-editor-section {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.tag-editor-section > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.tag-editor-section > summary::-webkit-details-marker {
+  display: none;
+}
+.tag-editor-summary {
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.tag-editor-section > summary svg {
+  color: var(--muted);
+}
+.tag-editor-section[open] > summary {
+  border-bottom: 1px solid var(--line);
+  border-radius: 8px 8px 0 0;
+}
+.tag-editor-section[open] > summary svg {
+  transform: rotate(180deg);
+}
+.tag-editor-content {
+  padding: 12px;
+}
+.tag-editor-content .dance-tag-options {
+  margin: 0;
+}
+.tag-input .dance-tag-options button {
+  background: transparent;
+}
+.tag-input .dance-style-group-label {
+  color: var(--accent);
+}
+.tag-input .dance-tag-options button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
 }
 
 .portable-edit-tags > span {

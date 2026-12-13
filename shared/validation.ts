@@ -7,10 +7,17 @@ import {
   MAX_FADE_OUT_AFTER,
   DEFAULT_FADE_OUT_AFTER,
 } from './playback'
-import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
+import {
+  danceStyleLabels,
+  MAX_TAG_LENGTH,
+  MAX_TAGS,
+  normalizeTag,
+  uniqueTags,
+} from './tags'
 import { MAX_QUEUE_LENGTH } from './queue'
 import { normalizePlaylistName } from './playlists'
 import { MAX_GROUP_ALBUMS, normalizeGroupName } from './groups'
+import { TEMPO_UNITS } from './tempo'
 
 export const tagsSchema = z
   .array(
@@ -32,6 +39,32 @@ export const tagsSchema = z
   .transform(uniqueTags)
 
 export const idSchema = z.number().int().positive().safe()
+
+const danceStyleSchema = z.enum(danceStyleLabels)
+export const albumDanceStyleSchema = z.strictObject({
+  token: z.uuid(),
+  albumId: idSchema,
+  tracks: z
+    .array(
+      z
+        .strictObject({
+          id: idSchema,
+          before: z.array(danceStyleSchema).max(danceStyleLabels.length),
+          style: danceStyleSchema.optional(),
+          bpm: z.number().positive().optional(),
+          expectedBpm: z.number().positive().optional(),
+          expectedTitle: z.string().optional(),
+        })
+        .refine(
+          (track) => track.style !== undefined || track.bpm !== undefined,
+        ),
+    )
+    .min(1)
+    .refine(
+      (tracks) => new Set(tracks.map(({ id }) => id)).size === tracks.length,
+    ),
+})
+
 export const groupDetailsSchema = z
   .object({
     name: z
@@ -172,10 +205,14 @@ export const playbackPreferencesSchema = z
   })
   .strict()
 
+export const tempoUnitSchema = z.enum(TEMPO_UNITS)
+
 export const preferencesSchema = playbackPreferencesSchema
   .extend({
     tagPriority: z.boolean().default(false),
+    tempoUnit: tempoUnitSchema.default('bpm').catch('bpm'),
     showOtherTagSuggestions: z.boolean().default(true),
+    sidebarCollapsed: z.boolean().default(false),
     portableQrOnly: z.boolean().optional(),
     playbackMode: z.enum(PLAYBACK_MODES).default('single'),
     startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).default(0),
@@ -211,7 +248,9 @@ export const defaultPreferences = {
   speed: 100,
   playbackMode: 'single' as const,
   tagPriority: false,
+  tempoUnit: 'bpm' as const,
   showOtherTagSuggestions: true,
+  sidebarCollapsed: false,
   startDelay: 0,
   trackGap: 0,
   startDelayEnabled: false,

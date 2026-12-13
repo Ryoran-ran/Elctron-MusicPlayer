@@ -12,10 +12,12 @@ import {
   type PlayerDetailsSide,
   type RemoteHeaderContext,
 } from '../../src/remote/RemoteApp'
+import type { RemoteAlbumMenu } from '../../src/remote/RemoteAlbumActions'
 import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
+import { fetchPreviewCdCatalog } from './preview/cd-catalog'
 import { activateAppUpdate, findAppUpdate, watchAppUpdates } from './app-update'
 import {
   readPlaybackSelection,
@@ -23,10 +25,7 @@ import {
 } from './storage/playback-selection'
 import { readPortableLaunch } from '../../shared/portable'
 import { EMPTY_PREVIEW_QUERY } from '../../shared/preview'
-import {
-  ALBUM_CSV_EXPORT,
-  ALBUM_CSV_IMPORT,
-} from '../../shared/album-track-csv'
+import { ALBUM_CSV_IMPORT } from '../../shared/album-track-csv'
 import { downloadAlbumTrackCsv } from './storage/album-track-csv'
 import {
   deleteTracks,
@@ -60,6 +59,7 @@ import {
   ImagePlus,
   Move,
   ListOrdered,
+  ListChecks,
   Pencil,
   Plus,
   Trash2,
@@ -67,6 +67,9 @@ import {
   Activity,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
+import { TempoUnitSetting } from '../../src/components/TempoUnitSetting'
+import type { TempoUnit } from '../../shared/tempo'
+import { danceStyleBatchLabel } from '../../src/components/DanceStyleBatchDialog'
 import { PortableDrawer } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
 import { PortableStoragePage } from './PortableStoragePage'
@@ -104,6 +107,8 @@ const message = (error: unknown) =>
 const sideBySideLayout =
   '(min-width: 1000px) and (min-height: 560px) and (min-aspect-ratio: 1/1)'
 const fullSidebarLayout = '(min-width: 1280px)'
+const isDesktopPreview =
+  document.documentElement.dataset.portablePreview === 'true'
 
 function App() {
   const [launch] = useState(() => {
@@ -169,6 +174,7 @@ function App() {
     useState<PlayerDetailsSide>('right')
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   const [tagPriority, setTagPriority] = useState(false)
+  const [tempoUnit, setTempoUnit] = useState<TempoUnit>('bpm')
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   useEffect(() => {
     const wide = matchMedia(sideBySideLayout)
@@ -341,18 +347,25 @@ function App() {
       setBusy(false)
     }
   }
-  function albumActions(albumId: number): RemoteLibraryAction[] | undefined {
+  function albumActions(albumId: number): RemoteAlbumMenu | undefined {
     const selected = client.deviceAlbum(albumId)
     if (!selected) return
     const disabled = busy || !!download
     const open =
       (
         kind:
-          'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted' | 'csv',
+          | 'album'
+          | 'cover'
+          | 'adjust'
+          | 'add'
+          | 'reorder'
+          | 'deleted'
+          | 'csv'
+          | 'dance-style',
       ) =>
       () =>
         setLibraryEditor({ kind, albumId })
-    return [
+    const primary: RemoteLibraryAction[] = [
       {
         label: 'アルバム情報を編集',
         icon: <Pencil size={18} />,
@@ -360,7 +373,44 @@ function App() {
         disabled,
       },
       {
-        label: ALBUM_CSV_EXPORT,
+        label: danceStyleBatchLabel,
+        icon: <ListChecks size={18} />,
+        action: open('dance-style'),
+        disabled: disabled || !selected.album.tracks.length,
+      },
+      {
+        label: '曲を追加',
+        icon: <Plus size={18} />,
+        action: open('add'),
+        disabled,
+      },
+    ]
+    if (selected.album.tracks.length > 1)
+      primary.push({
+        label: '曲を並べ替え',
+        icon: <ListOrdered size={18} />,
+        action: open('reorder'),
+        disabled,
+      })
+    const other: RemoteLibraryAction[] = [
+      {
+        label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
+        icon: <ImagePlus size={18} />,
+        action: open('cover'),
+        disabled,
+      },
+      ...(selected.album.coverUrl
+        ? [
+            {
+              label: '画像の位置を調整',
+              icon: <Move size={18} />,
+              action: open('adjust'),
+              disabled,
+            },
+          ]
+        : []),
+      {
+        label: 'CSVを書き出す',
         icon: <Download size={18} />,
         disabled: disabled || !selected.album.tracks.length,
         action: () => {
@@ -380,38 +430,6 @@ function App() {
         disabled: disabled || !selected.album.tracks.length,
         action: open('csv'),
       },
-      {
-        label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
-        icon: <ImagePlus size={18} />,
-        action: open('cover'),
-        disabled,
-      },
-      ...(selected.album.coverUrl
-        ? [
-            {
-              label: '画像の位置を調整',
-              icon: <Move size={18} />,
-              action: open('adjust'),
-              disabled,
-            },
-          ]
-        : []),
-      {
-        label: '曲を追加',
-        icon: <Plus size={18} />,
-        action: open('add'),
-        disabled,
-      },
-      ...(selected.album.tracks.length > 1
-        ? [
-            {
-              label: '曲を並べ替え',
-              icon: <ListOrdered size={18} />,
-              action: open('reorder'),
-              disabled,
-            },
-          ]
-        : []),
       ...(selected.deleted.length
         ? [
             {
@@ -435,6 +453,7 @@ function App() {
         danger: true,
       },
     ]
+    return { primary, other }
   }
   function trackActions(
     albumId: number,
@@ -566,10 +585,7 @@ function App() {
     }
     window.addEventListener('pagehide', saveSelection)
     void (async () => {
-      if (
-        document.documentElement.dataset.portablePreview === 'true' &&
-        location.search !== EMPTY_PREVIEW_QUERY
-      ) {
+      if (isDesktopPreview && location.search !== EMPTY_PREVIEW_QUERY) {
         try {
           const { seedPreviewSamples } = await import('./preview/samples')
           const added = await seedPreviewSamples()
@@ -589,6 +605,7 @@ function App() {
         await getSetting<PlayerDetailsSide>('playerDetailsSide')
       const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
       const savedTagPriority = await getSetting<boolean>('tagPriority')
+      const savedTempoUnit = await getSetting<TempoUnit>('tempoUnit')
       const savedOtherTagSuggestions = await getSetting<boolean>(
         'showOtherTagSuggestions',
       )
@@ -600,6 +617,7 @@ function App() {
       if (typeof savedAlbumFilter === 'boolean')
         setSavedAlbumsOnly(savedAlbumFilter)
       setTagPriority(savedTagPriority === true)
+      setTempoUnit(savedTempoUnit === 'mpm' ? 'mpm' : 'bpm')
       setShowOtherTagSuggestions(savedOtherTagSuggestions !== false)
       if (previous === 'remote' || (!previous && launch.connection)) {
         client.setTarget('remote')
@@ -1050,8 +1068,8 @@ function App() {
           aria-label={
             desktop
               ? sidebarOpen
-                ? 'サイドバーを閉じる'
-                : 'サイドバーを開く'
+                ? 'サイドバーを折りたたむ'
+                : 'サイドバーを広げる'
               : 'メニューを開く'
           }
           aria-expanded={desktop ? sidebarOpen : menuOpen}
@@ -1212,6 +1230,7 @@ function App() {
       <RemoteApp
         client={client}
         toolbar={toolbar}
+        notifications={!menuOpen && !page && <ToastViewport store={toasts} />}
         playbackNotice={
           mode === 'local' &&
           outputRecovery && (
@@ -1230,7 +1249,7 @@ function App() {
         header={header}
         desktopLayout={desktop}
         compactPlayer={!desktop}
-        sidebarLayout={sidebarOpen ? 'full' : fullWidth ? 'hidden' : 'compact'}
+        sidebarLayout={sidebarOpen ? 'full' : 'compact'}
         playerDetailsSide={playerDetailsSide}
         onPlayerDetailsSideChange={(side) => {
           void setSetting('playerDetailsSide', side)
@@ -1238,6 +1257,7 @@ function App() {
             .catch((error) => reportError(message(error)))
         }}
         tagPriority={tagPriority}
+        tempoUnit={tempoUnit}
         savedAlbumsOnly={savedAlbumsOnly}
         onSavedAlbumsOnlyChange={(value) => {
           setSavedAlbumsOnly(value)
@@ -1252,7 +1272,6 @@ function App() {
                   className="portable-sidebar"
                   id="portable-sidebar"
                   aria-label="ライブラリのサイドバー"
-                  hidden={fullWidth && !sidebarOpen}
                 >
                   <div className="portable-sidebar-brand">
                     <AppIcon size={42} />
@@ -1606,6 +1625,16 @@ function App() {
                       タグ優先では、ダンス種目の下に曲名を表示し、再生時間を強調します。設定はこの端末に保存します。
                     </p>
                   </section>
+                  <TempoUnitSetting
+                    value={tempoUnit}
+                    disabled={busy || !initialized}
+                    onChange={(unit) =>
+                      void action(async () => {
+                        await setSetting('tempoUnit', unit)
+                        setTempoUnit(unit)
+                      })
+                    }
+                  />
                   <label className="remote-setting-heading portable-tag-suggestion-toggle">
                     <span>
                       <strong id="portable-tag-suggestion-label">
@@ -1863,6 +1892,21 @@ function App() {
           busy={busy}
           showOtherTagSuggestions={showOtherTagSuggestions}
           run={saveLibrary}
+          fetchCdCatalog={
+            state.connected
+              ? (reference) => remote.fetchCdCatalog(reference)
+              : isDesktopPreview
+                ? fetchPreviewCdCatalog
+                : undefined
+          }
+          fetchCdCatalogCover={
+            state.connected
+              ? (reference, source) =>
+                  remote.fetchCdCatalogCover(reference, source)
+              : isDesktopPreview
+                ? fetchPreviewCdCatalog
+                : undefined
+          }
           onClose={() => setLibraryEditor(null)}
           onComplete={(notice) => {
             setLibraryEditor(null)
@@ -1870,7 +1914,6 @@ function App() {
           }}
         />
       )}
-      {!menuOpen && !page && <ToastViewport store={toasts} />}
       {scannerOpen && page === 'connection' && (
         <PortableQRScanner
           onRead={readConnection}

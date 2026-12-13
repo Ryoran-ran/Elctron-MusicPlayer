@@ -10,6 +10,7 @@ import {
 } from 'electron'
 import { version } from '../../../package.json'
 import { UpdateService } from '../services/updates'
+import { fetchCdCatalog, fetchCdCatalogCover } from '../services/cd-catalog'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -21,6 +22,7 @@ import {
   playlistDetailsSchema,
   playlistQueueModeSchema,
   groupDetailsSchema,
+  tempoUnitSchema,
 } from '../../../shared/validation'
 import type { LibraryService } from '../services/library'
 import type { PreferenceStore } from '../services/preferences'
@@ -52,9 +54,11 @@ const HISTORY_OPERATIONS: Record<string, string> = {
   'playlist:queue': 'プレイリストをキューへ追加・再生',
   'album:update': 'アルバム情報を編集',
   'track:update': '曲の情報を編集',
+  'album:set-dance-style': '曲の種目を一括設定',
   'album:csv-apply': 'CSVから曲の情報を一括更新',
   'track:delete': '曲をライブラリから削除',
   'track:purge': '曲を完全に削除',
+  'album:purge-deleted-tracks': '削除した曲を一括で完全に削除',
   'track:restore': '曲を復元',
   'playlist:save': 'プレイリストを保存',
   'playlist:delete': 'プレイリストを削除',
@@ -465,6 +469,18 @@ export function registerIpc(
     if (!parsed.success) throw new Error(parsed.error.issues[0].message)
     return library.updateTrack(idSchema.parse(id), parsed.data)
   })
+  handle('album:set-dance-style', (change) =>
+    library.setAlbumDanceStyle(change),
+  )
+  handle('album:cd-catalog', (reference) =>
+    fetchCdCatalog(z.string().max(512).parse(reference)),
+  )
+  handle('album:cd-catalog-cover', (reference, source) =>
+    fetchCdCatalogCover(
+      z.string().max(512).parse(reference),
+      z.string().max(512).parse(source),
+    ),
+  )
   const albumCsvInput = z.string().max(MAX_ALBUM_CSV_BYTES)
   handle('album:csv-export', async (input) => {
     const { title, csv } = library.exportAlbumTrackCsv(idSchema.parse(input))
@@ -493,6 +509,13 @@ export function registerIpc(
   handle('track:delete', (id) => library.deleteTrack(idSchema.parse(id)))
   handle('track:purge', (id, token) =>
     library.purgeTrack(idSchema.parse(id), z.uuid().parse(token)),
+  )
+  handle('album:purge-deleted-tracks', (id, trackIds, token) =>
+    library.purgeDeletedTracks(
+      idSchema.parse(id),
+      idSchema.array().nonempty().parse(trackIds),
+      z.uuid().parse(token),
+    ),
   )
   handle('track:restore', (id) => library.restoreTrack(idSchema.parse(id)))
   handle('track:show-in-folder', async (input) => {
@@ -561,11 +584,19 @@ export function registerIpc(
       throw new Error('画像は20MB以下にしてください。')
     return importImage(id, await readFile(file), token)
   })
-  handle('cover:import', (input, bytes) => {
+  handle('cover:import', async (input, bytes, whenEmpty) => {
     const id = idSchema.parse(input)
     if (!(bytes instanceof ArrayBuffer))
       throw new Error('無効な画像データです。')
-    return importImage(id, new Uint8Array(bytes), library.snapshot().token)
+    if (whenEmpty === undefined)
+      return importImage(id, new Uint8Array(bytes), library.snapshot().token)
+    const { token } = z.strictObject({ token: z.uuid() }).parse(whenEmpty)
+    return library.importCover(
+      id,
+      await prepareCover(new Uint8Array(bytes)),
+      token,
+      true,
+    )
   })
   handle('cover:adjust', (input, adjustment, expectedCoverPath) => {
     if (typeof expectedCoverPath !== 'string')
@@ -586,5 +617,11 @@ export function registerIpc(
     preferences.updateDisplay({
       showOtherTagSuggestions: z.boolean().parse(input),
     }),
+  )
+  handle('preferences:tempo-unit', (input) =>
+    preferences.updateDisplay({ tempoUnit: tempoUnitSchema.parse(input) }),
+  )
+  handle('preferences:sidebar-collapsed', (input) =>
+    preferences.updateDisplay({ sidebarCollapsed: z.boolean().parse(input) }),
   )
 }
