@@ -19,7 +19,9 @@ import {
   preparePortableCover,
 } from './PortableLibraryDialog'
 import { editAlbum } from './storage/album-edits'
-import { editTracks } from './storage/library'
+import { editTracks, savedAlbumKey } from './storage/library'
+import { replaceTrackDanceStyle } from '../../shared/tags'
+import { DanceStyleBatchDialog } from '../../src/components/DanceStyleBatchDialog'
 import { errorMessage } from '../../src/utils/errors'
 import { AlbumTrackCsvDialog } from '../../src/components/AlbumTrackCsvDialog'
 import {
@@ -29,7 +31,15 @@ import {
 
 export type LibraryEditor = { albumId: number } & (
   | {
-      kind: 'album' | 'cover' | 'adjust' | 'add' | 'deleted' | 'reorder' | 'csv'
+      kind:
+        | 'album'
+        | 'cover'
+        | 'adjust'
+        | 'add'
+        | 'deleted'
+        | 'reorder'
+        | 'csv'
+        | 'dance-style'
     }
   | { kind: 'track' | 'delete'; trackId: number }
 )
@@ -78,6 +88,40 @@ export function PortableLibraryEditors({
     return stored.key
   }
   switch (editor.kind) {
+    case 'dance-style':
+      return (
+        <DanceStyleBatchDialog
+          title={album.title}
+          tracks={album.tracks}
+          onSave={async (style, changes) => {
+            const before = new Map(
+              changes.map((change) => [keyFor(change.id), change.before]),
+            )
+            await run(() =>
+              editTracks([...before.keys()], (stored) => {
+                if (stored.deletedAt || savedAlbumKey(stored) !== key)
+                  throw new Error(
+                    '選んだ曲が見つかりません。画面を開き直してください。',
+                  )
+                const tags = replaceTrackDanceStyle(
+                  {
+                    title: stored.edits?.title ?? stored.title,
+                    tags: stored.edits?.tags ?? [],
+                  },
+                  style,
+                  before.get(stored.key)!,
+                )
+                return tags
+                  ? { ...stored, edits: { ...stored.edits, tags } }
+                  : stored
+              }),
+            )
+            onComplete(`${changes.length}曲に「${style}」を登録しました。`)
+          }}
+          onClose={onClose}
+        />
+      )
+
     case 'csv':
       return (
         <AlbumTrackCsvDialog

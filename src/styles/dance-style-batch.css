@@ -1,0 +1,94 @@
+.dance-style-batch-header {
+  display: grid;
+  flex-shrink: 0;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px var(--editor-inline-padding) 8px;
+}
+.dance-style-batch-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.dance-style-batch-summary strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dance-style-batch-summary [role='status'] {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.dance-style-batch-header h3 {
+  font-size: 1rem;
+  outline: none;
+}
+.track-dialog:has(.dance-style-batch-header) .editor-heading h2:focus {
+  outline: none;
+}
+.album-editor .dance-style-batch-header input[type='search'] {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  font-size: 16px;
+}
+.dance-style-batch-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dance-style-batch {
+  overflow-wrap: anywhere;
+}
+.dance-style-batch :is(ul, fieldset) {
+  margin: 0;
+  padding: 0;
+}
+.dance-style-batch ul {
+  list-style: none;
+}
+.dance-style-batch .dance-style-batch-options button {
+  min-height: 44px;
+}
+.dance-style-batch-preview {
+  border-block-start: 1px solid var(--border, var(--line));
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.dance-style-batch li {
+  border-block-start: 1px solid var(--border, var(--line));
+}
+.dance-style-batch .dance-style-batch-overwrites {
+  margin-top: 6px;
+}
+.dance-style-batch-overwrites li {
+  padding-block: 5px;
+}
+.dance-style-batch .dance-style-batch-tracks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+  margin: 0;
+  cursor: pointer;
+}
+.dance-style-batch-tracks label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.dance-style-batch .dance-style-batch-tracks input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.dance-style-batch small {
+  display: block;
+  color: var(--muted);
+}

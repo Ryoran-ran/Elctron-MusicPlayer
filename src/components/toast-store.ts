@@ -21,6 +21,14 @@ export class ToastStore {
   private recent = new Map<string, number>()
   private listeners = new Set<() => void>()
   private disposed = false
+
+  constructor(private readonly maxVisible = 3) {}
+
+  activate = () => {
+    this.disposed = false
+    return () => this.deactivate()
+  }
+
   snapshot = () => this.messages
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -48,7 +56,7 @@ export class ToastStore {
       this.recent.delete(this.recent.keys().next().value!)
     const id = ++this.nextId
     const messages = [...this.messages, { id, kind, message, closing: false }]
-    while (messages.length > 3) this.clear(messages.shift()!.id)
+    while (messages.length > this.maxVisible) this.clear(messages.shift()!.id)
     this.publish(messages)
     this.timers.set(
       id,
@@ -75,11 +83,15 @@ export class ToastStore {
       }, TOAST_EXIT_DURATION),
     )
   }
-  dispose = () => {
+  private deactivate() {
     this.disposed = true
     for (const id of this.timers.keys()) this.clear(id)
     this.recent.clear()
-    this.messages = []
+    if (this.messages.length) this.publish([])
+  }
+
+  dispose = () => {
     this.listeners.clear()
+    this.deactivate()
   }
 }

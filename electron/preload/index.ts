@@ -97,6 +97,8 @@ const api: LibraryApi = {
   updateAlbum: (id, details) => ipcRenderer.invoke('album:update', id, details),
   addTracks: (id) => ipcRenderer.invoke('album:add-tracks', id),
   updateTrack: (id, details) => ipcRenderer.invoke('track:update', id, details),
+  setAlbumDanceStyle: (change) =>
+    ipcRenderer.invoke('album:set-dance-style', change),
   exportAlbumTrackCsv: (id) => ipcRenderer.invoke('album:csv-export', id),
   previewAlbumTrackCsv: (id, csv) =>
     ipcRenderer.invoke('album:csv-preview', id, csv),

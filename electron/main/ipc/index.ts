@@ -52,6 +52,7 @@ const HISTORY_OPERATIONS: Record<string, string> = {
   'playlist:queue': 'プレイリストをキューへ追加・再生',
   'album:update': 'アルバム情報を編集',
   'track:update': '曲の情報を編集',
+  'album:set-dance-style': '曲の種目を一括設定',
   'album:csv-apply': 'CSVから曲の情報を一括更新',
   'track:delete': '曲をライブラリから削除',
   'track:purge': '曲を完全に削除',
@@ -465,6 +466,9 @@ export function registerIpc(
     if (!parsed.success) throw new Error(parsed.error.issues[0].message)
     return library.updateTrack(idSchema.parse(id), parsed.data)
   })
+  handle('album:set-dance-style', (change) =>
+    library.setAlbumDanceStyle(change),
+  )
   const albumCsvInput = z.string().max(MAX_ALBUM_CSV_BYTES)
   handle('album:csv-export', async (input) => {
     const { title, csv } = library.exportAlbumTrackCsv(idSchema.parse(input))

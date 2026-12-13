@@ -80,6 +80,34 @@ export function albumDanceStyles(
   return danceStyleLabels.filter((style) => styles.has(style))
 }
 
+export interface TrackDanceStyleChange {
+  id: number
+  before: DanceStyle[]
+}
+
+export const trackDanceStyles = (tags: readonly string[]) =>
+  albumDanceStyles([{ tags }])
+
+export function replaceTrackDanceStyle(
+  track: { title: string; tags: readonly string[] },
+  style: DanceStyle,
+  before: readonly DanceStyle[],
+): string[] | null {
+  const current = trackDanceStyles(track.tags)
+  if (
+    current.length !== before.length ||
+    current.some((value, index) => value !== before[index])
+  )
+    throw new Error(
+      `「${track.title}」の種目が変わりました。画面を開き直して確認してください。`,
+    )
+  if (current.length === 1 && current[0] === style) return null
+  const tags = [...track.tags.filter((tag) => !danceStyle(tag)), style]
+  if (tags.length > MAX_TAGS)
+    throw new Error(`「${track.title}」のタグは${MAX_TAGS}個まで登録できます。`)
+  return tags
+}
+
 export type AlbumTrackFilter = { query: string } & (
   { style: DanceStyle } | { styles: DanceStyle[] }
 )

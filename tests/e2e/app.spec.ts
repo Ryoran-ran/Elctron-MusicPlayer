@@ -142,7 +142,15 @@ test('album overflow round trips a CSV and previews changes before updating', as
     }, file)
     await overflow.click()
     await page.getByRole('menuitem', { name: '曲情報をCSVで書き出す' }).click()
-    await expect(page.getByText('曲情報をCSVで書き出しました。')).toBeVisible()
+    const notifications = page.getByRole('region', {
+      name: '通知',
+      exact: true,
+    })
+    await expect(notifications.getByRole('status')).toHaveText(
+      '曲情報をCSVで書き出しました。',
+    )
+    await notifications.getByRole('button', { name: /通知を閉じる/ }).click()
+    await expect(notifications.getByRole('status')).toHaveCount(0)
     const csv = await readFile(file, 'utf8')
     const changed = csv
       .replace(
@@ -3662,9 +3670,9 @@ test('audio import reports byte and file progress, cancels atomically during cop
       'aria-busy',
       'false',
     )
-    await expect(page.locator('.import-summary')).toContainText(
-      '取り込みを中止しました',
-    )
+    await expect(
+      page.getByRole('region', { name: '通知', exact: true }),
+    ).toContainText('取り込みを中止しました')
     await expect(page.getByRole('alert')).toHaveCount(0)
     expect(
       (await page.evaluate(() => window.libraryApi.initialize())).library,
@@ -3687,9 +3695,9 @@ test('audio import reports byte and file progress, cancels atomically during cop
     ).toBe(false)
     // Retrying the same source succeeds with no skipped or half-imported files.
     await chooseImport(app, page, [extra])
-    await expect(page.locator('.import-summary')).toContainText(
-      '2曲をアプリに保存しました。0曲',
-    )
+    await expect(
+      page.getByRole('region', { name: '通知', exact: true }),
+    ).toContainText('2曲をアプリに保存しました。0曲')
     let snapshot = (await page.evaluate(() => window.libraryApi.initialize()))
       .library!
     expect(snapshot.albums.flatMap((item) => item.tracks)).toHaveLength(8)
@@ -3735,9 +3743,9 @@ test('audio import reports byte and file progress, cancels atomically during cop
       'aria-busy',
       'false',
     )
-    await expect(page.locator('.import-summary')).toContainText(
-      '1曲をアプリに保存しました。0曲',
-    )
+    await expect(
+      page.getByRole('region', { name: '通知', exact: true }),
+    ).toContainText('1曲をアプリに保存しました。0曲')
     snapshot = (await page.evaluate(() => window.libraryApi.initialize()))
       .library!
     expect(
@@ -4022,12 +4030,12 @@ test('audio import, automatic cover, image import/drop, validation, duplicate im
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
     await chooseImport(app, page, [root])
-    await expect(page.locator('.import-summary')).toContainText(
-      '0曲をアプリに保存',
-    )
-    await expect(page.locator('.import-summary')).toContainText(
-      '6曲は取り込み済み',
-    )
+    await expect(
+      page.getByRole('region', { name: '通知', exact: true }),
+    ).toContainText('0曲をアプリに保存')
+    await expect(
+      page.getByRole('region', { name: '通知', exact: true }),
+    ).toContainText('6曲は取り込み済み')
     await expect(
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
@@ -4209,6 +4217,18 @@ test('development renderer loads with CSP and validated IPC and can resume after
     await expect(
       footer.getByRole('button', { name: '一時停止', exact: true }),
     ).not.toBeFocused()
+    await clickTrackMenuItem(
+      page,
+      '01 Original tone',
+      '01 Original toneの情報を編集',
+    )
+    const editor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await editor.getByRole('textbox', { name: 'メモ' }).fill('更新後に編集')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(
+      page.getByRole('region', { name: '通知' }).getByRole('status'),
+    ).toHaveText('曲の情報を保存しました。')
   } finally {
     await app.close()
     await server.close()
@@ -4673,9 +4693,9 @@ test('track management edits, adds, restores and permanently deletes managed aud
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
     await page.getByRole('button', { name: '曲を追加', exact: true }).click()
-    await expect(page.locator('.import-summary')).toContainText(
-      '1曲は取り込み済み',
-    )
+    await expect(
+      page.getByRole('region', { name: '通知', exact: true }),
+    ).toContainText('1曲は取り込み済み')
     await expect(page.locator('.track-table tbody tr')).toHaveCount(3)
     await clickTrackMenuItem(page, '練習用ワルツ', '練習用ワルツを削除')
     let confirmation = page.getByRole('dialog', {
@@ -4788,6 +4808,117 @@ test('track management edits, adds, restores and permanently deletes managed aud
     await expect(readFile(copy)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(original)).toEqual(originalBytes)
     expect(await readFile(additional)).toEqual(additionalBytes)
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('album batch editor registers a dance style for a selected range', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-style-batch-e2e-'))
+  const source = path.join(workspace, 'source')
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  const album = path.join(source, '01 Waltz Practice')
+  const audio = await readFile(path.join(album, '01 Original tone.wav'))
+  for (let number = 3; number <= 14; number++) {
+    const copy = Buffer.from(audio)
+    copy[100] = number
+    const name = `${String(number).padStart(2, '0')} Practice`
+    await writeFile(path.join(album, `${name}.wav`), copy)
+  }
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${path.join(workspace, 'profile')}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await chooseImport(app, page, [album])
+    const loadTracks = () =>
+      page.evaluate(
+        async () =>
+          (await window.libraryApi.initialize()).library!.albums[0].tracks,
+      )
+    const [first, second, third, fourth, , sixth] = await loadTracks()
+    await page.evaluate(
+      (track) =>
+        window.libraryApi.updateTrack(track.id, {
+          title: track.title,
+          artist: track.artist,
+          trackNumber: track.trackNumber,
+          memo: '編集メモ',
+          bpm: 104.3,
+          tags: ['Tango', 'デモ'],
+        }),
+      second,
+    )
+    await page.reload()
+    await page
+      .getByRole('button', { name: '01 Waltz Practice', exact: true })
+      .click()
+    const start = page.getByRole('button', {
+      name: 'まとめて編集',
+      exact: true,
+    })
+    await start.click()
+    const dialog = page.getByRole('dialog', {
+      name: 'まとめて編集',
+      exact: true,
+    })
+    const checkbox = (title: string) =>
+      dialog.getByRole('checkbox', { name: `${title}を選択`, exact: true })
+    await expect(checkbox(sixth.title)).toBeInViewport()
+    const selectRangeAndStyle = async () => {
+      await expect(dialog.getByRole('status')).toHaveText('0曲を選択中')
+      const next = dialog.getByRole('button', {
+        name: '種目を選ぶ',
+        exact: true,
+      })
+      await expect(next).toBeDisabled()
+      await checkbox(first.title).click()
+      await checkbox(third.title).click({ modifiers: ['Shift'] })
+      await expect(checkbox(second.title)).toBeChecked()
+      await expect(checkbox(fourth.title)).not.toBeChecked()
+      await expect(dialog.getByRole('status')).toHaveText('3曲を選択中')
+      await next.click()
+      await dialog.getByRole('button', { name: 'ワルツ', exact: true }).click()
+    }
+    await selectRangeAndStyle()
+    await expect(
+      dialog.getByRole('region', { name: '登録内容' }),
+    ).toContainText('タンゴ → ワルツ')
+    await dialog.getByRole('button', { name: '曲に戻る', exact: true }).click()
+    await expect(checkbox(second.title)).toBeChecked()
+    await expect(checkbox(fourth.title)).not.toBeChecked()
+    await dialog
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    expect((await loadTracks())[1].tags).toContain('Tango')
+    await start.click()
+    await selectRangeAndStyle()
+    await dialog
+      .getByRole('button', { name: '種目を上書きして保存', exact: true })
+      .click()
+    await expect(dialog).not.toBeVisible()
+    const notifications = page.getByRole('region', {
+      name: '通知',
+      exact: true,
+    })
+    const toast = notifications.getByRole('status')
+    await expect(toast).toHaveText('3曲に「ワルツ」を登録しました。')
+    const footer = page.getByRole('contentinfo', { name: '音楽プレーヤー' })
+    const bar = (await footer.boundingBox())!
+    const popup = (await notifications.boundingBox())!
+    expect(bar.x + bar.width - (popup.x + popup.width)).toBeCloseTo(12, 0)
+    expect(bar.y - (popup.y + popup.height)).toBeCloseTo(12, 0)
+    const saved = await loadTracks()
+    expect(saved[0].tags).toEqual(['ワルツ'])
+    expect(saved[1].tags).toEqual(expect.arrayContaining(['ワルツ', 'デモ']))
+    expect(saved[1].tags).not.toContain('Tango')
+    expect(saved[1]).toMatchObject({ memo: '編集メモ', bpm: 104.3 })
+    expect(saved[2].tags).toEqual(['ワルツ'])
+    expect(saved[3].tags).toEqual([])
+    await expect(toast).toHaveCount(0, { timeout: 5500 })
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })

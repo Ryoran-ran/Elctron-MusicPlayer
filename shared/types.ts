@@ -6,6 +6,7 @@ import type { Playlist, PlaylistDetails, PlaylistQueueMode } from './playlists'
 import type { AudioImportDraft, ImportProgress } from './import'
 import type { BackupInfo, BackupProgress, RestoreResult } from './backup'
 import type { AlbumCsvPreview } from './album-track-csv'
+import type { DanceStyle, TrackDanceStyleChange } from './tags'
 import type { AlbumGroup, AlbumGroupDetails } from './groups'
 import type { HistoryInput, HistoryFilter, HistoryPage } from './history'
 import type {
@@ -141,6 +142,12 @@ export interface LibraryApi {
   updateAlbum(albumId: number, details: AlbumDetails): Promise<LibrarySnapshot>
   addTracks(albumId: number): Promise<LibrarySnapshot | null>
   updateTrack(trackId: number, details: TrackDetails): Promise<LibrarySnapshot>
+  setAlbumDanceStyle(change: {
+    token: string
+    albumId: number
+    style: DanceStyle
+    tracks: TrackDanceStyleChange[]
+  }): Promise<LibrarySnapshot>
   exportAlbumTrackCsv(albumId: number): Promise<boolean>
   previewAlbumTrackCsv(albumId: number, csv: string): Promise<AlbumCsvPreview>
   applyAlbumTrackCsv(

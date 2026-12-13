@@ -622,6 +622,12 @@ svg {
   background: #ffffffb0;
   flex-shrink: 0;
 }
+.toast-viewport .toast {
+  pointer-events: none;
+}
+.toast-viewport .toast:not(.toast-closing) button {
+  pointer-events: auto;
+}
 .breadcrumb {
   display: flex;
   gap: 13px;

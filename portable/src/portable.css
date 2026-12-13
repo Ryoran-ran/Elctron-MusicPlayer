@@ -306,10 +306,11 @@
   color: var(--accent);
 }
 .portable-drawer {
+  --portable-drawer-width: min(380px, 92vw);
   position: fixed;
   inset: 0 auto 0 0;
   margin: 0;
-  width: min(380px, 92vw);
+  width: var(--portable-drawer-width);
   max-width: none;
   height: 100%;
   max-height: none;
@@ -437,10 +438,10 @@
   margin-top: 4px;
 }
 .portable-drawer .toast-viewport {
-  left: 12px;
-  right: auto;
-  width: min(356px, calc(92vw - 24px));
-  transform: none;
+  right: calc(100vw - var(--portable-drawer-width) + var(--toast-right));
+  width: calc(
+    var(--portable-drawer-width) - var(--toast-left) - var(--toast-right)
+  );
 }
 button.portable-update-button {
   color: var(--accent);
@@ -583,6 +584,9 @@ button.portable-update-button {
   --portable-footer-space: var(--remote-player-height, 0px);
   padding-bottom: calc(var(--portable-footer-space) + 16px);
   scroll-padding-bottom: calc(var(--portable-footer-space) + 16px);
+}
+.portable-shell > .toast-viewport {
+  --toast-footer-height: var(--portable-footer-space);
 }
 .portable-shell:not(.portable-desktop) {
   padding-left: max(14px, env(safe-area-inset-left, 0px));

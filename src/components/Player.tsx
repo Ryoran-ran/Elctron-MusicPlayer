@@ -17,7 +17,7 @@ import type { PlayerState } from '../features/player/usePlayer'
 import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import { Cover } from './Cover'
 import { SPEED_STEP } from '../../shared/playback'
-import { useId, useState } from 'react'
+import { useId, useState, type RefObject } from 'react'
 import {
   playerInfoButtonProps,
   preventPlaybackButtonFocus,
@@ -38,11 +38,13 @@ export function Player({
   onOpenAlbum,
   tagPriority,
   onOpenPlaybackSettings,
+  footerRef,
 }: {
   player: PlayerState
   onOpenAlbum: () => void
   tagPriority: boolean
   onOpenPlaybackSettings: () => void
+  footerRef: RefObject<HTMLElement | null>
 }) {
   const [speedDraft, setSpeedDraft] = useState<string | null>(null)
   const [detailsOpen, setDetailsOpen] = usePlayerDetails(
@@ -174,7 +176,7 @@ export function Player({
   )
   return (
     <>
-      <footer className="player" aria-label="音楽プレーヤー">
+      <footer ref={footerRef} className="player" aria-label="音楽プレーヤー">
         <button
           type="button"
           className="now-playing"

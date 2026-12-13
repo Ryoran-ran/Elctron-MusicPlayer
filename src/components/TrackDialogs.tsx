@@ -19,20 +19,24 @@ export function TrackDialog({
   onClose,
   children,
   fixedFooter = false,
+  focusHeading = false,
 }: {
   title: string
   busy: boolean
   onClose: () => void
   children: ReactNode
   fixedFooter?: boolean
+  focusHeading?: boolean
 }) {
   const reference = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const titleId = useId()
   useEffect(() => {
     const dialog = reference.current
     dialog?.showModal()
+    if (focusHeading) heading.current?.focus({ preventScroll: true })
     return () => dialog?.close()
-  }, [])
+  }, [focusHeading])
   return (
     <dialog
       ref={reference}
@@ -44,7 +48,9 @@ export function TrackDialog({
       }}
     >
       <div className="editor-heading">
-        <h2 id={titleId}>{title}</h2>
+        <h2 id={titleId} ref={heading} tabIndex={focusHeading ? -1 : undefined}>
+          {title}
+        </h2>
         <button
           type="button"
           className="icon-button"

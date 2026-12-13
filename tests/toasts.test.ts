@@ -79,3 +79,28 @@ test('manual toast dismissal and disposal cancel pending expiry and fade timers'
   assert.equal(updates, before)
   assert.equal(store.snapshot().length, 0)
 })
+
+test('effect cleanup and reactivation retain the viewport subscription', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const store = new ToastStore(1)
+  const seen: string[][] = []
+  store.subscribe(() =>
+    seen.push(store.snapshot().map(({ message }) => message)),
+  )
+
+  const deactivate = store.activate()
+  store.push('success', 'saved')
+  deactivate()
+  store.push('success', 'late completion')
+  context.mock.timers.tick(1000)
+
+  const cleanup = store.activate()
+  store.push('success', 'saved')
+  assert.deepEqual(seen, [['saved'], [], ['saved']])
+  context.mock.timers.tick(2500)
+  assert.equal(store.snapshot()[0].closing, false)
+  context.mock.timers.tick(500)
+  context.mock.timers.tick(TOAST_EXIT_DURATION)
+  assert.deepEqual(store.snapshot(), [])
+  cleanup()
+})

@@ -3020,7 +3020,32 @@ test('portable drawer keeps the library compact, supports backdrop and keyboard 
     await expect(page.locator('.toast-success')).toContainText(
       '1曲を端末に取り込みました',
     )
+    const notifications = page.getByRole('region', {
+      name: '通知',
+      exact: true,
+    })
+    const inImporter = (await notifications.boundingBox())!
+    expect(430 - (inImporter.x + inImporter.width)).toBeCloseTo(12, 0)
+    expect(932 - (inImporter.y + inImporter.height)).toBeCloseTo(12, 0)
     await closeMenu(page)
+    const playbackBar = page.getByRole('contentinfo', { name: '再生操作' })
+    for (const viewport of [
+      { width: 320, height: 568 },
+      { width: 1180, height: 820 },
+    ]) {
+      await page.setViewportSize(viewport)
+      await expect(page.locator('.toast-success')).toBeVisible()
+      await expect
+        .poll(async () => {
+          const popup = (await notifications.boundingBox())!
+          const bar = (await playbackBar.boundingBox())!
+          return Math.round(bar.y - (popup.y + popup.height))
+        })
+        .toBe(12)
+      const popup = (await notifications.boundingBox())!
+      expect(viewport.width - (popup.x + popup.width)).toBeCloseTo(12, 0)
+      expect(popup.x).toBeGreaterThanOrEqual(12)
+    }
     const libraryTop = await page
       .locator('.remote-library')
       .evaluate((element) => element.getBoundingClientRect().top)
@@ -7980,6 +8005,114 @@ test('choosing a QR photo stops capture and cancelling or closing discards late 
       connection,
     )
     expect(page.url()).toBe(PORTABLE)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Portable opens the album batch editor directly and saves the selected imported tracks', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-style-batch-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await importAudioFiles(
+      page,
+      ['First', 'Second', 'Third'].map((name, index) => {
+        const buffer = silence()
+        buffer[100] = index
+        return { name: `${name}.wav`, mimeType: 'audio/wav', buffer }
+      }),
+    )
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: '端末から取り込み 3曲', exact: true })
+      .click()
+    const edit = async (title: string) => {
+      await (
+        await trackMenu(page, title)
+      )
+        .getByRole('button', { name: '曲の情報を編集', exact: true })
+        .click()
+      return page.getByRole('dialog', { name: '曲の情報を編集', exact: true })
+    }
+    const editor = await edit('First')
+    await editor.getByRole('button', { name: 'タンゴ', exact: true }).click()
+    await editor.getByLabel('その他のタグ', { exact: true }).fill('デモ')
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(editor).not.toBeVisible()
+
+    const batch = page.getByRole('button', { name: 'まとめて編集', exact: true })
+    for (const viewport of [
+      { width: 1180, height: 820 },
+      { width: 320, height: 568 },
+    ]) {
+      await page.setViewportSize(viewport)
+      await expect(batch).toBeVisible()
+    }
+    await batch.click()
+    const dialog = page.getByRole('dialog', {
+      name: 'まとめて編集',
+      exact: true,
+    })
+    await expect(dialog.getByRole('status')).toHaveText('0曲を選択中')
+    const next = dialog.getByRole('button', { name: '種目を選ぶ', exact: true })
+    await expect(next).toBeDisabled()
+    await expect(
+      dialog.getByRole('button', { name: 'チャチャチャ', exact: true }),
+    ).toHaveCount(0)
+    await dialog
+      .getByRole('checkbox', { name: 'Firstを選択', exact: true })
+      .check()
+    const search = dialog.getByRole('searchbox', { name: '曲名で絞り込む' })
+    await search.fill('ＴＨＩＲＤ')
+    await expect(dialog.getByRole('checkbox')).toHaveCount(1)
+    await dialog.getByRole('button', { name: '表示中をすべて選択' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('2曲を選択中')
+    await next.click()
+    await dialog.getByRole('button', { name: '曲に戻る', exact: true }).click()
+    await expect(search).toHaveValue('ＴＨＩＲＤ')
+    await expect(dialog.getByRole('status')).toHaveText('2曲を選択中')
+    await expect(
+      dialog.getByRole('checkbox', { name: 'Thirdを選択', exact: true }),
+    ).toBeChecked()
+    await next.click()
+    await dialog
+      .getByRole('button', { name: 'チャチャチャ', exact: true })
+      .click()
+    await expect(
+      dialog.getByRole('region', { name: '登録内容' }),
+    ).toContainText('タンゴ → チャチャチャ')
+    await dialog
+      .getByRole('button', { name: '種目を上書きして保存', exact: true })
+      .click()
+    await expect(dialog).not.toBeVisible()
+
+    const saved = await edit('First')
+    await expect(
+      saved.getByRole('button', { name: 'チャチャチャ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    await expect(
+      saved.getByRole('button', { name: 'タンゴ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'false')
+    await expect(saved.getByLabel('その他のタグ', { exact: true })).toHaveValue(
+      'デモ',
+    )
+    await saved.getByRole('button', { name: 'キャンセル', exact: true }).click()
+    const skipped = await edit('Second')
+    await expect(
+      skipped.getByRole('button', { name: 'チャチャチャ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'false')
+    await skipped
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    const third = await edit('Third')
+    await expect(
+      third.getByRole('button', { name: 'チャチャチャ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
   } finally {
     await app.close()
     await stopServer(host)

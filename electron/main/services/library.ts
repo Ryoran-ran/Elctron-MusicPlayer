@@ -34,6 +34,7 @@ import {
   type BackupManifest,
 } from './backup'
 import {
+  albumDanceStyleSchema,
   albumDetailsSchema,
   idSchema,
   trackDetailsSchema,
@@ -44,6 +45,7 @@ import {
   importAlbumNamesSchema,
   groupDetailsSchema,
 } from '../../../shared/validation'
+import { replaceTrackDanceStyle } from '../../../shared/tags'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
 import type { QueueEntry } from '../../../shared/queue'
@@ -340,6 +342,34 @@ export class LibraryService {
         idSchema.parse(id),
         trackDetailsSchema.parse(details),
       )
+      return this.snapshot()
+    })
+  }
+
+  setAlbumDanceStyle(input: unknown): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      const { albumId, token, tracks, style } =
+        albumDanceStyleSchema.parse(input)
+      if (token !== this.token)
+        throw new Error(
+          'ライブラリが切り替わりました。画面を開き直してください。',
+        )
+      const repository = this.requireRepository()
+      const album = repository.list().find((item) => item.id === albumId)
+      if (!album) throw new Error('アルバムが見つかりません。')
+      const byId = new Map(album.tracks.map((track) => [track.id, track]))
+      const updates = tracks.flatMap(({ id, before }) => {
+        const track = byId.get(id)
+        if (!track || track.missing)
+          throw new Error(
+            '選んだ曲が見つかりません。画面を開き直してください。',
+          )
+        const tags = replaceTrackDanceStyle(track, style, before)
+        if (!tags) return []
+        const { title, artist, trackNumber, memo } = track
+        return [{ id, details: { title, artist, trackNumber, memo, tags } }]
+      })
+      repository.updateTracks(updates)
       return this.snapshot()
     })
   }

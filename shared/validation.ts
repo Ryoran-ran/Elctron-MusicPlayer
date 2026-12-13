@@ -7,7 +7,13 @@ import {
   MAX_FADE_OUT_AFTER,
   DEFAULT_FADE_OUT_AFTER,
 } from './playback'
-import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTag, uniqueTags } from './tags'
+import {
+  danceStyleLabels,
+  MAX_TAG_LENGTH,
+  MAX_TAGS,
+  normalizeTag,
+  uniqueTags,
+} from './tags'
 import { MAX_QUEUE_LENGTH } from './queue'
 import { normalizePlaylistName } from './playlists'
 import { MAX_GROUP_ALBUMS, normalizeGroupName } from './groups'
@@ -32,6 +38,22 @@ export const tagsSchema = z
   .transform(uniqueTags)
 
 export const idSchema = z.number().int().positive().safe()
+
+const danceStyleSchema = z.enum(danceStyleLabels)
+export const albumDanceStyleSchema = z.strictObject({
+  token: z.uuid(),
+  albumId: idSchema,
+  style: danceStyleSchema,
+  tracks: z
+    .array(
+      z.strictObject({
+        id: idSchema,
+        before: z.array(danceStyleSchema).max(danceStyleLabels.length),
+      }),
+    )
+    .min(1),
+})
+
 export const groupDetailsSchema = z
   .object({
     name: z

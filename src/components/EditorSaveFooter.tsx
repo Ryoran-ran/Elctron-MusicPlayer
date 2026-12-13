@@ -6,12 +6,14 @@ export function EditorSaveFooter({
   saving,
   saveDisabled,
   saveLabel = '保存する',
+  cancelLabel = 'キャンセル',
   onCancel,
 }: {
   error: string | null
   saving: boolean
   saveDisabled: boolean
   saveLabel?: string
+  cancelLabel?: string
   onCancel: () => void
 }) {
   return (
@@ -28,7 +30,7 @@ export function EditorSaveFooter({
           disabled={saving}
           onClick={onCancel}
         >
-          キャンセル
+          {cancelLabel}
         </button>
         <button
           type="submit"

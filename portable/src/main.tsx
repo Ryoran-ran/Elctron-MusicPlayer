@@ -10,6 +10,7 @@ import { version } from '../package.json'
 import {
   RemoteApp,
   type PlayerDetailsSide,
+  type RemoteAlbumDetailActions,
   type RemoteHeaderContext,
 } from '../../src/remote/RemoteApp'
 import { RemoteProvider } from './providers/remote'
@@ -73,7 +74,6 @@ import {
   type LibraryEditor,
 } from './PortableLibraryEditors'
 import type { RemoteLibraryAction } from '../../src/remote/useRemoteActionMenu'
-import type { RemoteAlbumMenu } from '../../src/remote/RemoteAlbumActions'
 import { PortableQRScanner } from './PortableQRScanner'
 import { PortableQRPhoto } from './PortableQRPhoto'
 import { PortableDiagnostics } from './PortableDiagnostics'
@@ -339,14 +339,21 @@ function App() {
       setBusy(false)
     }
   }
-  function albumActions(albumId: number): RemoteAlbumMenu | undefined {
+  function albumActions(albumId: number): RemoteAlbumDetailActions | undefined {
     const selected = client.deviceAlbum(albumId)
     if (!selected) return
     const disabled = busy || !!download
     const open =
       (
         kind:
-          'album' | 'cover' | 'adjust' | 'add' | 'reorder' | 'deleted' | 'csv',
+          | 'album'
+          | 'cover'
+          | 'adjust'
+          | 'add'
+          | 'reorder'
+          | 'deleted'
+          | 'csv'
+          | 'dance-style',
       ) =>
       () =>
         setLibraryEditor({ kind, albumId })
@@ -432,7 +439,13 @@ function App() {
         danger: true,
       },
     ]
-    return { primary, other }
+    return {
+      menu: { primary, other },
+      editTracks: {
+        disabled: disabled || !selected.album.tracks.length,
+        onSelect: open('dance-style'),
+      },
+    }
   }
   function trackActions(
     albumId: number,
@@ -1210,6 +1223,7 @@ function App() {
       <RemoteApp
         client={client}
         toolbar={toolbar}
+        notifications={!menuOpen && !page && <ToastViewport store={toasts} />}
         playbackNotice={
           mode === 'local' &&
           outputRecovery && (
@@ -1868,7 +1882,6 @@ function App() {
           }}
         />
       )}
-      {!menuOpen && !page && <ToastViewport store={toasts} />}
       {scannerOpen && page === 'connection' && (
         <PortableQRScanner
           onRead={readConnection}

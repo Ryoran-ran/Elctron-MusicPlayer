@@ -1,12 +1,41 @@
-import { useSyncExternalStore } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react'
 import { CheckCircle2, Info, TriangleAlert, CircleAlert, X } from 'lucide-react'
 import { ToastStore } from './toast-store'
 import './toast.css'
 
-export function ToastViewport({ store }: { store: ToastStore }) {
+export function ToastViewport({
+  store,
+  bottomBarRef,
+}: {
+  store: ToastStore
+  bottomBarRef?: RefObject<HTMLElement | null>
+}) {
   const messages = useSyncExternalStore(store.subscribe, store.snapshot)
+  const viewportRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    const bottomBar = bottomBarRef?.current
+    if (!viewport || !bottomBar) return
+    const update = () =>
+      viewport.style.setProperty(
+        '--toast-footer-height',
+        `${bottomBar.getBoundingClientRect().height}px`,
+      )
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(bottomBar, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      viewport.style.removeProperty('--toast-footer-height')
+    }
+  }, [bottomBarRef])
   return (
-    <section className="toast-viewport" aria-label="通知">
+    <section ref={viewportRef} className="toast-viewport" aria-label="通知">
       {messages.map((item) => {
         const Icon =
           item.kind === 'success'
