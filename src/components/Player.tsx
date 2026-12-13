@@ -11,12 +11,14 @@ import {
   Settings2,
   SkipForward,
   PanelRight,
+  ChevronRight,
   X,
 } from 'lucide-react'
 import type { PlayerState } from '../features/player/usePlayer'
 import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import { Cover } from './Cover'
 import { SPEED_STEP } from '../../shared/playback'
+import { otherTrackTags, trackTagHeading } from '../../shared/tags'
 import { useId, useState, type RefObject } from 'react'
 import {
   playerInfoButtonProps,
@@ -26,6 +28,7 @@ import { PlaybackNext } from './PlaybackNext'
 import { PlaybackModeSelect } from './PlaybackModeSelect'
 import { TagList } from './Tags'
 import { TrackBpm } from './TrackBpm'
+import { TrackTagPreview } from './TrackOtherTags'
 
 export function formatTime(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds)) return '—'
@@ -55,6 +58,11 @@ export function Player({
   const { selection, playing, position, duration, speed, volume, muted } =
     player
   const title = selection?.track.title ?? '曲を選択してください'
+  const showTagTitle = tagPriority && !!selection
+  const tagHeading = trackTagHeading(selection?.track.tags ?? [], tagPriority)
+  const otherTags =
+    tagHeading && selection ? otherTrackTags(selection.track.tags) : []
+  const trackLabelId = `${detailsId}-track-label`
   const playbackModeLabels = {
     single: '1曲で停止',
     continuous: '連続再生',
@@ -181,15 +189,25 @@ export function Player({
           type="button"
           className="now-playing"
           aria-label="再生中のアルバムを開く"
+          aria-describedby={showTagTitle ? trackLabelId : undefined}
           title={selection ? `${selection.album.title}を開く` : undefined}
           disabled={!selection}
           onMouseDown={preventPlaybackButtonFocus}
           onClick={onOpenAlbum}
         >
           <Cover album={selection?.album ?? null} token={selection?.token} />
-          <span>
-            <strong>{title}</strong>
-            {status && <span className="eyebrow">{status}</span>}
+          <span id={showTagTitle ? trackLabelId : undefined}>
+            <strong title={showTagTitle ? tagHeading || title : undefined}>
+              {tagHeading || title}
+            </strong>
+            {tagHeading && (
+              <small className="now-playing-original-title" title={title}>
+                {title}
+              </small>
+            )}
+            {!showTagTitle && status && (
+              <span className="eyebrow">{status}</span>
+            )}
           </span>
         </button>
         <div className={`playback ${player.waiting ? 'is-waiting' : ''}`}>
@@ -294,18 +312,43 @@ export function Player({
                 token={selection?.token}
               />
               <span className="eyebrow">{status || '停止・一時停止中'}</span>
-              <h3 title={selection?.track.title}>{title}</h3>
+              <h3
+                className={tagHeading ? 'player-info-tag-heading' : undefined}
+                title={tagHeading || selection?.track.title}
+              >
+                {tagHeading || title}
+              </h3>
+              {tagHeading && (
+                <span className="player-info-original-title" title={title}>
+                  {title}
+                </span>
+              )}
               {selection ? (
                 <>
-                  <button
-                    className="player-info-album"
-                    onClick={onOpenAlbum}
-                    aria-label="再生中のアルバムを開く"
-                    title={selection.album.title}
-                  >
-                    {selection.album.title}
-                  </button>
-                  <TagList tags={selection.track.tags} />
+                  <div className="player-info-track-meta">
+                    <button
+                      className="player-info-album"
+                      onClick={onOpenAlbum}
+                      aria-label="再生中のアルバムを開く"
+                      title={selection.album.title}
+                    >
+                      <span>{selection.album.title}</span>
+                      <ChevronRight size={14} aria-hidden="true" />
+                    </button>
+                    {tagHeading ? (
+                      otherTags.length > 0 && (
+                        <div
+                          className="player-info-other-tags"
+                          role="group"
+                          aria-label={`タグ ${otherTags.join('、')}`}
+                        >
+                          <TrackTagPreview tags={otherTags} />
+                        </div>
+                      )
+                    ) : (
+                      <TagList tags={selection.track.tags} />
+                    )}
+                  </div>
                   {tagPriority && <TrackBpm value={selection.track.bpm} />}
                   <PlaybackNext
                     next={

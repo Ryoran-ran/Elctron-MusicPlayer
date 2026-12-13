@@ -2650,7 +2650,35 @@ test('album and track tags edit, filter across albums, preserve playback and per
       await expect(toggle).toBeChecked({ checked: enabled })
       await settings.getByRole('button', { name: '設定を閉じる' }).click()
     }
+    const info = await openNativePlayerInfo(page)
+    const footerTrack = page
+      .getByRole('contentinfo', { name: '音楽プレーヤー' })
+      .getByRole('button', { name: '再生中のアルバムを開く', exact: true })
+    await expect(
+      info.getByRole('heading', { name: '01 Original tone' }),
+    ).toBeVisible()
+    await expect(footerTrack.locator('strong')).toHaveText('01 Original tone')
     await setTagPriority(true)
+    await expect(
+      info.getByRole('heading', { name: 'ワルツ', exact: true }),
+    ).toBeVisible()
+    await expect(info.locator('.player-info-original-title')).toHaveText(
+      '01 Original tone',
+    )
+    await expect(info.locator('.player-info-original-title')).toHaveCSS(
+      'text-overflow',
+      'ellipsis',
+    )
+    const playerTags = info.getByRole('group', { name: /^タグ / })
+    await expect(playerTags).toBeVisible()
+    for (const tag of ['練習', '本番', 'お気に入り'])
+      await expect(playerTags).toHaveAttribute('aria-label', new RegExp(tag))
+    await expect(info.locator('.tag-chip')).toHaveCount(0)
+    await expect(info.locator('.track-bpm')).toHaveText('92.5 BPM')
+    await expect(footerTrack.locator('strong')).toHaveText('ワルツ')
+    await expect(footerTrack.locator('small')).toHaveText('01 Original tone')
+    expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
+    await info.getByRole('button', { name: '再生詳細を閉じる' }).click()
     const tagged = page.locator('.track-table tbody tr').first()
     const untagged = page.locator('.track-table tbody tr').nth(1)
     await expect(tagged.locator('.track-title strong')).toHaveText('ワルツ')
@@ -2701,6 +2729,8 @@ test('album and track tags edit, filter across albums, preserve playback and per
     )
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
     await setTagPriority(false)
+    await expect(footerTrack.locator('strong')).toHaveText('01 Original tone')
+    await expect(footerTrack.locator('small')).toHaveCount(0)
     await expect(tagged.locator('.track-bpm')).toHaveCount(0)
     await expect(tagged.locator('.track-tag-summary')).toHaveCount(0)
     await page.getByRole('button', { name: '停止', exact: true }).click()
