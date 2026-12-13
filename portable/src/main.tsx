@@ -1068,8 +1068,8 @@ function App() {
           aria-label={
             desktop
               ? sidebarOpen
-                ? 'サイドバーを閉じる'
-                : 'サイドバーを開く'
+                ? 'サイドバーを折りたたむ'
+                : 'サイドバーを広げる'
               : 'メニューを開く'
           }
           aria-expanded={desktop ? sidebarOpen : menuOpen}
@@ -1249,7 +1249,7 @@ function App() {
         header={header}
         desktopLayout={desktop}
         compactPlayer={!desktop}
-        sidebarLayout={sidebarOpen ? 'full' : fullWidth ? 'hidden' : 'compact'}
+        sidebarLayout={sidebarOpen ? 'full' : 'compact'}
         playerDetailsSide={playerDetailsSide}
         onPlayerDetailsSideChange={(side) => {
           void setSetting('playerDetailsSide', side)
@@ -1272,7 +1272,6 @@ function App() {
                   className="portable-sidebar"
                   id="portable-sidebar"
                   aria-label="ライブラリのサイドバー"
-                  hidden={fullWidth && !sidebarOpen}
                 >
                   <div className="portable-sidebar-brand">
                     <AppIcon size={42} />

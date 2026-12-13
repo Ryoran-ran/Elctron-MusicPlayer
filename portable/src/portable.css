@@ -641,7 +641,6 @@ button.portable-update-button {
   font-size: 14px;
 }
 .remote-shell.portable-desktop.portable-player-open {
-  --portable-footer-space: 0px;
   padding-right: calc(var(--portable-gutter) + var(--portable-info-width));
 }
 .remote-shell.portable-desktop.portable-player-left {
@@ -653,9 +652,6 @@ button.portable-update-button {
 }
 .portable-player-open .portable-library-intro {
   flex-wrap: wrap;
-}
-.remote-shell.portable-desktop.portable-sidebar-hidden {
-  --portable-sidebar-width: 0px;
 }
 .remote-shell.portable-desktop.portable-sidebar-compact {
   --portable-sidebar-width: 64px;
@@ -996,6 +992,12 @@ button.portable-update-button {
   min-width: 0;
   padding: 0;
 }
+.portable-desktop .remote-mini-track:has(> .portable-info-toggle) {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
 .portable-desktop .remote-mini-track .remote-play-status {
   display: block;
   overflow: hidden;
@@ -1194,14 +1196,15 @@ button.portable-update-button {
 }
 .portable-desktop .portable-player-info {
   z-index: 24;
-  inset: 0 0 0 auto;
+  inset: 0 0 var(--portable-footer-space) auto;
   margin: 0;
   width: var(--portable-info-width);
   height: auto;
   border-left: 1px solid var(--line);
 }
 .portable-desktop.portable-player-left .portable-player-info {
-  inset: 0 auto 0 0;
+  right: auto;
+  left: 0;
   border-left: 0;
   border-right: 1px solid var(--line);
 }

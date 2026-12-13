@@ -171,7 +171,7 @@ export function RemoteApp({
   renderSidebar?: (navigation: ReactNode) => ReactNode
   desktopLayout?: boolean
   compactPlayer?: boolean
-  sidebarLayout?: 'full' | 'compact' | 'hidden'
+  sidebarLayout?: 'full' | 'compact'
   playerDetailsSide?: PlayerDetailsSide
   onPlayerDetailsSideChange?: (side: PlayerDetailsSide) => void
   libraryIntro?: ReactNode
@@ -252,6 +252,7 @@ export function RemoteApp({
   const compactPlayer = compactPlayerOverride ?? phone
   const dockedPlayer = sharedLibrary && desktopLayout
   const dockedPlayerOpen = dockedPlayer && playerExpanded
+  const infoToggleOnLeft = dockedPlayer && playerDetailsSide === 'left'
   const modalPlayerOpen = compactPlayer && !dockedPlayer && playerExpanded
   const previousPlayerLayout = useRef({ compactPlayer, dockedPlayer })
   const playerPanel = useRef<HTMLElement>(null)
@@ -336,7 +337,7 @@ export function RemoteApp({
       observer.disconnect()
       shell.style.removeProperty('--remote-player-height')
     }
-  }, [compactPlayer, dockedPlayerOpen, modalPlayerOpen, phase])
+  }, [compactPlayer, modalPlayerOpen, phase])
 
   function openOwnership(trigger: HTMLButtonElement) {
     if (local || phase !== 'connected' || !session) return
@@ -1192,11 +1193,12 @@ export function RemoteApp({
       <span>{time(player?.duration ?? 0)}</span>
     </div>
   )
-  const modeSelect = (
+  const modeSelect = (ariaLabel?: string) => (
     <PlaybackModeSelect
       className="remote-icon portable-footer-mode"
       mode={player?.mode ?? 'single'}
       labels={MODE_LABELS}
+      ariaLabel={ariaLabel}
       disabled={disabled}
       onChange={(value) => void command({ type: 'mode', value })}
     />
@@ -1206,7 +1208,7 @@ export function RemoteApp({
       {seekControl(label)}
       {dockedPlayer ? (
         <div className="portable-footer-options">
-          {modeSelect}
+          {modeSelect()}
           {settingsButton()}
         </div>
       ) : (
@@ -1305,7 +1307,7 @@ export function RemoteApp({
           {compactPlayer ? playerTimeline() : seekControl()}
           {dockedPlayer && (
             <div className="portable-footer-options">
-              {modeSelect}
+              {modeSelect('再生バーのモード')}
               {settingsButton('再生バーから再生設定を開く')}
             </div>
           )}
@@ -1342,6 +1344,25 @@ export function RemoteApp({
       </div>
       {!dockedPlayer && playbackAdjustments}
     </>
+  )
+  const InfoToggleIcon = infoToggleOnLeft ? PanelLeft : PanelRight
+  const infoToggle = dockedPlayer && (
+    <button
+      {...playerInfoButtonProps}
+      ref={playerDetailsTrigger}
+      type="button"
+      className="remote-icon portable-info-toggle"
+      aria-label={
+        playerExpanded ? '再生バーから再生詳細を閉じる' : '再生詳細を開く'
+      }
+      aria-haspopup="dialog"
+      aria-expanded={playerExpanded}
+      aria-controls={playerExpanded ? playerDetailsId : undefined}
+      title={playerExpanded ? '曲の情報を閉じる' : '曲の情報を表示'}
+      onClick={() => setPlayerExpanded(!playerExpanded)}
+    >
+      <InfoToggleIcon size={19} aria-hidden="true" />
+    </button>
   )
   const navigation = (
     <nav className="remote-tabs" aria-label="音楽一覧">
@@ -1961,7 +1982,6 @@ export function RemoteApp({
             </section>
             <footer
               ref={playerPanel}
-              hidden={dockedPlayerOpen}
               {...(compactPlayer ? miniPlayerSwipe : {})}
               className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${modalPlayerOpen ? 'remote-obscured' : ''}`}
               role="contentinfo"
@@ -2127,6 +2147,7 @@ export function RemoteApp({
               ) : (
                 <>
                   <div className="remote-mini-track">
+                    {infoToggleOnLeft && infoToggle}
                     {dockedPlayer ? (
                       <button
                         type="button"
@@ -2195,26 +2216,7 @@ export function RemoteApp({
                     )}
                   </div>
                   {playbackControls}
-                  {dockedPlayer && (
-                    <button
-                      {...playerInfoButtonProps}
-                      ref={playerDetailsTrigger}
-                      type="button"
-                      className="remote-icon portable-info-toggle"
-                      aria-label="再生詳細を開く"
-                      aria-haspopup="dialog"
-                      aria-expanded={playerExpanded}
-                      aria-controls={
-                        playerExpanded ? playerDetailsId : undefined
-                      }
-                      title={
-                        playerExpanded ? '曲の情報を閉じる' : '曲の情報を表示'
-                      }
-                      onClick={() => setPlayerExpanded(!playerExpanded)}
-                    >
-                      <PanelRight size={19} aria-hidden="true" />
-                    </button>
-                  )}
+                  {!infoToggleOnLeft && infoToggle}
                 </>
               )}
             </footer>
