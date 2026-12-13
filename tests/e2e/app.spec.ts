@@ -2715,6 +2715,21 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(tagged.locator('.time-column .track-bpm')).toHaveText(
       '30.8 MPM',
     )
+    const baselines = await tagged.locator('.time-column').evaluate((cell) => {
+      function measureBaseline(text: Element) {
+        const marker = document.createElement('span')
+        marker.style.display = 'inline-block'
+        text.append(marker)
+        const baseline = marker.getBoundingClientRect().bottom
+        marker.remove()
+        return baseline
+      }
+      return {
+        tempo: measureBaseline(cell.querySelector('.track-bpm > span')!),
+        duration: measureBaseline(cell),
+      }
+    })
+    expect(baselines.tempo).toBeCloseTo(baselines.duration, 0)
     await openNativePlayerInfo(page)
     await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)

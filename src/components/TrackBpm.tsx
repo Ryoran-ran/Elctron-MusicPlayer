@@ -11,6 +11,8 @@ export function TrackBpm({
   tags: readonly string[]
 }) {
   return value == null ? null : (
-    <span className="track-bpm">{formatTrackTempo(value, unit, tags)}</span>
+    <span className="track-bpm">
+      <span>{formatTrackTempo(value, unit, tags)}</span>
+    </span>
   )
 }
