@@ -99,6 +99,10 @@ const api: LibraryApi = {
   updateTrack: (id, details) => ipcRenderer.invoke('track:update', id, details),
   setAlbumDanceStyle: (change) =>
     ipcRenderer.invoke('album:set-dance-style', change),
+  fetchCdCatalog: (reference) =>
+    ipcRenderer.invoke('album:cd-catalog', reference),
+  fetchCdCatalogCover: (reference, source) =>
+    ipcRenderer.invoke('album:cd-catalog-cover', reference, source),
   exportAlbumTrackCsv: (id) => ipcRenderer.invoke('album:csv-export', id),
   previewAlbumTrackCsv: (id, csv) =>
     ipcRenderer.invoke('album:csv-preview', id, csv),
@@ -118,7 +122,8 @@ const api: LibraryApi = {
   deleteGroup: (id) => ipcRenderer.invoke('group:delete', id),
   queuePlaylist: (id, mode) => ipcRenderer.invoke('playlist:queue', id, mode),
   chooseCover: (id) => ipcRenderer.invoke('cover:choose', id),
-  importCover: (id, bytes) => ipcRenderer.invoke('cover:import', id, bytes),
+  importCover: (id, bytes, whenEmpty) =>
+    ipcRenderer.invoke('cover:import', id, bytes, whenEmpty),
   adjustCover: (id, adjustment, expectedCoverPath) =>
     ipcRenderer.invoke('cover:adjust', id, adjustment, expectedCoverPath),
   savePreferences: (values) =>

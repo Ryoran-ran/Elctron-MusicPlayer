@@ -10,6 +10,7 @@ import {
 } from 'electron'
 import { version } from '../../../package.json'
 import { UpdateService } from '../services/updates'
+import { fetchCdCatalog, fetchCdCatalogCover } from '../services/cd-catalog'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -469,6 +470,15 @@ export function registerIpc(
   handle('album:set-dance-style', (change) =>
     library.setAlbumDanceStyle(change),
   )
+  handle('album:cd-catalog', (reference) =>
+    fetchCdCatalog(z.string().max(512).parse(reference)),
+  )
+  handle('album:cd-catalog-cover', (reference, source) =>
+    fetchCdCatalogCover(
+      z.string().max(512).parse(reference),
+      z.string().max(512).parse(source),
+    ),
+  )
   const albumCsvInput = z.string().max(MAX_ALBUM_CSV_BYTES)
   handle('album:csv-export', async (input) => {
     const { title, csv } = library.exportAlbumTrackCsv(idSchema.parse(input))
@@ -565,11 +575,19 @@ export function registerIpc(
       throw new Error('画像は20MB以下にしてください。')
     return importImage(id, await readFile(file), token)
   })
-  handle('cover:import', (input, bytes) => {
+  handle('cover:import', async (input, bytes, whenEmpty) => {
     const id = idSchema.parse(input)
     if (!(bytes instanceof ArrayBuffer))
       throw new Error('無効な画像データです。')
-    return importImage(id, new Uint8Array(bytes), library.snapshot().token)
+    if (whenEmpty === undefined)
+      return importImage(id, new Uint8Array(bytes), library.snapshot().token)
+    const { token } = z.strictObject({ token: z.uuid() }).parse(whenEmpty)
+    return library.importCover(
+      id,
+      await prepareCover(new Uint8Array(bytes)),
+      token,
+      true,
+    )
   })
   handle('cover:adjust', (input, adjustment, expectedCoverPath) => {
     if (typeof expectedCoverPath !== 'string')

@@ -281,6 +281,18 @@ export class RemoteProvider implements MusicClient {
   async reconnect() {
     if (this.pair) await this.connect(this.pair)
   }
+  async fetchCdCatalog(reference: string): Promise<string> {
+    const result = await this.json<{ html: string }>(
+      `/api/portable/cd-catalog?${new URLSearchParams({ ref: reference })}`,
+    )
+    return result.html
+  }
+  async fetchCdCatalogCover(reference: string, cover: string): Promise<string> {
+    const result = await this.json<{ image: string }>(
+      `/api/portable/cd-catalog?${new URLSearchParams({ ref: reference, cover })}`,
+    )
+    return result.image
+  }
   private scheduleReconnect() {
     if (!this.enabled || this.retryTimer) return
     this.retryTimer = setTimeout(() => {

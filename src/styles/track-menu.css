@@ -1,0 +1,51 @@
+.track-overflow {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 238px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 9px;
+  background: #fff;
+  color: #766197;
+  box-shadow: 0 8px 28px #30283e25;
+}
+.track-overflow:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.track-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 5px;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.track-menu-item:hover:not(:disabled) {
+  background: #f0ebfa;
+}
+.track-menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: #f0ebfa;
+}
+.track-menu-item.danger {
+  color: #b45160;
+}
+.track-menu-item.danger:hover:not(:disabled) {
+  background: #fff0f0;
+}
+.track-menu-separator {
+  border-top: 1px solid var(--border, var(--line));
+  margin: 5px 0;
+}

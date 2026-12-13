@@ -1875,6 +1875,17 @@ function App() {
           busy={busy}
           showOtherTagSuggestions={showOtherTagSuggestions}
           run={saveLibrary}
+          fetchCdCatalog={
+            state.connected
+              ? (reference) => remote.fetchCdCatalog(reference)
+              : undefined
+          }
+          fetchCdCatalogCover={
+            state.connected
+              ? (reference, source) =>
+                  remote.fetchCdCatalogCover(reference, source)
+              : undefined
+          }
           onClose={() => setLibraryEditor(null)}
           onComplete={(notice) => {
             setLibraryEditor(null)

@@ -4869,6 +4869,19 @@ test('album batch editor registers a dance style for a selected range and review
     })
     const checkbox = (title: string) =>
       dialog.getByRole('checkbox', { name: `${title}を選択`, exact: true })
+    const tools = dialog.getByRole('button', { name: '種目・BPM', exact: true })
+    const openTool = async (name: string) => {
+      await tools.click()
+      await dialog.getByRole('menuitem', { name, exact: true }).click()
+    }
+    await expect(dialog.getByRole('menu')).toHaveCount(0)
+    await tools.press('ArrowDown')
+    await expect(
+      dialog.getByRole('menuitem', { name: '曲名から種目を推測' }),
+    ).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog.getByRole('menu')).toHaveCount(0)
+    await expect(tools).toBeFocused()
     await expect(checkbox(sixth.title)).toBeInViewport()
     const selectRangeAndStyle = async () => {
       await expect(dialog.getByRole('status')).toHaveText('0曲を選択中')
@@ -4923,12 +4936,22 @@ test('album batch editor registers a dance style for a selected range and review
     await expect(toast).toHaveCount(0, { timeout: 5500 })
 
     await start.click()
-    await dialog.getByRole('button', { name: '曲名から種目を推測' }).click()
+    await openTool('曲名から種目を推測')
     const candidate = (title: string) =>
       dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
     await expect(candidate(first.title)).toHaveCount(0)
     await expect(candidate('04_Jaaaa')).toHaveValue('')
     await expect(candidate('05_J')).toHaveValue('ジャイブ')
+    const missingStyle = candidate('04_Jaaaa')
+    const background = (element: Element) =>
+      getComputedStyle(element).backgroundColor
+    const unassignedColor = await missingStyle.evaluate(background)
+    const assignedColor = await candidate('05_J').evaluate(background)
+    expect(unassignedColor).not.toBe(assignedColor)
+    await missingStyle.selectOption('タンゴ')
+    await expect(missingStyle).toHaveCSS('background-color', assignedColor)
+    await missingStyle.selectOption('')
+    await expect(missingStyle).toHaveCSS('background-color', unassignedColor)
     await expect(candidate('06_VienneseWaltz-Libiamo')).toHaveValue(
       'ヴェニーズワルツ',
     )
@@ -4950,6 +4973,80 @@ test('album batch editor registers a dance style for a selected range and review
       ['タンゴ'],
       [],
     ])
+    await app.evaluate(({ nativeImage }) => {
+      const original = globalThis.fetch
+      const image = nativeImage
+        .createFromBitmap(Buffer.from([30, 80, 140, 255]), {
+          width: 1,
+          height: 1,
+        })
+        .toPNG()
+      globalThis.fetch = async (input, options) => {
+        if (String(input) === 'https://musicmarket.jp/Jacket-b/BED-3.jpg')
+          return new Response(new Uint8Array(image), {
+            headers: { 'Content-Type': 'image/png' },
+          })
+        if (String(input) !== 'https://musicmarket.jp/www_imp_CD/DBED-3.htm')
+          return original(input, options)
+        return new Response(
+          '<img src="../Jacket-b/BED-3.jpg"><table><tr><td>1</td><td>Original tone</td><td>ワルツ</td><td>29 MPM</td></tr><tr><td>2</td><td>Short tone</td><td>タンゴ</td><td>129 BPM</td></tr><tr><td>4</td><td>Jaaaa</td><td>ジャイブ</td><td>42</td></tr></table>',
+          { headers: { 'Content-Type': 'text/html; charset=UTF-8' } },
+        )
+      }
+    })
+    await start.click()
+    await openTool('CD情報から種目・BPMを取得')
+    const catalog = page.getByRole('dialog', {
+      name: 'CD情報から種目・BPMを取得',
+    })
+    await catalog.getByLabel('フオノのCD品番・曲目ページURL').fill('BED-3')
+    await catalog.getByRole('button', { name: '曲目と照合' }).click()
+    await expect(
+      catalog.getByRole('img', { name: 'CDのジャケット画像' }),
+    ).toHaveJSProperty('naturalWidth', 1)
+    const loadCoverPath = () =>
+      page.evaluate(
+        async () =>
+          (await window.libraryApi.initialize()).library!.albums[0].coverPath,
+      )
+    expect(await loadCoverPath()).toBeNull()
+    await catalog
+      .getByRole('button', { name: 'このジャケット画像を登録' })
+      .click()
+    await expect(
+      catalog.getByRole('button', { name: 'ジャケット画像を登録済み' }),
+    ).toBeDisabled()
+    expect(await loadCoverPath()).toMatch(/^\.dance-covers\/.+\.png$/)
+    await expect(catalog.getByText('保存するBPM 87')).toBeVisible()
+    await expect(
+      catalog.getByText('掲載テンポ 42 （単位の記載なし）'),
+    ).toBeVisible()
+    await expect(catalog.getByText('CDのBPM 129')).toBeVisible()
+    await expect(
+      catalog.getByRole('checkbox', { name: 'Short toneのCD情報を保存' }),
+    ).toBeDisabled()
+    await expect(catalog.getByRole('status')).toContainText('2曲を保存予定')
+    await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
+    await expect(catalog).toHaveCount(0)
+    const catalogSaved = await loadTracks()
+    expect(catalogSaved[0]).toMatchObject({ bpm: 87, tags: ['ワルツ'] })
+    expect(catalogSaved[1]).toMatchObject({ bpm: 104.3 })
+    expect(catalogSaved[3].bpm ?? null).toBeNull()
+    expect(catalogSaved[3].tags).toEqual(['ジャイブ'])
+
+    await start.click()
+    await openTool('CD情報から種目・BPMを取得')
+    await catalog.getByLabel('フオノのCD品番・曲目ページURL').fill('BED-3')
+    await catalog.getByRole('button', { name: '曲目と照合' }).click()
+    await catalog
+      .getByRole('checkbox', { name: '登録済みのBPMも更新する' })
+      .check()
+    await expect(catalog.getByText('保存するBPM 129')).toBeVisible()
+    await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
+    await expect(catalog).toHaveCount(0)
+    const updated = (await loadTracks())[1]
+    expect(updated.bpm).toBe(129)
+    expect(updated.tags).toEqual(catalogSaved[1].tags)
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })

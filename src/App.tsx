@@ -1924,6 +1924,25 @@ export default function App() {
           key={`${library.token}:${danceStyleBatchAlbum.id}`}
           title={danceStyleBatchAlbum.title}
           tracks={danceStyleBatchAlbum.tracks.filter((track) => !track.missing)}
+          fetchCdCatalog={window.libraryApi.fetchCdCatalog}
+          catalogArtwork={
+            !danceStyleBatchAlbum.coverPath &&
+            typeof window.libraryApi.fetchCdCatalogCover === 'function'
+              ? {
+                  fetch: window.libraryApi.fetchCdCatalogCover,
+                  save: (image) =>
+                    commitChange(
+                      async () =>
+                        window.libraryApi.importCover(
+                          danceStyleBatchAlbum.id,
+                          await image.arrayBuffer(),
+                          { token: library.token },
+                        ),
+                      'ジャケット画像を保存しました。',
+                    ),
+                }
+              : undefined
+          }
           onSave={(tracks, message) =>
             commitChange(
               () =>

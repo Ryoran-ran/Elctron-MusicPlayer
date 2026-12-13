@@ -52,6 +52,14 @@ import {
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
 import {
+  cdCatalogCoverUrl,
+  cdCatalogUrl,
+  cdTempoBpm,
+  matchCdTrack,
+  readCdCatalogRows,
+  suggestedCdReference,
+} from '../shared/cd-catalog'
+import {
   planAlbumTrackCsv,
   writeAlbumTrackCsv,
 } from '../shared/album-track-csv'
@@ -1225,6 +1233,67 @@ test('title suggestions recognize separate dance codes and specific names', () =
   }
 })
 
+test('CD catalog matching uses the recording title, order and duration and only converts a confirmed tempo unit', () => {
+  assert.equal(
+    suggestedCdReference('Beautiful Dance Vol. 3 Fantasy Standard'),
+    'BED-3',
+  )
+  assert.equal(
+    cdCatalogUrl('ＢＥＤ－３'),
+    'https://musicmarket.jp/www_imp_CD/DBED-3.htm',
+  )
+  assert.throws(
+    () => cdCatalogUrl('http://127.0.0.1/www_imp_CD/DBED-3.htm'),
+    /フオノ/,
+  )
+  assert.throws(
+    () => cdCatalogUrl('https://musicmarket.jp/www_imp_CD/DBED-3.htm?next=1'),
+    /フオノ/,
+  )
+  const rows = readCdCatalogRows([
+    ['*', '2', 'The Prayer(ザ・プレイヤー)', '映画名', 'ワルツ', '28', '3:52'],
+    ['', '3', 'Second Waltz', 'ワルツ', '29.5 MPM', '3:00'],
+    ['', '4', 'Different Tango', 'タンゴ', '31 MPM', '3:00'],
+    ['', '5', 'English BPM', 'タンゴ', '120 BPM', '3:00'],
+  ])
+  const track = {
+    title: "The Prayer (from 'Quest For Camelot')",
+    trackNumber: 2,
+    duration: 234,
+  }
+  assert.deepEqual(matchCdTrack(track, rows), rows[0])
+  assert.equal(matchCdTrack({ ...track, trackNumber: 7 }, rows), undefined)
+  assert.equal(matchCdTrack({ ...track, duration: 252 }, rows), undefined)
+  assert.equal(
+    matchCdTrack({ ...track, title: 'The Prayer (ライブ版)' }, rows),
+    undefined,
+  )
+  assert.equal(cdTempoBpm(rows[0]), undefined)
+  assert.equal(cdTempoBpm(rows[0], 'mpm'), 84)
+  assert.equal(cdTempoBpm(rows[1]), 88.5)
+  assert.equal(cdTempoBpm(rows[2]), 124)
+  assert.equal(cdTempoBpm({ ...rows[2], style: undefined }), undefined)
+  assert.equal(cdTempoBpm(rows[3]), 120)
+  const [ambiguous] = readCdCatalogRows([
+    ['曲順', '曲名', '種目', 'BPM / MPM'],
+    ['1', 'Waltz', 'ワルツ', '29'],
+  ])
+  assert.equal(cdTempoBpm(ambiguous), undefined)
+})
+
+test('the CD catalog jacket must be a cover for the same catalog entry', () => {
+  assert.equal(
+    cdCatalogCoverUrl('BED-3', '../Jacket-b/BED-3.jpg'),
+    'https://musicmarket.jp/Jacket-b/BED-3.jpg',
+  )
+  assert.equal(cdCatalogCoverUrl('BED-3', '../Jacket-b/BED-4.jpg'), undefined)
+  assert.equal(cdCatalogCoverUrl('BED-3', '/image/BED-3.jpg'), undefined)
+  assert.equal(
+    cdCatalogCoverUrl('BED-3', 'https://example.org/Jacket-b/BED-3.jpg'),
+    undefined,
+  )
+})
+
 test('saving title suggestions rejects a stale title or newly registered style atomically', async () => {
   const folder = await mkdtemp(path.join(tmpdir(), 'dance-suggestion-save-'))
   const source = path.join(folder, 'source')
@@ -1272,6 +1341,19 @@ test('saving title suggestions rejects a stale title or newly registered style a
       service.snapshot().albums[0].tracks.map((track) => track.tags),
       [[], ['タンゴ']],
     )
+
+    const saveBpm = (bpm: number, expectedBpm?: number) =>
+      service.setAlbumDanceStyle({
+        token,
+        albumId: album.id,
+        tracks: [{ id: second.id, before: ['タンゴ'], bpm, expectedBpm }],
+      })
+    await saveBpm(124)
+    await assert.rejects(saveBpm(128), /BPMが変わりました/)
+    await assert.rejects(saveBpm(128, 120), /BPMが変わりました/)
+    const updated = await saveBpm(128, 124)
+    assert.deepEqual(updated.albums[0].tracks[1].tags, ['タンゴ'])
+    assert.equal(updated.albums[0].tracks[1].bpm, 128)
   } finally {
     service.close()
     await rm(folder, { recursive: true, force: true })

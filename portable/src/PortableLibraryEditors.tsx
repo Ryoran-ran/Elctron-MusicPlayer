@@ -20,7 +20,7 @@ import {
 } from './PortableLibraryDialog'
 import { editAlbum } from './storage/album-edits'
 import { editTracks, savedAlbumKey } from './storage/library'
-import { replaceTrackDanceStyle } from '../../shared/tags'
+import { trackDanceMetadataPatch } from '../../shared/tags'
 import { DanceStyleBatchDialog } from '../../src/components/DanceStyleBatchDialog'
 import { errorMessage } from '../../src/utils/errors'
 import { AlbumTrackCsvDialog } from '../../src/components/AlbumTrackCsvDialog'
@@ -57,6 +57,8 @@ export function PortableLibraryEditors({
   busy,
   showOtherTagSuggestions,
   run,
+  fetchCdCatalog,
+  fetchCdCatalogCover,
   onClose,
   onComplete,
 }: {
@@ -65,6 +67,8 @@ export function PortableLibraryEditors({
   busy: boolean
   showOtherTagSuggestions: boolean
   run: (save: () => Promise<void>) => Promise<void>
+  fetchCdCatalog?: (reference: string) => Promise<string>
+  fetchCdCatalogCover?: (reference: string, source: string) => Promise<string>
   onClose: () => void
   onComplete: (message: string) => void
 }) {
@@ -93,6 +97,37 @@ export function PortableLibraryEditors({
         <DanceStyleBatchDialog
           title={album.title}
           tracks={album.tracks}
+          fetchCdCatalog={fetchCdCatalog}
+          catalogArtwork={
+            !album.coverUrl && fetchCdCatalogCover
+              ? {
+                  fetch: fetchCdCatalogCover,
+                  save: async (cover) => {
+                    const latest = client.deviceAlbum(editor.albumId)
+                    if (!latest || latest.key !== key)
+                      throw new Error('アルバムを開き直してください。')
+                    if (latest.album.coverUrl)
+                      throw new Error(
+                        'このアルバムにはジャケット画像が登録されています。',
+                      )
+                    let saved = false
+                    await saveAlbum((previous) => {
+                      if (previous.cover) return previous
+                      saved = true
+                      return {
+                        ...previous,
+                        cover,
+                        adjustment: DEFAULT_COVER_ADJUSTMENT,
+                      }
+                    })
+                    if (!saved)
+                      throw new Error(
+                        'このアルバムにはジャケット画像が登録されています。',
+                      )
+                  },
+                }
+              : undefined
+          }
           onSave={async (changes, message) => {
             const changesByKey = new Map(
               changes.map((change) => [keyFor(change.id), change]),
@@ -103,15 +138,16 @@ export function PortableLibraryEditors({
                   throw new Error(
                     '選んだ曲が見つかりません。画面を開き直してください。',
                   )
-                const tags = replaceTrackDanceStyle(
+                const patch = trackDanceMetadataPatch(
                   {
                     title: stored.edits?.title ?? stored.title,
                     tags: stored.edits?.tags ?? [],
+                    bpm: stored.edits?.bpm,
                   },
                   changesByKey.get(stored.key)!,
                 )
-                return tags
-                  ? { ...stored, edits: { ...stored.edits, tags } }
+                return patch.tags || patch.bpm !== undefined
+                  ? { ...stored, edits: { ...stored.edits, ...patch } }
                   : stored
               }),
             )

@@ -2187,13 +2187,11 @@ test('Portable keeps primary album actions visible and groups CSV in the same me
       .getByRole('button', { name: 'CSVから一括更新' })
       .click()
     const editor = page.getByRole('dialog', { name: 'CSVから一括更新' })
-    await editor
-      .getByLabel('CSVファイル')
-      .setInputFiles({
-        name: 'album.csv',
-        mimeType: 'text/csv',
-        buffer: Buffer.from(changed),
-      })
+    await editor.getByLabel('CSVファイル').setInputFiles({
+      name: 'album.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(changed),
+    })
     await expect(editor.getByRole('status')).toHaveText('1曲を更新')
     await expect(trackTitle(page, '練習曲')).toHaveCount(0)
     await editor.getByRole('button', { name: '一括更新する' }).click()
@@ -3841,7 +3839,30 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
     await page.getByRole('button', { name: 'One Jackets', exact: true }).click()
     await expect.poll(() => paused(page)).toBe(false)
     const audioSource = await page.locator('audio').getAttribute('src')
+    const albumJacket = page.locator('.remote-album-heading .remote-cover img')
+    let unavailableJackets = 0
+    await page.route('**/api/cover/**', async (route) => {
+      await route.fulfill({
+        status: 403,
+        headers: { 'Access-Control-Allow-Origin': new URL(PORTABLE).origin },
+      })
+      unavailableJackets++
+    })
     await setImage('#6d5bd0')
+    await expect.poll(() => unavailableJackets).toBeGreaterThanOrEqual(2)
+    await expect(albumJacket).toHaveCount(0)
+    expect((await saved()).tracks.every((track) => !track.cover)).toBe(true)
+    await page.unroute('**/api/cover/**')
+    // A library update retries saving the same jacket revision to the device.
+    // The heading must recover even though the PC's cover URL did not change.
+    await pc.evaluate(async () => {
+      const [album] = (await window.libraryApi.initialize()).library!.albums
+      await window.libraryApi.adjustCover(
+        album.id,
+        { x: 50, y: 50, zoom: 1, rotation: 1 },
+        album.coverPath!,
+      )
+    })
     await expect
       .poll(
         async () =>
@@ -3849,6 +3870,7 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
             .length,
       )
       .toBe(2)
+    await expect(albumJacket).toHaveJSProperty('naturalWidth', 80)
     const first = await saved()
     expect(first.tracks[0].cover).toBe(first.tracks[1].cover)
     await pc.evaluate(async () => {
@@ -8070,7 +8092,17 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
       name: 'まとめて編集',
       exact: true,
     })
+    const tools = dialog.getByRole('button', { name: '種目・BPM', exact: true })
+    const openTool = async (name: string) => {
+      await tools.click()
+      const item = dialog.getByRole('menuitem', { name, exact: true })
+      await expect(item).toBeInViewport({ ratio: 1 })
+      await item.click()
+    }
     await expect(dialog.getByRole('status')).toHaveText('0曲を選択中')
+    await expect(
+      dialog.getByRole('button', { name: '選択を解除' }),
+    ).toHaveCount(0)
     const next = dialog.getByRole('button', { name: '種目を選ぶ', exact: true })
     await expect(next).toBeDisabled()
     await expect(
@@ -8082,8 +8114,22 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     const search = dialog.getByRole('searchbox', { name: '曲名で絞り込む' })
     await search.fill('ＴＨＩＲＤ')
     await expect(dialog.getByRole('checkbox')).toHaveCount(1)
-    await dialog.getByRole('button', { name: '表示中をすべて選択' }).click()
+    const selectVisible = dialog.getByRole('button', {
+      name: '表示中をすべて選択',
+    })
+    expect((await selectVisible.boundingBox())?.y).toBe(
+      (await tools.boundingBox())?.y,
+    )
+    await selectVisible.click()
     await expect(dialog.getByRole('status')).toHaveText('2曲を選択中')
+    await dialog.getByRole('button', { name: '選択を解除' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('0曲を選択中')
+    await search.fill('')
+    await dialog
+      .getByRole('checkbox', { name: 'Firstを選択', exact: true })
+      .check()
+    await search.fill('ＴＨＩＲＤ')
+    await selectVisible.click()
     await next.click()
     await dialog.getByRole('button', { name: '曲に戻る', exact: true }).click()
     await expect(search).toHaveValue('ＴＨＩＲＤ')
@@ -8128,12 +8174,14 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await third.getByRole('button', { name: 'キャンセル', exact: true }).click()
 
     await batch.click()
-    await dialog.getByRole('button', { name: '曲名から種目を推測' }).click()
+    await openTool('曲名から種目を推測')
     const candidate = (title: string) =>
       dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
     await expect(candidate('First')).toHaveCount(0)
     await expect(candidate('04_J')).toHaveValue('ジャイブ')
     await expect(candidate('05_Jaaaa')).toHaveValue('')
+    await expect(candidate('05_Jaaaa')).toHaveAttribute('data-unassigned', '')
+    await expect(candidate('04_J')).not.toHaveAttribute('data-unassigned')
     await expect(candidate('17_ChaChaCha-BonitoYSabroso')).toHaveValue(
       'チャチャチャ',
     )
@@ -8159,6 +8207,111 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
         .getByRole('button', { name: 'キャンセル', exact: true })
         .click()
     }
+    await batch.click()
+    await openTool('CD情報から種目・BPMを取得')
+    const catalog = page.getByRole('dialog', {
+      name: 'CD情報から種目・BPMを取得',
+    })
+    const catalogFile = {
+      name: 'catalog.htm',
+      mimeType: 'text/html',
+      buffer: Buffer.from(
+        '<table><tr><td>5</td><td>Jaaaa</td><td>タンゴ</td><td>31</td><td>0:30</td></tr></table>',
+      ),
+    }
+    const chooseCatalogFile = () =>
+      catalog
+        .getByLabel('フオノの曲目表を読み込む（HTML）')
+        .setInputFiles(catalogFile)
+    await chooseCatalogFile()
+    await expect(catalog.getByRole('status')).toContainText('1曲を保存予定')
+    await expect(
+      catalog.getByText('保存するBPM', { exact: false }),
+    ).toHaveCount(0)
+    await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
+    await expect(catalog).toHaveCount(0)
+
+    await batch.click()
+    await openTool('CD情報から種目・BPMを取得')
+    await chooseCatalogFile()
+    await expect(
+      catalog.getByRole('button', { name: 'CD情報を保存' }),
+    ).toBeDisabled()
+    await catalog.getByLabel('単位の記載がないテンポ').selectOption('mpm')
+    await expect(catalog.getByText('保存するBPM 124')).toBeVisible()
+    await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
+    await expect(catalog).toHaveCount(0)
+
+    await app.evaluate(({ nativeImage }) => {
+      const original = globalThis.fetch
+      const image = nativeImage
+        .createFromBitmap(Buffer.from([30, 80, 140, 255]), {
+          width: 1,
+          height: 1,
+        })
+        .toPNG()
+      globalThis.fetch = async (input, options) => {
+        if (String(input) === 'https://musicmarket.jp/Jacket-b/BED-3.jpg')
+          return new Response(new Uint8Array(image), {
+            headers: { 'Content-Type': 'image/png' },
+          })
+        if (String(input) !== 'https://musicmarket.jp/www_imp_CD/DBED-3.htm')
+          return original(input, options)
+        return new Response(
+          '<img src="../Jacket-b/BED-3.jpg"><table><tr><td>5</td><td>Jaaaa</td><td>タンゴ</td><td>32</td><td>0:30</td></tr></table>',
+          { headers: { 'Content-Type': 'text/html' } },
+        )
+      }
+    })
+    const pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '端末接続', exact: true }),
+    ).toBeEnabled()
+    const url = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      return (await window.libraryApi.setPortableRemoteEnabled(true))
+        .portableConnections[0].url
+    })
+    const link = pcInvitation(url)
+    link.hostname = '127.0.0.1'
+    await connectionPage(page)
+    await page.getByLabel('初回登録用URL・接続用URL').fill(link.href)
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(networkStatus(page)).toContainText('PC接続中')
+    await closeMenu(page)
+    await batch.click()
+    await openTool('CD情報から種目・BPMを取得')
+    await catalog.getByLabel('フオノのCD品番・曲目ページURL').fill('BED-3')
+    await catalog.getByRole('button', { name: '曲目と照合' }).click()
+    await expect(
+      catalog.getByRole('img', { name: 'CDのジャケット画像' }),
+    ).toHaveJSProperty('naturalWidth', 1)
+    await catalog
+      .getByRole('button', { name: 'このジャケット画像を登録' })
+      .click()
+    await expect(
+      catalog.getByRole('button', { name: 'ジャケット画像を登録済み' }),
+    ).toBeDisabled()
+    await catalog.getByLabel('単位の記載がないテンポ').selectOption('mpm')
+    await expect(catalog.getByText('CDのBPM 128')).toBeVisible()
+    await catalog
+      .getByRole('checkbox', { name: '登録済みのBPMも更新する' })
+      .check()
+    await expect(catalog.getByText('保存するBPM 128')).toBeVisible()
+    await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
+    await expect(catalog).toHaveCount(0)
+    await expect(
+      page.locator('.remote-album-heading .remote-cover img'),
+    ).toHaveJSProperty('naturalWidth', 1)
+    const added = await edit('05_Jaaaa')
+    await expect(added.getByRole('spinbutton', { name: 'BPM' })).toHaveValue(
+      '128',
+    )
+    await expect(
+      added.getByRole('button', { name: 'タンゴ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
   } finally {
     await app.close()
     await stopServer(host)

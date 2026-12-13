@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { Disc3, TextSearch } from 'lucide-react'
 import {
   danceStyle,
   danceStyleGroups,
@@ -9,21 +10,22 @@ import {
   type TrackDanceStyleChange,
 } from '../../shared/tags'
 import { errorMessage } from '../utils/errors'
+import {
+  AlbumCatalogDialog,
+  cdCatalogLabel,
+  type CatalogTargetTrack,
+  type CatalogArtwork,
+} from './AlbumCatalogDialog'
 import { EditorSaveFooter } from './EditorSaveFooter'
 import { TrackDialog } from './TrackDialogs'
+import { TrackMenu } from './TrackMenu'
 import { DanceStyleGroups } from './Tags'
 import { useTrackSelection } from './useTrackSelection'
 import '../styles/dance-style-batch.css'
 
 export const danceStyleBatchLabel = 'まとめて編集'
 
-type BatchTrack = {
-  id: number
-  title: string
-  tags: readonly string[]
-}
-
-type DanceSuggestion = Pick<BatchTrack, 'id' | 'title'> & {
+type DanceSuggestion = Pick<CatalogTargetTrack, 'id' | 'title'> & {
   suggested: DanceStyle | undefined
   style: DanceStyle | undefined
 }
@@ -31,21 +33,28 @@ type DanceSuggestion = Pick<BatchTrack, 'id' | 'title'> & {
 export function DanceStyleBatchDialog({
   title,
   tracks,
+  fetchCdCatalog,
+  catalogArtwork,
   onSave,
   onClose,
 }: {
   title: string
-  tracks: readonly BatchTrack[]
+  tracks: readonly CatalogTargetTrack[]
+  fetchCdCatalog?: (reference: string) => Promise<string>
+  catalogArtwork?: CatalogArtwork
   onSave: (changes: TrackDanceStyleChange[], message: string) => Promise<void>
   onClose: () => void
 }) {
   const selection = useTrackSelection()
-  const [step, setStep] = useState<'tracks' | 'style' | 'suggestions'>('tracks')
+  const [step, setStep] = useState<
+    'tracks' | 'style' | 'suggestions' | 'catalog'
+  >('tracks')
   const [suggestions, setSuggestions] = useState<DanceSuggestion[]>([])
   const [query, setQuery] = useState('')
   const [style, setStyle] = useState<DanceStyle | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const selectionStatus = useRef<HTMLSpanElement>(null)
   const trackList = useRef<HTMLDivElement>(null)
   const trackScroll = useRef(0)
   const restoreTrackList = useCallback((list: HTMLDivElement | null) => {
@@ -117,6 +126,20 @@ export function DanceStyleBatchDialog({
     }
   }
 
+  if (step === 'catalog') {
+    return (
+      <AlbumCatalogDialog
+        title={title}
+        tracks={tracks}
+        fetchCatalog={fetchCdCatalog}
+        artwork={catalogArtwork}
+        onSave={onSave}
+        onBack={backToTracks}
+        onClose={onClose}
+      />
+    )
+  }
+
   return (
     <TrackDialog
       title={danceStyleBatchLabel}
@@ -139,11 +162,25 @@ export function DanceStyleBatchDialog({
         <div className="dance-style-batch-header">
           <div className="dance-style-batch-summary">
             <strong title={title}>{title}</strong>
-            <span role="status">
-              {step === 'suggestions'
-                ? `${changes.length}曲を登録予定`
-                : `${targets.length}曲を選択中`}
-            </span>
+            <div className="dance-style-batch-selection">
+              <span role="status" tabIndex={-1} ref={selectionStatus}>
+                {step === 'suggestions'
+                  ? `${changes.length}曲を登録予定`
+                  : `${targets.length}曲を選択中`}
+              </span>
+              {step === 'tracks' && !!targets.length && (
+                <button
+                  type="button"
+                  className="dance-style-batch-clear"
+                  onClick={() => {
+                    selection.clear()
+                    selectionStatus.current?.focus({ preventScroll: true })
+                  }}
+                >
+                  選択を解除
+                </button>
+              )}
+            </div>
           </div>
           {step === 'suggestions' ? (
             <h3 tabIndex={-1} ref={focusStep} key="suggestions">
@@ -180,22 +217,29 @@ export function DanceStyleBatchDialog({
                 >
                   {search ? '表示中をすべて選択' : 'すべて選択'}
                 </button>
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!targets.length}
-                  onClick={selection.clear}
-                >
-                  選択を解除
-                </button>
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!untagged.length}
-                  onClick={openSuggestions}
-                >
-                  曲名から種目を推測
-                </button>
+                <TrackMenu
+                  label="種目・BPM"
+                  triggerText="種目・BPM"
+                  disabled={!tracks.length}
+                  items={[
+                    {
+                      label: '曲名から種目を推測',
+                      ariaLabel: '曲名から種目を推測',
+                      icon: <TextSearch size={17} aria-hidden="true" />,
+                      disabled: !untagged.length,
+                      onSelect: openSuggestions,
+                    },
+                    {
+                      label: cdCatalogLabel,
+                      ariaLabel: cdCatalogLabel,
+                      icon: <Disc3 size={17} aria-hidden="true" />,
+                      onSelect: () => {
+                        trackScroll.current = trackList.current?.scrollTop ?? 0
+                        setStep('catalog')
+                      },
+                    },
+                  ]}
+                />
               </div>
             </>
           )}
@@ -218,6 +262,7 @@ export function DanceStyleBatchDialog({
                     <span>{title}</span>
                     <select
                       aria-label={`${title}の種目`}
+                      data-unassigned={style ? undefined : ''}
                       value={style ?? ''}
                       disabled={saving}
                       onChange={(event) => {

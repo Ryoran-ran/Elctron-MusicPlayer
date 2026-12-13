@@ -45,7 +45,7 @@ import {
   importAlbumNamesSchema,
   groupDetailsSchema,
 } from '../../../shared/validation'
-import { replaceTrackDanceStyle } from '../../../shared/tags'
+import { trackDanceMetadataPatch } from '../../../shared/tags'
 import type { AlbumDetails, TrackDetails } from '../../../shared/types'
 import type { CoverAdjustment } from '../../../shared/cover'
 import type { QueueEntry } from '../../../shared/queue'
@@ -364,10 +364,10 @@ export class LibraryService {
           throw new Error(
             '選んだ曲が見つかりません。画面を開き直してください。',
           )
-        const tags = replaceTrackDanceStyle(track, change)
-        if (!tags) return []
+        const patch = trackDanceMetadataPatch(track, change)
+        if (!patch.tags && patch.bpm === undefined) return []
         const { title, artist, trackNumber, memo } = track
-        return [{ id, details: { title, artist, trackNumber, memo, tags } }]
+        return [{ id, details: { title, artist, trackNumber, memo, ...patch } }]
       })
       repository.updateTracks(updates)
       return this.snapshot()
@@ -834,6 +834,7 @@ export class LibraryService {
     id: number,
     png: Uint8Array,
     expectedToken: string,
+    whenEmpty = false,
   ): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       if (expectedToken !== this.token)
@@ -842,6 +843,8 @@ export class LibraryService {
         )
       const repository = this.requireRepository()
       if (!repository.hasAlbum(id)) throw new Error('CDが見つかりません。')
+      if (whenEmpty && repository.coverPath(id))
+        throw new Error('このアルバムにはジャケット画像が登録されています。')
       const relativeDir = '.dance-covers'
       await mkdir(path.join(this.root, relativeDir), { recursive: true })
       const directory = await safePath(this.root, relativeDir)

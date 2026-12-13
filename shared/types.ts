@@ -147,6 +147,8 @@ export interface LibraryApi {
     albumId: number
     tracks: TrackDanceStyleChange[]
   }): Promise<LibrarySnapshot>
+  fetchCdCatalog(reference: string): Promise<string>
+  fetchCdCatalogCover(reference: string, source: string): Promise<string>
   exportAlbumTrackCsv(albumId: number): Promise<boolean>
   previewAlbumTrackCsv(albumId: number, csv: string): Promise<AlbumCsvPreview>
   applyAlbumTrackCsv(
@@ -161,7 +163,11 @@ export interface LibraryApi {
   openAlbumFolder(albumId: number): Promise<void>
   rescan(): Promise<LibrarySnapshot>
   chooseCover(albumId: number): Promise<LibrarySnapshot | null>
-  importCover(albumId: number, bytes: ArrayBuffer): Promise<LibrarySnapshot>
+  importCover(
+    albumId: number,
+    bytes: ArrayBuffer,
+    whenEmpty?: { token: string },
+  ): Promise<LibrarySnapshot>
   adjustCover(
     albumId: number,
     adjustment: CoverAdjustment,

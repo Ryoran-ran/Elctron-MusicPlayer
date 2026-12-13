@@ -45,12 +45,18 @@ export const albumDanceStyleSchema = z.strictObject({
   albumId: idSchema,
   tracks: z
     .array(
-      z.strictObject({
-        id: idSchema,
-        before: z.array(danceStyleSchema).max(danceStyleLabels.length),
-        style: danceStyleSchema,
-        expectedTitle: z.string().optional(),
-      }),
+      z
+        .strictObject({
+          id: idSchema,
+          before: z.array(danceStyleSchema).max(danceStyleLabels.length),
+          style: danceStyleSchema.optional(),
+          bpm: z.number().positive().optional(),
+          expectedBpm: z.number().positive().optional(),
+          expectedTitle: z.string().optional(),
+        })
+        .refine(
+          (track) => track.style !== undefined || track.bpm !== undefined,
+        ),
     )
     .min(1)
     .refine(

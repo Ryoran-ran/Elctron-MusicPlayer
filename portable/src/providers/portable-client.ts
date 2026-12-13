@@ -184,7 +184,13 @@ export class PortableClient implements MusicClient {
         destination = { ...album, id: this.id(`album:${key}`), tracks: [] }
         albums.set(key, destination)
       }
-      if (album.coverUrl && (!connected || !destination.coverUrl))
+      // Display a newly saved copy even if the PC URL already failed to load.
+      if (
+        album.coverUrl &&
+        (!connected ||
+          !destination.coverUrl ||
+          destination.coverUrl === this.local.albumCoverSource(key))
+      )
         destination.coverUrl = album.coverUrl
       for (const track of album.tracks) {
         const record = this.local.savedTrack(track.id)
