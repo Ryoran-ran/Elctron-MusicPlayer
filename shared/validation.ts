@@ -43,15 +43,19 @@ const danceStyleSchema = z.enum(danceStyleLabels)
 export const albumDanceStyleSchema = z.strictObject({
   token: z.uuid(),
   albumId: idSchema,
-  style: danceStyleSchema,
   tracks: z
     .array(
       z.strictObject({
         id: idSchema,
         before: z.array(danceStyleSchema).max(danceStyleLabels.length),
+        style: danceStyleSchema,
+        expectedTitle: z.string().optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .refine(
+      (tracks) => new Set(tracks.map(({ id }) => id)).size === tracks.length,
+    ),
 })
 
 export const groupDetailsSchema = z

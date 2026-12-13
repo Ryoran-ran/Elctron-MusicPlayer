@@ -45,8 +45,10 @@ import { DATABASE_VERSION, openDatabase } from '../electron/main/database'
 import { nextTrackAfterEnd, PLAYBACK_MODES } from '../shared/playback'
 import {
   albumMatchesTags,
+  suggestDanceStyleFromTitle,
   trackMatchesTags,
   trackTagHeading,
+  type TrackDanceStyleChange,
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
 import {
@@ -1181,6 +1183,99 @@ test('tag-priority headings show recognized dance styles and keep custom tags ou
     'ルンバ ・ ジルバ ・ スクエアルンバ',
   )
   assert.equal(trackTagHeading(['タンゴ'], false), '')
+})
+
+test('title suggestions recognize separate dance codes and specific names', () => {
+  for (const [title, style] of [
+    ['01_J', 'ジャイブ'],
+    ['01_J - 曲名', 'ジャイブ'],
+    ['０２＿Ｗ', 'ワルツ'],
+    ['03_VW - 曲名', 'ヴェニーズワルツ'],
+    ['04_Waltz-Nocturne', 'ワルツ'],
+    ['05_曲名（Viennese Waltz）', 'ヴェニーズワルツ'],
+    ['Square Rumba', 'スクエアルンバ'],
+    ['Cha-Cha-Cha - 曲名', 'チャチャチャ'],
+    ['曲名 - パソ・ドブレ', 'パソドブレ'],
+    ['12_VienneseWaltz-Libiamo', 'ヴェニーズワルツ'],
+    ['17_ChaChaCha-BonitoYSabroso', 'チャチャチャ'],
+    ['18_ChaChaCha-Finally', 'チャチャチャ'],
+    ['chachacha', 'チャチャチャ'],
+    ['22_PasoDoble-EspañaCani', 'パソドブレ'],
+    ['23_Salsa-IWillSurvive', 'マンボ'],
+    ['23_サルサ-IWillSurvive', 'マンボ'],
+    ['24_S - 曲名', 'サンバ'],
+  ]) {
+    assert.equal(suggestDanceStyleFromTitle(title), style, title)
+  }
+  for (const title of [
+    'Jaaaa',
+    '01_Jaaaa',
+    '01_J2',
+    '01J',
+    'J - 曲名',
+    '曲名 - J',
+    'Blue Waltzing',
+    '12_VienneseWaltzing',
+    '17_ChaChaChaRemix',
+    '23_Salsaland',
+    '01_T - Waltz',
+    'Waltz - 曲名 - Rumba',
+  ]) {
+    assert.equal(suggestDanceStyleFromTitle(title), undefined, title)
+  }
+})
+
+test('saving title suggestions rejects a stale title or newly registered style atomically', async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'dance-suggestion-save-'))
+  const source = path.join(folder, 'source')
+  const library = path.join(folder, 'Library')
+  const service = new LibraryService()
+  try {
+    await mkdir(source)
+    await writeFile(path.join(source, '01_J.wav'), tone())
+    const secondAudio = tone()
+    secondAudio[100] = 1
+    await writeFile(path.join(source, '02_W.wav'), secondAudio)
+    await prepareManagedLibrary(library, null)
+    await service.open(library)
+    const {
+      token,
+      albums: [album],
+    } = await service.importAudio([source])
+    const [first, second] = album.tracks
+    const tracks: TrackDanceStyleChange[] = [
+      {
+        id: first.id,
+        style: 'ジャイブ',
+        before: [],
+        expectedTitle: first.title,
+      },
+      {
+        id: second.id,
+        style: 'ワルツ',
+        before: [],
+        expectedTitle: second.title,
+      },
+    ]
+    const save = () =>
+      service.setAlbumDanceStyle({ token, albumId: album.id, tracks })
+
+    const { title, artist, trackNumber, memo } = second
+    const details = { title, artist, trackNumber, memo }
+    await service.updateTrack(second.id, { ...details, title: '曲名を更新' })
+    await assert.rejects(save, /曲名が変わりました/)
+    assert.deepEqual(service.snapshot().albums[0].tracks[0].tags, [])
+
+    await service.updateTrack(second.id, { ...details, tags: ['タンゴ'] })
+    await assert.rejects(save, /種目が変わりました/)
+    assert.deepEqual(
+      service.snapshot().albums[0].tracks.map((track) => track.tags),
+      [[], ['タンゴ']],
+    )
+  } finally {
+    service.close()
+    await rm(folder, { recursive: true, force: true })
+  }
 })
 
 test('album CSV round trips spreadsheet text and matches shuffled rows by ID', () => {

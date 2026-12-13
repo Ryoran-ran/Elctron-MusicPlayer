@@ -1924,16 +1924,15 @@ export default function App() {
           key={`${library.token}:${danceStyleBatchAlbum.id}`}
           title={danceStyleBatchAlbum.title}
           tracks={danceStyleBatchAlbum.tracks.filter((track) => !track.missing)}
-          onSave={(style, tracks) =>
+          onSave={(tracks, message) =>
             commitChange(
               () =>
                 window.libraryApi.setAlbumDanceStyle({
                   albumId: danceStyleBatchAlbum.id,
                   token: library.token,
-                  style,
                   tracks,
                 }),
-              `${tracks.length}曲に「${style}」を登録しました。`,
+              message,
             )
           }
           onClose={() => setDanceStyleBatchAlbumId(null)}

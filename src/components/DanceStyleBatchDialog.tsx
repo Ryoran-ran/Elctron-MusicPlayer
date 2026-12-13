@@ -1,5 +1,8 @@
 import { useCallback, useRef, useState } from 'react'
 import {
+  danceStyle,
+  danceStyleGroups,
+  suggestDanceStyleFromTitle,
   tagKey,
   trackDanceStyles,
   type DanceStyle,
@@ -20,6 +23,11 @@ type BatchTrack = {
   tags: readonly string[]
 }
 
+type DanceSuggestion = Pick<BatchTrack, 'id' | 'title'> & {
+  suggested: DanceStyle | undefined
+  style: DanceStyle | undefined
+}
+
 export function DanceStyleBatchDialog({
   title,
   tracks,
@@ -28,11 +36,12 @@ export function DanceStyleBatchDialog({
 }: {
   title: string
   tracks: readonly BatchTrack[]
-  onSave: (style: DanceStyle, changes: TrackDanceStyleChange[]) => Promise<void>
+  onSave: (changes: TrackDanceStyleChange[], message: string) => Promise<void>
   onClose: () => void
 }) {
   const selection = useTrackSelection()
-  const [choosingStyle, setChoosingStyle] = useState(false)
+  const [step, setStep] = useState<'tracks' | 'style' | 'suggestions'>('tracks')
+  const [suggestions, setSuggestions] = useState<DanceSuggestion[]>([])
   const [query, setQuery] = useState('')
   const [style, setStyle] = useState<DanceStyle | null>(null)
   const [saving, setSaving] = useState(false)
@@ -53,6 +62,7 @@ export function DanceStyleBatchDialog({
   const visibleIds = visibleTracks.map(({ id }) => id)
   const selected = new Set(selection.ids)
   const targets = tracks.filter(({ id }) => selected.has(id))
+  const untagged = tracks.filter(({ tags }) => !trackDanceStyles(tags).length)
   const changed =
     style === null
       ? []
@@ -63,15 +73,41 @@ export function DanceStyleBatchDialog({
             : [{ track, before }]
         })
   const overwrites = changed.filter(({ before }) => before.length > 0)
+  const changes: TrackDanceStyleChange[] =
+    step === 'suggestions'
+      ? suggestions.flatMap(({ id, title, style }) =>
+          style ? [{ id, expectedTitle: title, before: [], style }] : [],
+        )
+      : style
+        ? changed.map(({ track, before }) => ({ id: track.id, before, style }))
+        : []
+
+  function openSuggestions() {
+    trackScroll.current = trackList.current?.scrollTop ?? 0
+    setSuggestions(
+      untagged.map(({ id, title }) => {
+        const suggested = suggestDanceStyleFromTitle(title)
+        return { id, title, suggested, style: suggested }
+      }),
+    )
+    setStep('suggestions')
+  }
+
+  function backToTracks() {
+    setError(null)
+    setStep('tracks')
+  }
 
   async function save() {
-    if (!choosingStyle || !style || saving || !changed.length) return
+    if (saving || !changes.length) return
     setSaving(true)
     setError(null)
     try {
       await onSave(
-        style,
-        changed.map(({ track, before }) => ({ id: track.id, before })),
+        changes,
+        step === 'style'
+          ? `${changes.length}曲に「${style}」を登録しました。`
+          : `${changes.length}曲のダンス種目を登録しました。`,
       )
       onClose()
     } catch (failure) {
@@ -92,20 +128,28 @@ export function DanceStyleBatchDialog({
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (choosingStyle) {
+          if (step !== 'tracks') {
             void save()
           } else if (targets.length) {
             trackScroll.current = trackList.current?.scrollTop ?? 0
-            setChoosingStyle(true)
+            setStep('style')
           }
         }}
       >
         <div className="dance-style-batch-header">
           <div className="dance-style-batch-summary">
             <strong title={title}>{title}</strong>
-            <span role="status">{targets.length}曲を選択中</span>
+            <span role="status">
+              {step === 'suggestions'
+                ? `${changes.length}曲を登録予定`
+                : `${targets.length}曲を選択中`}
+            </span>
           </div>
-          {choosingStyle ? (
+          {step === 'suggestions' ? (
+            <h3 tabIndex={-1} ref={focusStep} key="suggestions">
+              曲名から種目を推測
+            </h3>
+          ) : step === 'style' ? (
             <h3 tabIndex={-1} ref={focusStep} key="style">
               登録する種目
             </h3>
@@ -144,11 +188,67 @@ export function DanceStyleBatchDialog({
                 >
                   選択を解除
                 </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!untagged.length}
+                  onClick={openSuggestions}
+                >
+                  曲名から種目を推測
+                </button>
               </div>
             </>
           )}
         </div>
-        {choosingStyle ? (
+        {step === 'suggestions' ? (
+          <div
+            className="editor-form-fields dance-style-batch"
+            key="suggestions"
+          >
+            <p className="dance-style-suggestions-help">
+              種目が未登録の曲を一覧にしました。候補を確認し、必要に応じて選び直してください。
+            </p>
+            <ul
+              className="dance-style-suggestions"
+              aria-label="種目が未登録の曲"
+            >
+              {suggestions.map(({ id, title, suggested, style }) => (
+                <li key={id}>
+                  <label>
+                    <span>{title}</span>
+                    <select
+                      aria-label={`${title}の種目`}
+                      value={style ?? ''}
+                      disabled={saving}
+                      onChange={(event) => {
+                        const style = danceStyle(event.currentTarget.value)
+                        setSuggestions((previous) =>
+                          previous.map((item) =>
+                            item.id === id ? { ...item, style } : item,
+                          ),
+                        )
+                        setError(null)
+                      }}
+                    >
+                      <option value="">
+                        {suggested ? '登録しない' : '候補なし'}
+                      </option>
+                      {danceStyleGroups.map(({ label, styles }) => (
+                        <optgroup key={label} label={label}>
+                          {styles.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : step === 'style' ? (
           <div className="editor-form-fields dance-style-batch" key="style">
             <fieldset
               className="dance-tag-options dance-style-batch-options"
@@ -233,29 +333,20 @@ export function DanceStyleBatchDialog({
             {!visibleTracks.length && <p>一致する曲がありません。</p>}
           </div>
         )}
-        {choosingStyle ? (
-          <EditorSaveFooter
-            error={error}
-            saving={saving}
-            saveDisabled={!changed.length}
-            saveLabel={
-              overwrites.length ? '種目を上書きして保存' : '種目を保存'
-            }
-            cancelLabel="曲に戻る"
-            onCancel={() => {
-              setError(null)
-              setChoosingStyle(false)
-            }}
-          />
-        ) : (
-          <EditorSaveFooter
-            error={null}
-            saving={false}
-            saveDisabled={!targets.length}
-            saveLabel="種目を選ぶ"
-            onCancel={onClose}
-          />
-        )}
+        <EditorSaveFooter
+          error={error}
+          saving={saving}
+          saveDisabled={step === 'tracks' ? !targets.length : !changes.length}
+          saveLabel={
+            step === 'tracks'
+              ? '種目を選ぶ'
+              : step === 'style' && overwrites.length
+                ? '種目を上書きして保存'
+                : '種目を保存'
+          }
+          cancelLabel={step === 'tracks' ? undefined : '曲に戻る'}
+          onCancel={step === 'tracks' ? onClose : backToTracks}
+        />
       </form>
     </TrackDialog>
   )

@@ -73,6 +73,59 @@ export function danceStyle(tag: string): DanceStyle | undefined {
   return danceStylesByTag.get(tagKey(tag))
 }
 
+const numberedDanceCodes = new Map<string, DanceStyle>([
+  ['w', 'ワルツ'],
+  ['t', 'タンゴ'],
+  ['f', 'スローフォックス'],
+  ['q', 'クイックステップ'],
+  ['vw', 'ヴェニーズワルツ'],
+  ['c', 'チャチャチャ'],
+  ['s', 'サンバ'],
+  ['r', 'ルンバ'],
+  ['p', 'パソドブレ'],
+  ['j', 'ジャイブ'],
+])
+
+function titleWords(text: string): string[] {
+  return tagKey(text).match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+}
+
+const danceStylePhrases = [...danceStylesByTag]
+  .concat([
+    ['salsa', 'マンボ'],
+    ['サルサ', 'マンボ'],
+  ])
+  .flatMap(([phrase, style]) => {
+    const words = titleWords(phrase)
+    const separated = { words, style }
+    return words.length > 1
+      ? [separated, { words: [words.join('')], style }]
+      : [separated]
+  })
+  .sort((a, b) => b.words.length - a.words.length)
+
+export function suggestDanceStyleFromTitle(
+  title: string,
+): DanceStyle | undefined {
+  const tokens = titleWords(title)
+  const numbered = /^\d+$/u.test(tokens[0] ?? '')
+  const words = numbered ? tokens.slice(1) : tokens
+  const code = numbered ? numberedDanceCodes.get(words[0]) : undefined
+  const prefix = danceStylePhrases.find((phrase) =>
+    phrase.words.every((word, index) => word === words[index]),
+  )?.style
+  const suffix = danceStylePhrases.find((phrase) =>
+    phrase.words.every(
+      (word, index) =>
+        word === words[words.length - phrase.words.length + index],
+    ),
+  )?.style
+  const matches = new Set(
+    [code, prefix, suffix].filter((style) => style !== undefined),
+  )
+  if (matches.size === 1) return matches.values().next().value
+}
+
 export function albumDanceStyles(
   tracks: readonly { tags: readonly string[] }[],
 ) {
@@ -83,6 +136,8 @@ export function albumDanceStyles(
 export interface TrackDanceStyleChange {
   id: number
   before: DanceStyle[]
+  style: DanceStyle
+  expectedTitle?: string
 }
 
 export const trackDanceStyles = (tags: readonly string[]) =>
@@ -90,9 +145,12 @@ export const trackDanceStyles = (tags: readonly string[]) =>
 
 export function replaceTrackDanceStyle(
   track: { title: string; tags: readonly string[] },
-  style: DanceStyle,
-  before: readonly DanceStyle[],
+  { style, before, expectedTitle }: TrackDanceStyleChange,
 ): string[] | null {
+  if (expectedTitle !== undefined && track.title !== expectedTitle)
+    throw new Error(
+      '候補を確認した曲の曲名が変わりました。画面を開き直してください。',
+    )
   const current = trackDanceStyles(track.tags)
   if (
     current.length !== before.length ||

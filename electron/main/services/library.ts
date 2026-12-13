@@ -348,8 +348,7 @@ export class LibraryService {
 
   setAlbumDanceStyle(input: unknown): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
-      const { albumId, token, tracks, style } =
-        albumDanceStyleSchema.parse(input)
+      const { albumId, token, tracks } = albumDanceStyleSchema.parse(input)
       if (token !== this.token)
         throw new Error(
           'ライブラリが切り替わりました。画面を開き直してください。',
@@ -358,13 +357,14 @@ export class LibraryService {
       const album = repository.list().find((item) => item.id === albumId)
       if (!album) throw new Error('アルバムが見つかりません。')
       const byId = new Map(album.tracks.map((track) => [track.id, track]))
-      const updates = tracks.flatMap(({ id, before }) => {
+      const updates = tracks.flatMap((change) => {
+        const { id } = change
         const track = byId.get(id)
         if (!track || track.missing)
           throw new Error(
             '選んだ曲が見つかりません。画面を開き直してください。',
           )
-        const tags = replaceTrackDanceStyle(track, style, before)
+        const tags = replaceTrackDanceStyle(track, change)
         if (!tags) return []
         const { title, artist, trackNumber, memo } = track
         return [{ id, details: { title, artist, trackNumber, memo, tags } }]

@@ -93,12 +93,12 @@ export function PortableLibraryEditors({
         <DanceStyleBatchDialog
           title={album.title}
           tracks={album.tracks}
-          onSave={async (style, changes) => {
-            const before = new Map(
-              changes.map((change) => [keyFor(change.id), change.before]),
+          onSave={async (changes, message) => {
+            const changesByKey = new Map(
+              changes.map((change) => [keyFor(change.id), change]),
             )
             await run(() =>
-              editTracks([...before.keys()], (stored) => {
+              editTracks([...changesByKey.keys()], (stored) => {
                 if (stored.deletedAt || savedAlbumKey(stored) !== key)
                   throw new Error(
                     '選んだ曲が見つかりません。画面を開き直してください。',
@@ -108,15 +108,14 @@ export function PortableLibraryEditors({
                     title: stored.edits?.title ?? stored.title,
                     tags: stored.edits?.tags ?? [],
                   },
-                  style,
-                  before.get(stored.key)!,
+                  changesByKey.get(stored.key)!,
                 )
                 return tags
                   ? { ...stored, edits: { ...stored.edits, tags } }
                   : stored
               }),
             )
-            onComplete(`${changes.length}曲に「${style}」を登録しました。`)
+            onComplete(message)
           }}
           onClose={onClose}
         />

@@ -8012,7 +8012,7 @@ test('choosing a QR photo stops capture and cancelling or closing discards late 
   }
 })
 
-test('Portable opens the album batch editor directly and saves the selected imported tracks', async () => {
+test('Portable album batch editor saves selected tracks and title suggestions', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-style-batch-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -8021,7 +8021,16 @@ test('Portable opens the album batch editor directly and saves the selected impo
     await page.setViewportSize({ width: 390, height: 844 })
     await importAudioFiles(
       page,
-      ['First', 'Second', 'Third'].map((name, index) => {
+      [
+        'First',
+        'Second',
+        'Third',
+        '04_J',
+        '05_Jaaaa',
+        '17_ChaChaCha-BonitoYSabroso',
+        '22_PasoDoble-EspañaCani',
+        '23_Salsa-IWillSurvive',
+      ].map((name, index) => {
         const buffer = silence()
         buffer[100] = index
         return { name: `${name}.wav`, mimeType: 'audio/wav', buffer }
@@ -8029,7 +8038,7 @@ test('Portable opens the album batch editor directly and saves the selected impo
     )
     await closeMenu(page)
     await page
-      .getByRole('button', { name: '端末から取り込み 3曲', exact: true })
+      .getByRole('button', { name: '端末から取り込み 8曲', exact: true })
       .click()
     const edit = async (title: string) => {
       await (
@@ -8045,7 +8054,10 @@ test('Portable opens the album batch editor directly and saves the selected impo
     await editor.getByRole('button', { name: '保存する', exact: true }).click()
     await expect(editor).not.toBeVisible()
 
-    const batch = page.getByRole('button', { name: 'まとめて編集', exact: true })
+    const batch = page.getByRole('button', {
+      name: 'まとめて編集',
+      exact: true,
+    })
     for (const viewport of [
       { width: 1180, height: 820 },
       { width: 320, height: 568 },
@@ -8113,6 +8125,40 @@ test('Portable opens the album batch editor directly and saves the selected impo
     await expect(
       third.getByRole('button', { name: 'チャチャチャ', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
+    await third.getByRole('button', { name: 'キャンセル', exact: true }).click()
+
+    await batch.click()
+    await dialog.getByRole('button', { name: '曲名から種目を推測' }).click()
+    const candidate = (title: string) =>
+      dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
+    await expect(candidate('First')).toHaveCount(0)
+    await expect(candidate('04_J')).toHaveValue('ジャイブ')
+    await expect(candidate('05_Jaaaa')).toHaveValue('')
+    await expect(candidate('17_ChaChaCha-BonitoYSabroso')).toHaveValue(
+      'チャチャチャ',
+    )
+    await expect(candidate('22_PasoDoble-EspañaCani')).toHaveValue('パソドブレ')
+    await expect(candidate('23_Salsa-IWillSurvive')).toHaveValue('マンボ')
+    await candidate('17_ChaChaCha-BonitoYSabroso').selectOption('タンゴ')
+    await dialog
+      .getByRole('button', { name: '種目を保存', exact: true })
+      .click()
+    await expect(dialog).toHaveCount(0)
+    for (const [title, style, assigned] of [
+      ['04_J', 'ジャイブ', 'true'],
+      ['05_Jaaaa', 'ジャイブ', 'false'],
+      ['17_ChaChaCha-BonitoYSabroso', 'タンゴ', 'true'],
+      ['22_PasoDoble-EspañaCani', 'パソドブレ', 'true'],
+      ['23_Salsa-IWillSurvive', 'マンボ', 'true'],
+    ]) {
+      const details = await edit(title)
+      await expect(
+        details.getByRole('button', { name: style, exact: true }),
+      ).toHaveAttribute('aria-pressed', assigned)
+      await details
+        .getByRole('button', { name: 'キャンセル', exact: true })
+        .click()
+    }
   } finally {
     await app.close()
     await stopServer(host)

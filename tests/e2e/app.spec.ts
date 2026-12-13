@@ -4814,7 +4814,7 @@ test('track management edits, adds, restores and permanently deletes managed aud
   }
 })
 
-test('album batch editor registers a dance style for a selected range', async () => {
+test('album batch editor registers a dance style for a selected range and reviews title suggestions', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-style-batch-e2e-'))
   const source = path.join(workspace, 'source')
   execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
@@ -4823,7 +4823,9 @@ test('album batch editor registers a dance style for a selected range', async ()
   for (let number = 3; number <= 14; number++) {
     const copy = Buffer.from(audio)
     copy[100] = number
-    const name = `${String(number).padStart(2, '0')} Practice`
+    const suggestions = ['04_Jaaaa', '05_J', '06_VienneseWaltz-Libiamo', '07_R']
+    const name =
+      suggestions[number - 4] ?? `${String(number).padStart(2, '0')} Practice`
     await writeFile(path.join(album, `${name}.wav`), copy)
   }
   const app = await electron.launch({
@@ -4919,6 +4921,35 @@ test('album batch editor registers a dance style for a selected range', async ()
     expect(saved[2].tags).toEqual(['ワルツ'])
     expect(saved[3].tags).toEqual([])
     await expect(toast).toHaveCount(0, { timeout: 5500 })
+
+    await start.click()
+    await dialog.getByRole('button', { name: '曲名から種目を推測' }).click()
+    const candidate = (title: string) =>
+      dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
+    await expect(candidate(first.title)).toHaveCount(0)
+    await expect(candidate('04_Jaaaa')).toHaveValue('')
+    await expect(candidate('05_J')).toHaveValue('ジャイブ')
+    await expect(candidate('06_VienneseWaltz-Libiamo')).toHaveValue(
+      'ヴェニーズワルツ',
+    )
+    await expect(candidate('07_R')).toHaveValue('ルンバ')
+    await expect(dialog.getByRole('status')).toHaveText('3曲を登録予定')
+    expect(
+      (await loadTracks()).slice(3).every(({ tags }) => !tags.length),
+    ).toBe(true)
+    await candidate('06_VienneseWaltz-Libiamo').selectOption('タンゴ')
+    await candidate('07_R').selectOption('')
+    await dialog
+      .getByRole('button', { name: '種目を保存', exact: true })
+      .click()
+    await expect(dialog).toHaveCount(0)
+    await expect(toast).toHaveText('2曲のダンス種目を登録しました。')
+    expect((await loadTracks()).slice(3, 7).map(({ tags }) => tags)).toEqual([
+      [],
+      ['ジャイブ'],
+      ['タンゴ'],
+      [],
+    ])
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })

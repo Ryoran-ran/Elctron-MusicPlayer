@@ -92,3 +92,34 @@
   display: block;
   color: var(--muted);
 }
+.dance-style-suggestions-help {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.album-editor .dance-style-suggestions label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(148px, 43%);
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 6px 0;
+}
+.album-editor .dance-style-suggestions select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  padding: 4px 8px;
+}
+@media (max-width: 420px) {
+  .album-editor .dance-style-suggestions label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
