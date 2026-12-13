@@ -136,6 +136,22 @@ test('album overflow round trips a CSV and previews changes before updating', as
     const overflow = page.getByRole('button', {
       name: '01 Waltz Practiceのアルバム操作',
     })
+    const editAlbum = page.getByRole('button', {
+      name: '情報を編集',
+      exact: true,
+    })
+    const info = await openNativePlayerInfo(page)
+    for (const width of [920, 1280]) {
+      await page.setViewportSize({ width, height: 760 })
+      const [edit, more] = await Promise.all([
+        editAlbum.boundingBox(),
+        overflow.boundingBox(),
+      ])
+      expect(more!.y).toBeCloseTo(edit!.y, 0)
+      expect(more!.x - (edit!.x + edit!.width)).toBeCloseTo(8, 0)
+      await expect(overflow).toBeInViewport({ ratio: 1 })
+    }
+    await info.getByRole('button', { name: '再生詳細を閉じる' }).click()
     const file = path.join(workspace, 'album.csv')
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath })
@@ -2856,12 +2872,35 @@ test('album and track tags edit, filter across albums, preserve playback and per
       name: '絞り込みタグを追加',
       exact: true,
     })
-    await filter.selectOption('ワルツ')
+    const styleFilter = page.getByRole('combobox', {
+      name: '絞り込み種目を追加',
+      exact: true,
+    })
+    await expect(filter.locator('option[value="ワルツ"]')).toHaveCount(0)
+    await expect(styleFilter.locator('option[value="デモ"]')).toHaveCount(0)
+    await expect(
+      styleFilter.locator(
+        'optgroup[label="スタンダード"] option[value="ワルツ"]',
+      ),
+    ).toHaveCount(1)
+    await styleFilter.selectOption('ワルツ')
     await expect(page.locator('.album-card')).toHaveCount(2)
     await expect(page.locator('.tag-result')).toHaveCount(2)
     await filter.selectOption('デモ')
     await expect(page.locator('.album-card')).toHaveCount(1)
     await expect(page.locator('.tag-result')).toHaveCount(1)
+    await page.reload()
+    await expect(
+      page
+        .getByRole('group', { name: 'ダンス種目', exact: true })
+        .getByRole('button', { name: '絞り込み「ワルツ」を解除' }),
+    ).toBeVisible()
+    await expect(
+      page
+        .getByRole('group', { name: 'その他のタグ', exact: true })
+        .getByRole('button', { name: '絞り込み「デモ」を解除' }),
+    ).toBeVisible()
+    await expect(page.locator('.album-card')).toHaveCount(1)
     await page.setViewportSize({ width: 920, height: 640 })
     await setTagPriority(true)
     const result = page.locator('.tag-result')
@@ -2896,7 +2935,10 @@ test('album and track tags edit, filter across albums, preserve playback and per
       name: '曲名・種目で絞り込む',
       exact: true,
     })
-    await expect(albumSearch.getByText('タグ2件')).toBeVisible()
+    await expect(albumSearch.getByText('1種目', { exact: true })).toBeVisible()
+    await expect(
+      albumSearch.getByText('タグ1件', { exact: true }),
+    ).toBeVisible()
     await albumSearch.click()
     const searchDialog = page.getByRole('dialog', {
       name: 'アルバム内を絞り込む',
@@ -2910,7 +2952,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
     await page.getByRole('button', { name: '停止', exact: true }).click()
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
-    await filter.selectOption('ルンバ')
+    await styleFilter.selectOption('ルンバ')
     await filter.selectOption('デモ')
     await expect(page.locator('.album-card')).toHaveCount(0)
     await expect(page.locator('.tag-result')).toHaveCount(0)

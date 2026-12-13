@@ -1220,7 +1220,7 @@ svg {
 }
 .album-detail {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 30px;
   margin-bottom: 35px;
 }
@@ -1376,33 +1376,51 @@ svg {
   width: 100%;
   display: block;
 }
+.cover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
 .cover-edit {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  font-size: 10px;
+  gap: 5px;
+  font-size: 11px;
   color: #83729f;
-  padding: 11px 5px 0;
-  width: 100%;
+  padding: 6px 4px;
+  min-height: 30px;
+  border-radius: 6px;
+}
+.cover-edit:hover:not(:disabled) {
+  background: #f0ebfa;
 }
 .album-information {
   min-width: 0;
 }
-.album-title-row {
+.album-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin: 12px 0;
+  gap: 8px;
+  margin-bottom: 16px;
 }
-.album-information .album-title-row h1 {
-  margin: 0;
-}
-.edit-album-button {
+.album-actions > .button {
   font-size: 11px;
   padding: 9px 12px;
   min-height: 38px;
+}
+.album-actions > .track-menu-trigger {
+  flex: 0 0 38px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+}
+.album-actions > .track-menu-trigger:hover:not(:disabled),
+.album-actions > .track-menu-trigger[aria-expanded='true'] {
+  background: #f1eefa;
 }
 .album-memo {
   white-space: pre-wrap;
@@ -1617,10 +1635,22 @@ svg {
   border-radius: 9px;
   background: #fff;
 }
-.tag-filter label {
+.tag-filter-groups {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  min-width: 0;
+}
+.tag-filter-groups > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.tag-filter-control {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   font-size: 11px;
   color: #766197;
 }
@@ -1631,6 +1661,7 @@ svg {
   padding: 6px;
   border-radius: 5px;
   background: #fff;
+  min-width: 0;
   max-width: 210px;
 }
 .tag-filter .tag-help {
@@ -1709,8 +1740,11 @@ svg {
   background: #f0ebfa;
 }
 .drop-hint {
+  display: block;
+  text-align: center;
+  margin-top: 3px;
   font-size: 9px;
-  color: #aaa6ba;
+  color: var(--muted);
 }
 .track-heading {
   display: flex;
@@ -3234,10 +3268,6 @@ svg {
   }
   .album-information h1 {
     font-size: 25px;
-  }
-  .drop-hint {
-    line-height: 1.8;
-    display: block;
   }
   .album-grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown, Search, X } from 'lucide-react'
-import type { DanceStyle } from '../../shared/tags'
+import {
+  danceStyle,
+  otherTrackTags,
+  trackDanceStyles,
+  type DanceStyle,
+} from '../../shared/tags'
 import { DanceStyleGroups, TagFilter } from './Tags'
 import '../styles/album-search.css'
 
@@ -22,6 +27,8 @@ export function AlbumSearch({
 }: SearchProps) {
   const [open, setOpen] = useState(false)
   const summary = useId()
+  const styleCount = trackDanceStyles([...styles, ...(tags ?? [])]).length
+  const tagCount = otherTrackTags(tags ?? []).length
   return (
     <>
       <button
@@ -37,8 +44,8 @@ export function AlbumSearch({
         <Search size={19} aria-hidden="true" />
         <span id={summary} className="album-search-summary">
           <span>{query || '曲名・種目で絞り込む'}</span>
-          {styles.length > 0 && <small>{styles.length}種目</small>}
-          {!!tags?.length && <small>タグ{tags.length}件</small>}
+          {styleCount > 0 && <small>{styleCount}種目</small>}
+          {tagCount > 0 && <small>タグ{tagCount}件</small>}
         </span>
         <ChevronDown size={17} aria-hidden="true" />
       </button>
@@ -150,7 +157,9 @@ function AlbumSearchDialog({
         )}
         {!!(tagOptions?.length || draftTags.length) && (
           <details open={!!tags?.length || undefined}>
-            <summary>タグ</summary>
+            <summary>
+              {draftTags.some(danceStyle) ? '追加の絞り込み' : 'その他のタグ'}
+            </summary>
             <TagFilter
               tags={tagOptions ?? []}
               selected={draftTags}

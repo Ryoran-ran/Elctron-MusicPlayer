@@ -1248,35 +1248,46 @@ export default function App() {
                       token={library.token}
                     />
                   </button>
-                  <button
-                    className="cover-edit"
-                    disabled={busy || !ready}
-                    onClick={() =>
-                      void operation(
-                        () => window.libraryApi.chooseCover(selected.id),
-                        'ジャケット画像を保存しました。',
-                      )
-                    }
-                  >
-                    <ImagePlus size={16} /> 画像を
-                    {selected.coverPath ? '変更' : '登録'}
-                  </button>
-                  {selected.coverPath && (
+                  <div className="cover-actions">
                     <button
                       className="cover-edit"
                       disabled={busy || !ready}
-                      onClick={() => setAdjustingCover(selected)}
+                      onClick={() =>
+                        void operation(
+                          () => window.libraryApi.chooseCover(selected.id),
+                          'ジャケット画像を保存しました。',
+                        )
+                      }
                     >
-                      <Move size={15} /> 画像の位置を調整
+                      <ImagePlus size={16} /> 画像を
+                      {selected.coverPath ? '変更' : '登録'}
                     </button>
-                  )}
+                    {selected.coverPath && (
+                      <button
+                        className="cover-edit"
+                        aria-label="画像の位置を調整"
+                        disabled={busy || !ready}
+                        onClick={() => setAdjustingCover(selected)}
+                      >
+                        <Move size={15} /> 位置を調整
+                      </button>
+                    )}
+                  </div>
+                  <span className="drop-hint">
+                    ドラッグ＆ドロップで画像を登録
+                  </span>
                 </div>
                 <div className="album-information">
                   <span className="eyebrow accent">YOUR CD COLLECTION</span>
-                  <div className="album-title-row">
-                    <h1>{selected.title}</h1>
+                  <h1>{selected.title}</h1>
+                  <p>{selected.artist || 'アーティスト未登録'}</p>
+                  <div
+                    className="album-actions"
+                    role="group"
+                    aria-label="アルバムの編集操作"
+                  >
                     <button
-                      className="button secondary edit-album-button"
+                      className="button secondary"
                       disabled={busy || !ready}
                       onClick={() => setEditingAlbum(selected)}
                     >
@@ -1313,7 +1324,6 @@ export default function App() {
                       ]}
                     />
                   </div>
-                  <p>{selected.artist || 'アーティスト未登録'}</p>
                   <TagList tags={selected.tags} />
                   <div className="album-stats">
                     <Disc3 size={16} />
@@ -1347,9 +1357,6 @@ export default function App() {
                   {selected.memo && (
                     <p className="album-memo">{selected.memo}</p>
                   )}
-                  <span className="drop-hint">
-                    ジャケット画像はドラッグ＆ドロップでも登録できます
-                  </span>
                 </div>
               </section>
               <AudioDropZone
@@ -1405,7 +1412,7 @@ export default function App() {
                   styles={selectedStyles}
                   options={styleOptions}
                   tags={tagFilters}
-                  tagOptions={allTags}
+                  tagOptions={otherTrackTags(allTags)}
                   onApply={({ tags, ...search }) => {
                     setAlbumSearch(search)
                     setTagFilters(tags)
