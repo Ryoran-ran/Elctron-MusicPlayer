@@ -2,6 +2,7 @@ import type { Album, Track } from './types'
 
 export const MAX_TAGS = 20
 export const MAX_TAG_LENGTH = 30
+export const TAG_SEPARATOR = /[,，、\n]/u
 
 const DANCE_STYLE_GROUPS = [
   {
@@ -203,10 +204,7 @@ export function matchesAlbumTrack(
 }
 
 export function splitTags(value: string): string[] {
-  return value
-    .split(/[,，、\n]/u)
-    .map(normalizeTag)
-    .filter(Boolean)
+  return value.split(TAG_SEPARATOR).map(normalizeTag).filter(Boolean)
 }
 
 export function uniqueTags(tags: readonly string[]): string[] {

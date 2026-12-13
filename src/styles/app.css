@@ -1593,9 +1593,6 @@ svg {
 .tag-input {
   margin: 12px 0;
 }
-.tag-input > label {
-  display: block;
-}
 .album-editor .tag-input input {
   margin-bottom: 3px;
 }

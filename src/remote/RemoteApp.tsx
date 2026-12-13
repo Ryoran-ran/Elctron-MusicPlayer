@@ -1479,6 +1479,65 @@ export function RemoteApp({
       )}
     </section>
   )
+  const albumOpen = album && (tab === 'albums' || (tab === 'groups' && group))
+  const librarySearch = (
+    <div className="remote-search">
+      {albumOpen && styleOptions.length > 0 ? (
+        <AlbumSearch
+          key={album.id}
+          query={query}
+          styles={selectedStyles}
+          options={styleOptions}
+          onApply={(search) => {
+            setQuery(search.query)
+            setAlbumStyles(search.styles)
+          }}
+        />
+      ) : (
+        <div>
+          <Search size={19} />
+          <input
+            type="search"
+            aria-label={
+              tab === 'groups' && !group
+                ? 'グループを検索'
+                : '曲・アルバムを検索'
+            }
+            placeholder={
+              tab === 'groups' && !group
+                ? 'グループ名で検索'
+                : '曲名・アルバム名で検索'
+            }
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
+            <button
+              className="remote-icon"
+              aria-label="検索をクリア"
+              onClick={() => setQuery('')}
+            >
+              <X size={17} />
+            </button>
+          )}
+        </div>
+      )}
+      {tab === 'albums' && !album && !!library?.groups.length && (
+        <select
+          aria-label="グループで絞り込み"
+          value={groupId}
+          onChange={(event) => setGroupId(Number(event.target.value))}
+        >
+          <option value={0}>すべてのグループ</option>
+          {library.groups.map((group) => (
+            <option value={group.id} key={group.id}>
+              {group.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  )
   return (
     <CoverLoaderContext.Provider value={coverLoader}>
       <div
@@ -1491,7 +1550,7 @@ export function RemoteApp({
           {typeof header === 'function'
             ? header({ title: pageTitle, openOwnership })
             : header}
-          {album && (tab === 'albums' || (tab === 'groups' && group)) && (
+          {albumOpen && (
             <div className="remote-album-back">
               <button className="remote-back" onClick={backFromAlbum}>
                 <ArrowLeft size={18} />
@@ -1554,62 +1613,7 @@ export function RemoteApp({
               </>
             )}
             {desktopLayout && tab === 'albums' && !album && libraryIntro}
-            <div className="remote-search">
-              {album && styleOptions.length > 0 ? (
-                <AlbumSearch
-                  key={album.id}
-                  query={query}
-                  styles={selectedStyles}
-                  options={styleOptions}
-                  onApply={(search) => {
-                    setQuery(search.query)
-                    setAlbumStyles(search.styles)
-                  }}
-                />
-              ) : (
-                <div>
-                  <Search size={19} />
-                  <input
-                    type="search"
-                    aria-label={
-                      tab === 'groups' && !group
-                        ? 'グループを検索'
-                        : '曲・アルバムを検索'
-                    }
-                    placeholder={
-                      tab === 'groups' && !group
-                        ? 'グループ名で検索'
-                        : '曲名・アルバム名で検索'
-                    }
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                  {query && (
-                    <button
-                      className="remote-icon"
-                      aria-label="検索をクリア"
-                      onClick={() => setQuery('')}
-                    >
-                      <X size={17} />
-                    </button>
-                  )}
-                </div>
-              )}
-              {tab === 'albums' && !album && !!library?.groups.length && (
-                <select
-                  aria-label="グループで絞り込み"
-                  value={groupId}
-                  onChange={(event) => setGroupId(Number(event.target.value))}
-                >
-                  <option value={0}>すべてのグループ</option>
-                  {library.groups.map((group) => (
-                    <option value={group.id} key={group.id}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
+            {!albumOpen && librarySearch}
             {(tab === 'albums' || (tab === 'groups' && group)) &&
               (album ? (
                 <>
@@ -1685,6 +1689,7 @@ export function RemoteApp({
                       />
                     )}
                   </div>
+                  {librarySearch}
                   {visibleAlbumTracks.map(({ track, index }, visibleIndex) =>
                     trackRow(
                       { album, track },

@@ -355,6 +355,16 @@ function trackTitle(page: Page, title: string) {
     has: page.getByText(title, { exact: true }),
   })
 }
+async function expectAlbumSearchPosition(page: Page) {
+  const library = page.locator('.remote-library')
+  const [heading, search, firstTrack] = await Promise.all([
+    library.locator('.remote-album-heading').boundingBox(),
+    library.locator('.remote-search').boundingBox(),
+    library.locator('.remote-track').first().boundingBox(),
+  ])
+  expect(search!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height)
+  expect(search!.y + search!.height).toBeLessThanOrEqual(firstTrack!.y)
+}
 async function selectAndStart(page: Page, title: string) {
   await trackTitle(page, title).click()
   await page
@@ -2327,13 +2337,36 @@ test('Portable imports folders and manages directly imported albums offline', as
       .getByRole('button', { name: 'アルバム情報を編集' })
       .click()
     const albumEditor = page.getByRole('dialog', { name: 'アルバム情報を編集' })
-    await expectFixedEditorFooter(albumEditor)
+    const danceSection = albumEditor
+      .locator('summary')
+      .filter({ hasText: 'ダンス種目' })
+    const tagsSection = albumEditor
+      .locator('summary')
+      .filter({ hasText: 'その他のタグ' })
+    const otherTags = albumEditor.getByRole('textbox', {
+      name: 'その他のタグ',
+    })
+    const albumWaltz = albumEditor.getByRole('button', {
+      name: 'ワルツ',
+      exact: true,
+    })
+    await expect(albumEditor.getByRole('heading')).toBeFocused()
+    await expect(albumEditor.getByLabel('メモ')).toBeInViewport({ ratio: 1 })
+    await expect(danceSection).toBeInViewport({ ratio: 1 })
+    await expect(tagsSection).toBeInViewport({ ratio: 1 })
+    await expect(albumWaltz).toBeHidden()
+    await expect(otherTags).toBeHidden()
     await albumEditor.getByLabel('アルバム名').fill('Lesson')
     await albumEditor.getByLabel('アーティスト名').fill('My band')
-    await albumEditor
-      .getByRole('textbox', { name: 'その他のタグ' })
-      .fill('パーティ')
     await albumEditor.getByLabel('メモ').fill('レッスン用')
+    await danceSection.click()
+    await expectFixedEditorFooter(albumEditor)
+    await albumWaltz.click()
+    await expect(danceSection).toContainText('ワルツ')
+    await tagsSection.click()
+    await expect(albumWaltz).toBeHidden()
+    await otherTags.fill('パーティ')
+    await expect(tagsSection).toContainText('パーティ')
     await albumEditor.getByRole('button', { name: '保存する' }).click()
     await expect(page.getByRole('heading', { name: 'Lesson' })).toBeVisible()
     await expect(page.getByText('レッスン用', { exact: true })).toBeVisible()
@@ -2387,11 +2420,27 @@ test('Portable imports folders and manages directly imported albums offline', as
       .click()
     const trackEditor = page.getByRole('dialog', { name: '曲の情報を編集' })
     await expectFixedEditorFooter(trackEditor)
+    const danceStyles = trackEditor.getByRole('group', {
+      name: 'ダンス種目',
+      exact: true,
+    })
+    const trackTags = trackEditor.getByRole('group', {
+      name: 'その他のタグの編集',
+      exact: true,
+    })
+    await expect(danceStyles).toHaveCSS('border-top-width', '1px')
+    await expect(trackTags).toHaveCSS('border-top-width', '1px')
+    const [stylesBounds, tagsBounds] = await Promise.all([
+      danceStyles.boundingBox(),
+      trackTags.boundingBox(),
+    ])
+    expect(tagsBounds!.y).toBeGreaterThan(
+      stylesBounds!.y + stylesBounds!.height,
+    )
     await expect(
-      trackEditor.getByRole('group', { name: 'その他のタグ候補' }),
+      trackTags.getByRole('group', { name: 'その他のタグ候補' }),
     ).toBeVisible()
-    await trackEditor
-      .getByRole('group', { name: 'ダンス種目' })
+    await danceStyles
       .getByRole('group', { name: 'スタンダード', exact: true })
       .getByRole('button', { name: 'ワルツ', exact: true })
       .click()
@@ -2399,9 +2448,22 @@ test('Portable imports folders and manages directly imported albums offline', as
       .getByRole('group', { name: 'パーティダンス', exact: true })
       .getByRole('button', { name: 'ジルバ', exact: true })
     await jitterbug.click()
-    await trackEditor
-      .getByRole('textbox', { name: 'その他のタグ' })
-      .fill('デモ, レッスン, 予備')
+    const trackTagInput = trackTags.getByRole('textbox', {
+      name: 'その他のタグ',
+    })
+    await trackTagInput.fill('デモ、、予備')
+    await trackTagInput.evaluate((input: HTMLInputElement) =>
+      input.setSelectionRange(3, 3),
+    )
+    await page.keyboard.insertText('れ')
+    const tagSuggestions = trackTags.getByRole('group', {
+      name: 'その他のタグ候補',
+    })
+    await expect(tagSuggestions.getByRole('button')).toHaveCount(1)
+    await tagSuggestions
+      .getByRole('button', { name: '＋ レッスン', exact: true })
+      .click()
+    await expect(trackTagInput).toHaveValue('デモ, レッスン, 予備')
     await expect(
       trackEditor.getByRole('button', { name: 'タグ「デモ」を外す' }),
     ).toBeVisible()
@@ -2482,15 +2544,16 @@ test('Portable imports folders and manages directly imported albums offline', as
     )
       .getByRole('button', { name: 'アルバム情報を編集' })
       .click()
+    await expect(danceSection).toContainText('ワルツ')
+    await expect(tagsSection).toContainText('パーティ')
+    await tagsSection.click()
     await expect(
       albumEditor.getByRole('group', { name: 'その他のタグ候補' }),
     ).toHaveCount(0)
     await expect(
       albumEditor.getByRole('button', { name: 'タグ「パーティ」を外す' }),
     ).toHaveCount(0)
-    await expect(
-      albumEditor.getByRole('textbox', { name: 'その他のタグ' }),
-    ).toHaveValue('パーティ')
+    await expect(otherTags).toHaveValue('パーティ')
     await albumEditor.getByRole('button', { name: 'キャンセル' }).click()
     await (
       await albumMenu(page, 'Lesson')
@@ -2772,6 +2835,7 @@ test('Portable reload restores an offline album, selected song, query and scroll
     })
     expect(listTop).toBeGreaterThan(0)
     await albumCard.click()
+    await expectAlbumSearchPosition(page)
     await search.fill('Practice')
     await search.blur()
     const selection = page.getByRole('button', {
@@ -4806,6 +4870,7 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
       await expect(searchDialog).toHaveCount(0)
     }
     await page.setViewportSize({ width: 320, height: 568 })
+    await expectAlbumSearchPosition(page)
     await filter.click()
     await expect(searchDialog.getByRole('checkbox')).toHaveCount(3)
     await expect(apply).toBeInViewport({ ratio: 1 })
@@ -4831,6 +4896,7 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
     await downloadAlbum(page, 'Style Lesson')
     await expect.poll(() => counts(page)).toEqual({ tracks: 4, media: 4 })
     await page.setViewportSize({ width: 1280, height: 860 })
+    await expectAlbumSearchPosition(page)
 
     const footer = page.getByRole('contentinfo', { name: '再生操作' })
     const mode = footer.getByRole('combobox', {

@@ -194,6 +194,7 @@ export function PortableLibraryEditors({
       return (
         <AlbumEditor
           album={{ ...album, memo: album.memo ?? '' }}
+          compact
           tagSuggestions={[...tags]}
           showOtherTagSuggestions={showOtherTagSuggestions}
           showSelectedOtherTags={showOtherTagSuggestions}

@@ -2685,9 +2685,11 @@ test('album and track tags edit, filter across albums, preserve playback and per
     editor = page.getByRole('dialog', { name: '曲の情報を編集' })
     await expectFixedEditorFooter(editor)
     await editor.getByRole('spinbutton', { name: 'BPM' }).fill('92.5')
-    await editor
-      .getByRole('textbox', { name: 'その他のタグ', exact: true })
-      .fill('ﾜﾙﾂ, ワルツ, 練習, 本番')
+    const otherTagInput = editor.getByRole('textbox', {
+      name: 'その他のタグ',
+      exact: true,
+    })
+    await otherTagInput.fill('ﾜﾙﾂ, ワルツ, 練習, 本番, お気')
     const styles = editor.getByRole('group', {
       name: 'ダンス種目',
       exact: true,
@@ -2708,9 +2710,17 @@ test('album and track tags edit, filter across albums, preserve playback and per
         .getByRole('group', { name: 'ダンス種目' })
         .getByRole('button', { name: 'ワルツ', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
-    await editor
+    const suggestions = editor.getByRole('group', { name: 'その他のタグ候補' })
+    await expect(suggestions.getByRole('button')).toHaveCount(1)
+    await expect(
+      editor.getByRole('button', { name: 'タグ「お気」を外す' }),
+    ).toHaveCount(0)
+    await suggestions
       .getByRole('button', { name: '＋ お気に入り', exact: true })
       .click()
+    await expect(otherTagInput).toHaveValue(
+      'ワルツ, ワルツ, 練習, 本番, お気に入り',
+    )
     await page.screenshot({
       path: 'test-results/tag-editor.png',
       fullPage: true,

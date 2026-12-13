@@ -13,6 +13,7 @@ interface AlbumEditorProps {
   tagSuggestions: string[]
   showOtherTagSuggestions: boolean
   showSelectedOtherTags?: boolean
+  compact?: boolean
 }
 
 export function AlbumEditor({
@@ -22,8 +23,10 @@ export function AlbumEditor({
   tagSuggestions,
   showOtherTagSuggestions,
   showSelectedOtherTags,
+  compact = false,
 }: AlbumEditorProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const titleInput = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState(album.title)
   const [artist, setArtist] = useState(album.artist)
@@ -35,9 +38,10 @@ export function AlbumEditor({
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
-    titleInput.current?.select()
+    if (compact) heading.current?.focus({ preventScroll: true })
+    else titleInput.current?.select()
     return () => element?.close()
-  }, [])
+  }, [compact])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -64,10 +68,25 @@ export function AlbumEditor({
     }
   }
 
+  const memoField = (
+    <div className="album-metadata-field">
+      <label htmlFor="album-memo">メモ</label>
+      <textarea
+        id="album-memo"
+        name="memo"
+        rows={compact ? 2 : 5}
+        value={memo}
+        onChange={(event) => setMemo(event.target.value)}
+        maxLength={5000}
+        placeholder="レッスンの用途や、CDについてのメモなど"
+      />
+    </div>
+  )
+
   return (
     <dialog
       ref={dialog}
-      className="album-editor editor-with-footer"
+      className={`album-editor editor-with-footer${compact ? ' album-editor-compact' : ''}`}
       aria-labelledby="album-editor-title"
       onCancel={(event) => {
         event.preventDefault()
@@ -75,7 +94,13 @@ export function AlbumEditor({
       }}
     >
       <header className="editor-heading">
-        <h2 id="album-editor-title">アルバム情報を編集</h2>
+        <h2
+          id="album-editor-title"
+          ref={heading}
+          tabIndex={compact ? -1 : undefined}
+        >
+          アルバム情報を編集
+        </h2>
         <button
           type="button"
           className="icon-button"
@@ -88,49 +113,48 @@ export function AlbumEditor({
       </header>
       <form onSubmit={(event) => void submit(event)}>
         <div className="editor-form-fields">
-          <p className="editor-description">
-            CD棚に表示する情報を変更できます。
-          </p>
-          <fieldset disabled={saving}>
-            <label htmlFor="album-title">
-              アルバム名 <span className="field-required">必須</span>
-            </label>
-            <input
-              ref={titleInput}
-              id="album-title"
-              name="title"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              maxLength={200}
-              required
-              autoComplete="off"
-            />
-            <label htmlFor="album-artist">アーティスト名</label>
-            <input
-              id="album-artist"
-              name="artist"
-              value={artist}
-              onChange={(event) => setArtist(event.target.value)}
-              maxLength={200}
-              autoComplete="off"
-            />
+          {!compact && (
+            <p className="editor-description">
+              CD棚に表示する情報を変更できます。
+            </p>
+          )}
+          <fieldset className="album-metadata-fields" disabled={saving}>
+            <div className="album-metadata-field">
+              <label htmlFor="album-title">
+                アルバム名 <span className="field-required">必須</span>
+              </label>
+              <input
+                ref={titleInput}
+                id="album-title"
+                name="title"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                maxLength={200}
+                required
+                autoComplete="off"
+              />
+            </div>
+            <div className="album-metadata-field">
+              <label htmlFor="album-artist">アーティスト名</label>
+              <input
+                id="album-artist"
+                name="artist"
+                value={artist}
+                onChange={(event) => setArtist(event.target.value)}
+                maxLength={200}
+                autoComplete="off"
+              />
+            </div>
+            {compact && memoField}
             <TagInput
               value={tags}
               onChange={setTags}
               suggestions={tagSuggestions}
               showOtherSuggestions={showOtherTagSuggestions}
               showSelectedOtherTags={showSelectedOtherTags}
+              collapsible={compact}
             />
-            <label htmlFor="album-memo">メモ</label>
-            <textarea
-              id="album-memo"
-              name="memo"
-              rows={5}
-              value={memo}
-              onChange={(event) => setMemo(event.target.value)}
-              maxLength={5000}
-              placeholder="レッスンの用途や、CDについてのメモなど"
-            />
+            {!compact && memoField}
           </fieldset>
         </div>
         <EditorSaveFooter
