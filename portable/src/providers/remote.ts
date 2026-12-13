@@ -4,6 +4,7 @@ import {
   portableAudioSchema,
   PORTABLE_MAX_BYTES,
 } from '../../../shared/portable'
+import { cdCatalogRequestPath } from '../../../shared/cd-catalog'
 import {
   REMOTE_EVENTS_PATH,
   REMOTE_STATE_PATH,
@@ -283,13 +284,13 @@ export class RemoteProvider implements MusicClient {
   }
   async fetchCdCatalog(reference: string): Promise<string> {
     const result = await this.json<{ html: string }>(
-      `/api/portable/cd-catalog?${new URLSearchParams({ ref: reference })}`,
+      cdCatalogRequestPath(reference),
     )
     return result.html
   }
   async fetchCdCatalogCover(reference: string, cover: string): Promise<string> {
     const result = await this.json<{ image: string }>(
-      `/api/portable/cd-catalog?${new URLSearchParams({ ref: reference, cover })}`,
+      cdCatalogRequestPath(reference, cover),
     )
     return result.image
   }

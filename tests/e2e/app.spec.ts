@@ -4934,6 +4934,9 @@ test('album batch editor registers a dance style for a selected range and review
     await expect(dialog.getByRole('menu')).toHaveCount(0)
     await expect(tools).toBeFocused()
     await expect(checkbox(sixth.title)).toBeInViewport()
+    const trackList = dialog.getByRole('list', { name: '対象の曲' })
+    await expect(trackList.getByText('タンゴ', { exact: true })).toBeVisible()
+    await expect(trackList.getByText('種目未登録').first()).toBeVisible()
     const selectRangeAndStyle = async () => {
       await expect(dialog.getByRole('status')).toHaveText('0曲を選択中')
       const next = dialog.getByRole('button', {

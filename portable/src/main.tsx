@@ -17,6 +17,7 @@ import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
 import { LocalClient } from './providers/local-client'
 import { PortableClient } from './providers/portable-client'
+import { fetchPreviewCdCatalog } from './preview/cd-catalog'
 import { activateAppUpdate, findAppUpdate, watchAppUpdates } from './app-update'
 import {
   readPlaybackSelection,
@@ -104,6 +105,8 @@ const message = (error: unknown) =>
 const sideBySideLayout =
   '(min-width: 1000px) and (min-height: 560px) and (min-aspect-ratio: 1/1)'
 const fullSidebarLayout = '(min-width: 1280px)'
+const isDesktopPreview =
+  document.documentElement.dataset.portablePreview === 'true'
 
 function App() {
   const [launch] = useState(() => {
@@ -579,10 +582,7 @@ function App() {
     }
     window.addEventListener('pagehide', saveSelection)
     void (async () => {
-      if (
-        document.documentElement.dataset.portablePreview === 'true' &&
-        location.search !== EMPTY_PREVIEW_QUERY
-      ) {
+      if (isDesktopPreview && location.search !== EMPTY_PREVIEW_QUERY) {
         try {
           const { seedPreviewSamples } = await import('./preview/samples')
           const added = await seedPreviewSamples()
@@ -1880,13 +1880,17 @@ function App() {
           fetchCdCatalog={
             state.connected
               ? (reference) => remote.fetchCdCatalog(reference)
-              : undefined
+              : isDesktopPreview
+                ? fetchPreviewCdCatalog
+                : undefined
           }
           fetchCdCatalogCover={
             state.connected
               ? (reference, source) =>
                   remote.fetchCdCatalogCover(reference, source)
-              : undefined
+              : isDesktopPreview
+                ? fetchPreviewCdCatalog
+                : undefined
           }
           onClose={() => setLibraryEditor(null)}
           onComplete={(notice) => {

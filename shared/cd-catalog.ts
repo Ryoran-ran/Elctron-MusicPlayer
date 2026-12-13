@@ -2,6 +2,16 @@ import { danceStyle, type DanceStyle } from './tags'
 
 const shop = 'https://musicmarket.jp'
 export const MAX_CD_CATALOG_BYTES = 512 * 1024
+export const CD_CATALOG_API_PATH = '/api/portable/cd-catalog'
+
+export function cdCatalogRequestPath(
+  reference: string,
+  cover?: string,
+): string {
+  const params = new URLSearchParams({ ref: reference })
+  if (cover !== undefined) params.set('cover', cover)
+  return `${CD_CATALOG_API_PATH}?${params}`
+}
 
 export function cdCatalogUrl(reference: string): string {
   const input = reference.trim().normalize('NFKC')

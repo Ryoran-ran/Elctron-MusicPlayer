@@ -6,6 +6,19 @@ import {
 } from '../../../shared/cd-catalog'
 import { prepareCover } from './images'
 
+export function cdCatalogRequest(params: URLSearchParams) {
+  const reference = params.get('ref')
+  const cover = params.get('cover')
+  if (
+    !reference ||
+    reference.length > 512 ||
+    cover === '' ||
+    (cover?.length ?? 0) > 512
+  )
+    return null
+  return { reference, cover }
+}
+
 async function readResource(
   url: string,
   sizeLimit: number,

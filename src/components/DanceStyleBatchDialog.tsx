@@ -1,5 +1,13 @@
 import { useCallback, useRef, useState } from 'react'
-import { Disc3, LoaderCircle, Play, Square, TextSearch } from 'lucide-react'
+import {
+  Disc3,
+  LoaderCircle,
+  Play,
+  Search,
+  Square,
+  TextSearch,
+  X,
+} from 'lucide-react'
 import {
   danceStyle,
   danceStyleGroups,
@@ -60,6 +68,7 @@ export function DanceStyleBatchDialog({
   const [style, setStyle] = useState<DanceStyle | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   const selectionStatus = useRef<HTMLSpanElement>(null)
   const trackList = useRef<HTMLDivElement>(null)
   const trackScroll = useRef(0)
@@ -96,6 +105,11 @@ export function DanceStyleBatchDialog({
       : style
         ? changed.map(({ track, before }) => ({ id: track.id, before, style }))
         : []
+
+  function updateQuery(value: string) {
+    setQuery(value)
+    if (trackList.current) trackList.current.scrollTop = 0
+  }
 
   function openSuggestions() {
     trackScroll.current = trackList.current?.scrollTop ?? 0
@@ -170,25 +184,11 @@ export function DanceStyleBatchDialog({
         <div className="dance-style-batch-header">
           <div className="dance-style-batch-summary">
             <strong title={title}>{title}</strong>
-            <div className="dance-style-batch-selection">
-              <span role="status" tabIndex={-1} ref={selectionStatus}>
-                {step === 'suggestions'
-                  ? `${changes.length}曲を登録予定`
-                  : `${targets.length}曲を選択中`}
-              </span>
-              {step === 'tracks' && !!targets.length && (
-                <button
-                  type="button"
-                  className="dance-style-batch-clear"
-                  onClick={() => {
-                    selection.clear()
-                    selectionStatus.current?.focus({ preventScroll: true })
-                  }}
-                >
-                  選択を解除
-                </button>
-              )}
-            </div>
+            <span role="status" tabIndex={-1} ref={selectionStatus}>
+              {step === 'suggestions'
+                ? `${changes.length}曲を登録予定`
+                : `${targets.length}曲を選択中`}
+            </span>
           </div>
           {step === 'suggestions' ? (
             <h3 tabIndex={-1} ref={focusStep} key="suggestions">
@@ -203,28 +203,58 @@ export function DanceStyleBatchDialog({
               <h3 tabIndex={-1} ref={focusStep} key="tracks">
                 対象の曲を選ぶ
               </h3>
-              <input
-                type="search"
-                aria-label="曲名で絞り込む"
-                placeholder="曲名で絞り込む"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.currentTarget.value)
-                  if (trackList.current) trackList.current.scrollTop = 0
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.preventDefault()
-                }}
-              />
+              <div className="dance-style-batch-search">
+                <Search size={17} aria-hidden="true" />
+                <input
+                  ref={searchInput}
+                  type="search"
+                  aria-label="曲名で絞り込む"
+                  placeholder="曲名で絞り込む"
+                  value={query}
+                  onChange={(event) => updateQuery(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing)
+                      event.preventDefault()
+                  }}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="検索をクリア"
+                    onClick={() => {
+                      updateQuery('')
+                      searchInput.current?.focus({ preventScroll: true })
+                    }}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
               <div className="dance-style-batch-buttons">
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={visibleIds.every((id) => selected.has(id))}
-                  onClick={() => selection.include(visibleIds)}
-                >
-                  {search ? '表示中をすべて選択' : 'すべて選択'}
-                </button>
+                <div className="dance-style-batch-selection-actions">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={visibleIds.every((id) => selected.has(id))}
+                    onClick={() => selection.include(visibleIds)}
+                  >
+                    {search ? '結果を選択' : 'すべて選択'}
+                  </button>
+                  {!!targets.length && (
+                    <button
+                      type="button"
+                      className="dance-style-batch-clear"
+                      aria-label="選択を解除"
+                      onClick={() => {
+                        selection.clear()
+                        selectionStatus.current?.focus({ preventScroll: true })
+                      }}
+                    >
+                      解除
+                    </button>
+                  )}
+                </div>
                 <TrackMenu
                   label="種目・BPM"
                   triggerText="種目・BPM"
@@ -423,10 +453,18 @@ export function DanceStyleBatchDialog({
                           selection.change(track.id, event, visibleIds)
                         }
                       />
-                      <span>
+                      <span
+                        className="dance-style-batch-track-title"
+                        title={track.title}
+                      >
                         {track.title}
-                        {!!styles.length && <small>{styles.join('・')}</small>}
                       </span>
+                      <small
+                        className="dance-style-batch-track-style"
+                        data-unassigned={styles.length ? undefined : ''}
+                      >
+                        {styles.length ? styles.join('・') : '種目未登録'}
+                      </small>
                     </label>
                   </li>
                 )

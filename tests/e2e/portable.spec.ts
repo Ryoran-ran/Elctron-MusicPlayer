@@ -8035,6 +8035,94 @@ test('choosing a QR photo stops capture and cancelling or closing discards late 
   }
 })
 
+test('Portable preview imports a CD catalog and cover without pairing to the PC', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-preview-cd-catalog-'))
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    await app.evaluate(({ nativeImage }) => {
+      const original = globalThis.fetch
+      const image = nativeImage
+        .createFromBitmap(Buffer.from([30, 80, 140, 255]), {
+          width: 1,
+          height: 1,
+        })
+        .toPNG()
+      globalThis.fetch = async (input, options) => {
+        if (String(input) === 'https://musicmarket.jp/Jacket/1633.jpg')
+          return new Response(new Uint8Array(image), {
+            headers: { 'Content-Type': 'image/png' },
+          })
+        if (String(input) === 'https://musicmarket.jp/www_imp_CD/D1633.htm')
+          return new Response(
+            '<img src="../Jacket/1633.jpg"><table><tr><td>1</td><td>First</td><td>タンゴ</td><td>31</td><td>0:30</td></tr></table>',
+            { headers: { 'Content-Type': 'text/html' } },
+          )
+        return original(input, options)
+      }
+    })
+    const pc = await app.firstWindow()
+    await pc.getByRole('button', { name: '設定', exact: true }).click()
+    const [preview] = await Promise.all([
+      app.waitForEvent('window'),
+      pc.getByRole('button', { name: '空のテスト画面を開く' }).click(),
+    ])
+    await expect(networkStatus(preview)).toContainText('PC未接続')
+    await importAudioFiles(preview, [
+      { name: 'First.wav', mimeType: 'audio/wav', buffer: silence() },
+    ])
+    await closeMenu(preview)
+    await preview.getByRole('button', { name: '端末から取り込み 1曲' }).click()
+    await (
+      await albumMenu(preview, '端末から取り込み')
+    )
+      .getByRole('button', { name: 'まとめて編集', exact: true })
+      .click()
+    await preview
+      .getByRole('button', { name: '種目・BPM', exact: true })
+      .click()
+    await preview
+      .getByRole('menuitem', { name: 'CD情報から種目・BPMを取得' })
+      .click()
+    const catalog = preview.getByRole('dialog', {
+      name: 'CD情報から種目・BPMを取得',
+    })
+    const reference = catalog.getByLabel('フオノのCD品番・曲目ページURL')
+    await reference.fill('D1633')
+    await catalog.getByRole('button', { name: '曲目と照合' }).click()
+    await expect(
+      catalog.getByRole('img', { name: 'CDのジャケット画像' }),
+    ).toHaveJSProperty('naturalWidth', 1)
+    await catalog
+      .getByRole('button', { name: 'このジャケット画像を登録' })
+      .click()
+    await catalog.getByRole('radio', { name: '小節/分 MPM' }).check()
+    await expect(catalog.getByText('保存するBPM 124')).toBeVisible()
+    await catalog.getByRole('button', { name: 'CD情報を保存' }).click()
+    await expect(catalog).toHaveCount(0)
+    await expect(
+      preview.locator('.remote-album-heading .remote-cover img'),
+    ).toHaveJSProperty('naturalWidth', 1)
+    await (
+      await trackMenu(preview, 'First')
+    )
+      .getByRole('button', { name: '曲の情報を編集', exact: true })
+      .click()
+    const editor = preview.getByRole('dialog', { name: '曲の情報を編集' })
+    await expect(editor.getByRole('spinbutton', { name: 'BPM' })).toHaveValue(
+      '124',
+    )
+    await expect(
+      editor.getByRole('button', { name: 'タンゴ', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    const api = new URL('/api/portable/cd-catalog?ref=D1633', preview.url())
+    expect((await fetch(api)).status).toBe(403)
+  } finally {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable album batch editor saves selected tracks and title suggestions', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-style-batch-'))
   const host = await server()
@@ -8149,16 +8237,20 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await search.fill('ＴＨＩＲＤ')
     await expect(dialog.getByRole('checkbox')).toHaveCount(1)
     const selectVisible = dialog.getByRole('button', {
-      name: '表示中をすべて選択',
+      name: '結果を選択',
     })
     expect((await selectVisible.boundingBox())?.y).toBe(
       (await tools.boundingBox())?.y,
     )
     await selectVisible.click()
     await expect(dialog.getByRole('status')).toHaveText('2曲を選択中')
+    await expect(selectVisible).toHaveCSS('height', '44px')
     await dialog.getByRole('button', { name: '選択を解除' }).click()
     await expect(dialog.getByRole('status')).toHaveText('0曲を選択中')
-    await search.fill('')
+    await dialog.getByRole('button', { name: '検索をクリア' }).click()
+    await expect(search).toBeFocused()
+    await expect(search).toHaveValue('')
+    await expect(dialog.getByRole('checkbox')).toHaveCount(8)
     await dialog
       .getByRole('checkbox', { name: 'Firstを選択', exact: true })
       .check()

@@ -3,12 +3,18 @@ import { access, readFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { CD_CATALOG_API_PATH } from '../../../shared/cd-catalog'
 import {
   EMPTY_PREVIEW_QUERY,
   PREVIEW_VIEWPORTS,
   type PreviewMode,
   type PreviewViewport,
 } from '../../../shared/preview'
+import {
+  cdCatalogRequest,
+  fetchCdCatalog,
+  fetchCdCatalogCover,
+} from './cd-catalog'
 
 const types: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -93,10 +99,53 @@ export class PortablePreview {
     const server = createServer((request, response) => {
       void (async () => {
         const url = new URL(request.url ?? '/', this.origin)
-        const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
         if (
           request.headers.host !== new URL(this.origin).host ||
-          request.method !== 'GET' ||
+          request.method !== 'GET'
+        ) {
+          response.writeHead(404).end()
+          return
+        }
+        if (url.pathname === CD_CATALOG_API_PATH) {
+          if (request.headers['sec-fetch-site'] !== 'same-origin') {
+            response.writeHead(403).end()
+            return
+          }
+          const send = (status: number, payload: object) =>
+            response
+              .writeHead(status, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+              })
+              .end(JSON.stringify(payload))
+          const query = cdCatalogRequest(url.searchParams)
+          if (!query) {
+            send(400, {
+              message: 'CDの品番または曲目ページを確認してください。',
+            })
+            return
+          }
+          const { reference, cover } = query
+          try {
+            send(
+              200,
+              cover
+                ? { image: await fetchCdCatalogCover(reference, cover) }
+                : { html: await fetchCdCatalog(reference) },
+            )
+          } catch (error) {
+            send(502, {
+              message:
+                error instanceof Error
+                  ? error.message
+                  : '曲目表を取得できませんでした。',
+            })
+          }
+          return
+        }
+        const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
+        if (
           (url.search &&
             !(url.pathname === '/' && url.search === EMPTY_PREVIEW_QUERY)) ||
           !/^(?:index\.html|sw\.js|manifest\.webmanifest|(?:jsqr|zipjs)-LICENSE\.txt|app-icon-\d+\.png|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png|woff2))$/.test(
