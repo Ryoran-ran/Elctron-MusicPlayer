@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import type { LibrarySnapshot, Track } from '../../shared/types'
 import type { Playlist, PlaylistDetails } from '../../shared/playlists'
+import type { TempoUnit } from '../../shared/tempo'
 import { resolvePlaylist } from '../../shared/playlists'
 import { moveQueueEntry, MAX_QUEUE_LENGTH } from '../../shared/queue'
 import { playlistDetailsSchema } from '../../shared/validation'
@@ -138,6 +139,7 @@ export function PlaylistView({
   onPlay,
   selectOnly,
   tagPriority,
+  tempoUnit,
   onBack,
   trackMenuItems,
 }: {
@@ -153,6 +155,7 @@ export function PlaylistView({
   onPlay: (playlist: Playlist, entryId?: string, autoplay?: boolean) => void
   selectOnly: boolean
   tagPriority: boolean
+  tempoUnit: TempoUnit
   onBack: () => void
   trackMenuItems: (track: Track) => TrackMenuItem[]
 }) {
@@ -416,6 +419,8 @@ export function PlaylistView({
                     <td className="time-column">
                       <TrackBpm
                         value={tagHeading ? entry.track.bpm : undefined}
+                        tags={entry.track.tags}
+                        unit={tempoUnit}
                       />
                       {formatTime(entry.track.duration)}
                     </td>

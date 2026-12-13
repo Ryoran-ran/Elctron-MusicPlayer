@@ -19,6 +19,7 @@ import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import { Cover } from './Cover'
 import { SPEED_STEP } from '../../shared/playback'
 import { otherTrackTags, trackTagHeading } from '../../shared/tags'
+import type { TempoUnit } from '../../shared/tempo'
 import { useId, useState, type RefObject } from 'react'
 import {
   playerInfoButtonProps,
@@ -40,12 +41,14 @@ export function Player({
   player,
   onOpenAlbum,
   tagPriority,
+  tempoUnit,
   onOpenPlaybackSettings,
   footerRef,
 }: {
   player: PlayerState
   onOpenAlbum: () => void
   tagPriority: boolean
+  tempoUnit: TempoUnit
   onOpenPlaybackSettings: () => void
   footerRef: RefObject<HTMLElement | null>
 }) {
@@ -349,7 +352,13 @@ export function Player({
                       <TagList tags={selection.track.tags} />
                     )}
                   </div>
-                  {tagPriority && <TrackBpm value={selection.track.bpm} />}
+                  {tagPriority && (
+                    <TrackBpm
+                      value={selection.track.bpm}
+                      tags={selection.track.tags}
+                      unit={tempoUnit}
+                    />
+                  )}
                   <PlaybackNext
                     next={
                       player.nextPlayback && {

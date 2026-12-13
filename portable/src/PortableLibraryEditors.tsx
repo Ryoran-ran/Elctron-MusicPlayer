@@ -300,10 +300,21 @@ export function PortableLibraryEditors({
           />
         )
       )
-    case 'deleted':
+    case 'deleted': {
+      const purge = (ids: number[]) =>
+        run(async () => {
+          await editAlbum(key, (previous) => ({
+            title: album.title,
+            ...previous,
+          }))
+          await client.purgeDeletedDeviceTracks(key, ids)
+        })
       return (
         <DeletedTracks
-          album={{ deletedTracks: deleted.map(trackDetails) }}
+          album={{
+            title: album.title,
+            deletedTracks: deleted.map(trackDetails),
+          }}
           onRestore={(id) =>
             run(() =>
               editTracks([keyFor(id)], (stored) => ({
@@ -312,18 +323,12 @@ export function PortableLibraryEditors({
               })),
             )
           }
-          onPurge={(id) =>
-            run(async () => {
-              await editAlbum(key, (previous) => ({
-                title: album.title,
-                ...previous,
-              }))
-              await client.purgeDeletedDeviceTrack(id)
-            })
-          }
+          onPurge={(id) => purge([id])}
+          onPurgeAll={purge}
           onClose={onClose}
         />
       )
+    }
     case 'reorder':
       return (
         <ReorderDialog

@@ -1,5 +1,16 @@
+import { formatTrackTempo, type TempoUnit } from '../../shared/tempo'
 import '../styles/track-bpm.css'
 
-export function TrackBpm({ value }: { value?: number | null }) {
-  return value == null ? null : <span className="track-bpm">{value} BPM</span>
+export function TrackBpm({
+  value,
+  unit,
+  tags,
+}: {
+  value?: number | null
+  unit: TempoUnit
+  tags: readonly string[]
+}) {
+  return value == null ? null : (
+    <span className="track-bpm">{formatTrackTempo(value, unit, tags)}</span>
+  )
 }

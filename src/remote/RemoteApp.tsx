@@ -58,6 +58,7 @@ import {
   type DanceStyle,
 } from '../../shared/tags'
 import { TrackBpm } from '../components/TrackBpm'
+import type { TempoUnit } from '../../shared/tempo'
 import {
   TrackOtherTagsDialog,
   TrackTagPreview,
@@ -157,6 +158,7 @@ export function RemoteApp({
   savedAlbumsOnly = false,
   onSavedAlbumsOnlyChange,
   tagPriority = false,
+  tempoUnit = 'bpm',
   downloadableTrackIds,
   canPlayTrack,
   sharedLibrary = false,
@@ -196,6 +198,7 @@ export function RemoteApp({
   savedAlbumsOnly?: boolean
   onSavedAlbumsOnlyChange?: (value: boolean) => void
   tagPriority?: boolean
+  tempoUnit?: TempoUnit
   downloadableTrackIds?: ReadonlySet<number>
   canPlayTrack?: (id: number) => boolean
   sharedLibrary?: boolean
@@ -957,7 +960,11 @@ export function RemoteApp({
             </small>
           )}
         </button>
-        <TrackBpm value={tagHeading ? item.track.bpm : undefined} />
+        <TrackBpm
+          value={tagHeading ? item.track.bpm : undefined}
+          tags={item.track.tags}
+          unit={tempoUnit}
+        />
         <span className="remote-duration">{time(item.track.duration)}</span>
         {indicator && (
           <span
@@ -2295,6 +2302,13 @@ export function RemoteApp({
                       >
                         <TrackTagPreview tags={detailPreviewTags} />
                       </div>
+                    )}
+                    {playerTagPriority && current && (
+                      <TrackBpm
+                        value={current.track.bpm}
+                        tags={current.track.tags}
+                        unit={tempoUnit}
+                      />
                     )}
                   </div>
                   {showNextPlayback && <PlaybackNext next={nextPlayback} />}

@@ -67,6 +67,8 @@ import {
   Activity,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
+import { TempoUnitSetting } from '../../src/components/TempoUnitSetting'
+import type { TempoUnit } from '../../shared/tempo'
 import { danceStyleBatchLabel } from '../../src/components/DanceStyleBatchDialog'
 import { PortableDrawer } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
@@ -172,6 +174,7 @@ function App() {
     useState<PlayerDetailsSide>('right')
   const [savedAlbumsOnly, setSavedAlbumsOnly] = useState(false)
   const [tagPriority, setTagPriority] = useState(false)
+  const [tempoUnit, setTempoUnit] = useState<TempoUnit>('bpm')
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   useEffect(() => {
     const wide = matchMedia(sideBySideLayout)
@@ -602,6 +605,7 @@ function App() {
         await getSetting<PlayerDetailsSide>('playerDetailsSide')
       const savedAlbumFilter = await getSetting<boolean>('savedAlbumsOnly')
       const savedTagPriority = await getSetting<boolean>('tagPriority')
+      const savedTempoUnit = await getSetting<TempoUnit>('tempoUnit')
       const savedOtherTagSuggestions = await getSetting<boolean>(
         'showOtherTagSuggestions',
       )
@@ -613,6 +617,7 @@ function App() {
       if (typeof savedAlbumFilter === 'boolean')
         setSavedAlbumsOnly(savedAlbumFilter)
       setTagPriority(savedTagPriority === true)
+      setTempoUnit(savedTempoUnit === 'mpm' ? 'mpm' : 'bpm')
       setShowOtherTagSuggestions(savedOtherTagSuggestions !== false)
       if (previous === 'remote' || (!previous && launch.connection)) {
         client.setTarget('remote')
@@ -1252,6 +1257,7 @@ function App() {
             .catch((error) => reportError(message(error)))
         }}
         tagPriority={tagPriority}
+        tempoUnit={tempoUnit}
         savedAlbumsOnly={savedAlbumsOnly}
         onSavedAlbumsOnlyChange={(value) => {
           setSavedAlbumsOnly(value)
@@ -1620,6 +1626,16 @@ function App() {
                       タグ優先では、ダンス種目の下に曲名を表示し、再生時間を強調します。設定はこの端末に保存します。
                     </p>
                   </section>
+                  <TempoUnitSetting
+                    value={tempoUnit}
+                    disabled={busy || !initialized}
+                    onChange={(unit) =>
+                      void action(async () => {
+                        await setSetting('tempoUnit', unit)
+                        setTempoUnit(unit)
+                      })
+                    }
+                  />
                   <label className="remote-setting-heading portable-tag-suggestion-toggle">
                     <span>
                       <strong id="portable-tag-suggestion-label">

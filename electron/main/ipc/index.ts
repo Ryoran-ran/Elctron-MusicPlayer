@@ -22,6 +22,7 @@ import {
   playlistDetailsSchema,
   playlistQueueModeSchema,
   groupDetailsSchema,
+  tempoUnitSchema,
 } from '../../../shared/validation'
 import type { LibraryService } from '../services/library'
 import type { PreferenceStore } from '../services/preferences'
@@ -57,6 +58,7 @@ const HISTORY_OPERATIONS: Record<string, string> = {
   'album:csv-apply': 'CSVから曲の情報を一括更新',
   'track:delete': '曲をライブラリから削除',
   'track:purge': '曲を完全に削除',
+  'album:purge-deleted-tracks': '削除した曲を一括で完全に削除',
   'track:restore': '曲を復元',
   'playlist:save': 'プレイリストを保存',
   'playlist:delete': 'プレイリストを削除',
@@ -508,6 +510,13 @@ export function registerIpc(
   handle('track:purge', (id, token) =>
     library.purgeTrack(idSchema.parse(id), z.uuid().parse(token)),
   )
+  handle('album:purge-deleted-tracks', (id, trackIds, token) =>
+    library.purgeDeletedTracks(
+      idSchema.parse(id),
+      idSchema.array().nonempty().parse(trackIds),
+      z.uuid().parse(token),
+    ),
+  )
   handle('track:restore', (id) => library.restoreTrack(idSchema.parse(id)))
   handle('track:show-in-folder', async (input) => {
     const id = idSchema.parse(input)
@@ -608,5 +617,8 @@ export function registerIpc(
     preferences.updateDisplay({
       showOtherTagSuggestions: z.boolean().parse(input),
     }),
+  )
+  handle('preferences:tempo-unit', (input) =>
+    preferences.updateDisplay({ tempoUnit: tempoUnitSchema.parse(input) }),
   )
 }

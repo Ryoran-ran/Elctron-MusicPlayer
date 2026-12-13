@@ -129,6 +129,9 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
     await page.getByRole('button', { name: 'Saved group', exact: true }).click()
     await page.getByRole('button', { name: '設定', exact: true }).click()
     await page
+      .getByRole('button', { name: 'ライブラリ管理', exact: true })
+      .click()
+    await page
       .getByRole('button', { name: 'バックアップ', exact: true })
       .click()
     let panel = page.getByRole('dialog', {
@@ -305,6 +308,9 @@ test('backup UI cancels safely, preserves playback, previews and restores all li
     ).toEqual(before.playlists)
     await page.getByRole('button', { name: '設定', exact: true }).click()
     await page
+      .getByRole('button', { name: 'ライブラリ管理', exact: true })
+      .click()
+    await page
       .getByRole('button', { name: 'バックアップ', exact: true })
       .click()
     panel = page.getByRole('dialog', {
@@ -386,6 +392,9 @@ test('restore UI remains available for a corrupt live DB, rejects damaged backup
       'アプリの保存先を準備できませんでした',
     )
     await page.getByRole('button', { name: '設定', exact: true }).click()
+    await page
+      .getByRole('button', { name: 'ライブラリ管理', exact: true })
+      .click()
     await page
       .getByRole('button', { name: 'バックアップ', exact: true })
       .click()

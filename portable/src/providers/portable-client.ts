@@ -17,7 +17,7 @@ import {
   getSetting,
   PREVIEW_SAMPLE_KEY_PREFIX,
   purgeDeviceAlbum,
-  purgeDeviceTrack,
+  purgeDeviceTracks,
   setSetting,
 } from '../storage/library'
 import type { LocalPlaybackContext } from './local'
@@ -410,10 +410,13 @@ export class PortableClient implements MusicClient {
         : this.local.savedTrack(localId)
     return track && !track.metadata ? track : undefined
   }
-  async purgeDeletedDeviceTrack(id: number) {
-    const track = this.deviceTrack(id)
-    if (!track?.deletedAt) throw new Error('削除した曲が見つかりません。')
-    await this.purgeDeviceRecords(() => purgeDeviceTrack(track.key))
+  async purgeDeletedDeviceTracks(albumKey: string, ids: readonly number[]) {
+    const keys = ids.map((id) => {
+      const track = this.deviceTrack(id)
+      if (!track?.deletedAt) throw new Error('削除した曲が見つかりません。')
+      return track.key
+    })
+    await this.purgeDeviceRecords(() => purgeDeviceTracks(keys, albumKey))
   }
   async removeDeviceAlbum(key: string) {
     await this.purgeDeviceRecords(() => purgeDeviceAlbum(key))

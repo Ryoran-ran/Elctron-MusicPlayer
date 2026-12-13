@@ -2656,7 +2656,11 @@ test('album and track tags edit, filter across albums, preserve playback and per
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
     const setTagPriority = async (enabled: boolean) => {
       await page.getByRole('button', { name: '設定', exact: true }).click()
-      const settings = page.getByRole('dialog', { name: '設定', exact: true })
+      await page.getByRole('button', { name: '表示設定', exact: true }).click()
+      const settings = page.getByRole('dialog', {
+        name: '表示設定',
+        exact: true,
+      })
       const toggle = settings.getByRole('switch', { name: 'タグを優先' })
       await toggle.click()
       await expect(toggle).toBeChecked({ checked: enabled })
@@ -2698,6 +2702,23 @@ test('album and track tags edit, filter across albums, preserve playback and per
       '92.5 BPM',
     )
     await expect(untagged.locator('.track-bpm')).toHaveCount(0)
+    await page.getByRole('button', { name: '設定', exact: true }).click()
+    await page.getByRole('button', { name: '表示設定', exact: true }).click()
+    const displaySettings = page.getByRole('dialog', {
+      name: '表示設定',
+      exact: true,
+    })
+    const mpm = displaySettings.getByRole('radio', { name: 'MPM 小節/分' })
+    await mpm.click()
+    await expect(mpm).toBeChecked()
+    await displaySettings.getByRole('button', { name: '設定を閉じる' }).click()
+    await expect(tagged.locator('.time-column .track-bpm')).toHaveText(
+      '30.8 MPM',
+    )
+    await openNativePlayerInfo(page)
+    await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
+    expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
+    await info.getByRole('button', { name: '再生詳細を閉じる' }).click()
     await expect(tagged.locator('.track-tag-name')).toHaveText(
       '01 Original tone',
     )
@@ -2861,14 +2882,20 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(page.locator('.album-card .tag-chip')).toHaveCount(2)
     expect(errors).toEqual([])
     await page.getByRole('button', { name: '設定', exact: true }).click()
-    const display = page.getByRole('dialog', { name: '設定', exact: true })
-    const otherSuggestions = display.getByRole('switch', {
+    await page
+      .getByRole('button', { name: 'ライブラリ管理', exact: true })
+      .click()
+    const management = page.getByRole('dialog', {
+      name: 'ライブラリ管理',
+      exact: true,
+    })
+    const otherSuggestions = management.getByRole('switch', {
       name: 'その他のタグ候補を表示',
     })
     await expect(otherSuggestions).toBeChecked()
     await otherSuggestions.click()
     await expect(otherSuggestions).not.toBeChecked()
-    await display.getByRole('button', { name: '設定を閉じる' }).click()
+    await management.getByRole('button', { name: '設定を閉じる' }).click()
     await app.close()
     app = await launch()
     page = await app.firstWindow()
@@ -4849,6 +4876,42 @@ test('track management edits, adds, restores and permanently deletes managed aud
     ).toHaveCount(0)
     await expect(readFile(copy)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(original)).toEqual(originalBytes)
+    expect(await readFile(additional)).toEqual(additionalBytes)
+
+    await deleted.getByRole('button', { name: '閉じる', exact: true }).click()
+    const remaining = (
+      await page.evaluate(() => window.libraryApi.initialize())
+    ).library!.albums[0].tracks
+    expect(remaining).toHaveLength(2)
+    for (const track of remaining) {
+      await clickTrackMenuItem(page, track.title, `${track.title}を削除`)
+      await page
+        .getByRole('dialog', { name: '曲を削除しますか？', exact: true })
+        .getByRole('button', { name: '削除する', exact: true })
+        .click()
+    }
+    await page.getByRole('button', { name: '削除した曲を表示' }).click()
+    const purgeAll = deleted.getByRole('button', { name: 'すべて完全に削除…' })
+    await purgeAll.click()
+    const bulkConfirmation = page.getByRole('dialog', {
+      name: '削除した曲をすべて完全に削除しますか？',
+      exact: true,
+    })
+    await expect(bulkConfirmation).toContainText(
+      '「01 Waltz Practice」の削除済み 2曲',
+    )
+    await bulkConfirmation.getByRole('button', { name: 'キャンセル' }).click()
+    await expect(deleted.getByRole('listitem')).toHaveCount(2)
+    await purgeAll.click()
+    await bulkConfirmation
+      .getByRole('button', { name: '完全に削除する', exact: true })
+      .click()
+    await expect(deleted).toContainText('削除した曲はありません')
+    await expect(purgeAll).toHaveCount(0)
+    for (const track of remaining)
+      await expect(
+        readFile(path.join(snapshot.root, track.filePath)),
+      ).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(additional)).toEqual(additionalBytes)
   } finally {
     await app.close()

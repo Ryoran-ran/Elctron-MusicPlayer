@@ -17,6 +17,7 @@ import {
 import { MAX_QUEUE_LENGTH } from './queue'
 import { normalizePlaylistName } from './playlists'
 import { MAX_GROUP_ALBUMS, normalizeGroupName } from './groups'
+import { TEMPO_UNITS } from './tempo'
 
 export const tagsSchema = z
   .array(
@@ -204,9 +205,12 @@ export const playbackPreferencesSchema = z
   })
   .strict()
 
+export const tempoUnitSchema = z.enum(TEMPO_UNITS)
+
 export const preferencesSchema = playbackPreferencesSchema
   .extend({
     tagPriority: z.boolean().default(false),
+    tempoUnit: tempoUnitSchema.default('bpm').catch('bpm'),
     showOtherTagSuggestions: z.boolean().default(true),
     portableQrOnly: z.boolean().optional(),
     playbackMode: z.enum(PLAYBACK_MODES).default('single'),
@@ -243,6 +247,7 @@ export const defaultPreferences = {
   speed: 100,
   playbackMode: 'single' as const,
   tagPriority: false,
+  tempoUnit: 'bpm' as const,
   showOtherTagSuggestions: true,
   startDelay: 0,
   trackGap: 0,

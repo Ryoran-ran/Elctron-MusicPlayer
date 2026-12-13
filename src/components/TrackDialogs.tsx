@@ -6,12 +6,13 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
-import { LoaderCircle, RotateCcw, X } from 'lucide-react'
+import { LoaderCircle, RotateCcw, Trash2, X } from 'lucide-react'
 import type { Track, TrackDetails } from '../../shared/types'
 import { trackDetailsSchema } from '../../shared/validation'
 import { errorMessage } from '../utils/errors'
 import { createTagDraft, TagInput, tagDraftValues } from './Tags'
 import { EditorSaveFooter } from './EditorSaveFooter'
+import '../styles/track-deletion.css'
 
 export function TrackDialog({
   title,
@@ -208,14 +209,22 @@ export function TrackEditor({
   )
 }
 
+type TrackPurgeBatch = { albumTitle: string; trackIds: number[] }
+
 export function TrackDeletion({
   track,
+  batch,
   playing = false,
-  permanent = false,
+  permanent = !!batch,
   onDelete,
   onClose,
-}: {
-  track: Pick<Track, 'title'>
+}: (
+  | { track: Pick<Track, 'title'>; batch?: never }
+  | {
+      track?: never
+      batch: TrackPurgeBatch
+    }
+) & {
   playing?: boolean
   permanent?: boolean
   onDelete: () => Promise<void>
@@ -239,11 +248,21 @@ export function TrackDeletion({
   }
   return (
     <TrackDialog
-      title={permanent ? '曲を完全に削除しますか？' : '曲を削除しますか？'}
+      title={
+        batch
+          ? '削除した曲をすべて完全に削除しますか？'
+          : permanent
+            ? '曲を完全に削除しますか？'
+            : '曲を削除しますか？'
+      }
       busy={busy}
       onClose={onClose}
     >
-      <p className="delete-track-title">{track.title}</p>
+      <p className="delete-track-title">
+        {batch
+          ? `「${batch.albumTitle}」の削除済み ${batch.trackIds.length}曲`
+          : track.title}
+      </p>
       <p className="editor-description">
         {permanent
           ? 'アプリ内の音源と曲情報を消去し、登録先のプレイリストからも外します。「削除した曲」からの復元はできなくなります。取り込み元の音源は残ります。'
@@ -284,15 +303,19 @@ export function DeletedTracks({
   album,
   onRestore,
   onPurge,
+  onPurgeAll,
   onClose,
 }: {
-  album: { deletedTracks: DeletedTrack[] }
+  album: { title: string; deletedTracks: DeletedTrack[] }
   onRestore: (id: number) => Promise<void>
   onPurge: (id: number) => Promise<void>
+  onPurgeAll: (ids: number[]) => Promise<void>
   onClose: () => void
 }) {
   const [restoring, setRestoring] = useState<number | null>(null)
-  const [purging, setPurging] = useState<DeletedTrack | null>(null)
+  const [purging, setPurging] = useState<
+    { track: DeletedTrack } | { batch: TrackPurgeBatch } | null
+  >(null)
   const [error, setError] = useState<string | null>(null)
   async function restore(id: number) {
     if (restoring !== null) return
@@ -313,6 +336,27 @@ export function DeletedTracks({
         <p className="editor-description">
           復元できるように音源と曲情報を保管しています。不要な音源の容量を空けるには「完全に削除」を使います。
         </p>
+        {album.deletedTracks.length > 0 && (
+          <div className="deleted-tracks-toolbar">
+            <span>{album.deletedTracks.length}曲</span>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => {
+                setError(null)
+                setPurging({
+                  batch: {
+                    albumTitle: album.title,
+                    trackIds: album.deletedTracks.map(({ id }) => id),
+                  },
+                })
+              }}
+            >
+              <Trash2 size={15} aria-hidden="true" /> すべて完全に削除…
+            </button>
+          </div>
+        )}
         {error && (
           <div className="notice" role="alert">
             {error}
@@ -350,7 +394,7 @@ export function DeletedTracks({
                     disabled={busy}
                     onClick={() => {
                       setError(null)
-                      setPurging(track)
+                      setPurging({ track })
                     }}
                   >
                     完全に削除…
@@ -375,9 +419,16 @@ export function DeletedTracks({
       </TrackDialog>
       {purging && (
         <TrackDeletion
-          track={purging}
+          {...purging}
           permanent
-          onDelete={() => onPurge(purging.id)}
+          onDelete={async () => {
+            if ('track' in purging) return onPurge(purging.track.id)
+            try {
+              await onPurgeAll(purging.batch.trackIds)
+            } catch (failure) {
+              setError(errorMessage(failure))
+            }
+          }}
           onClose={() => setPurging(null)}
         />
       )}

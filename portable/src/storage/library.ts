@@ -394,7 +394,13 @@ export async function deleteTrack(key: string) {
   return deleteTracks([key])
 }
 export async function purgeDeviceTrack(key: string) {
-  return removeTracks({ keys: [key], deletedOnly: true })
+  return purgeDeviceTracks([key])
+}
+export async function purgeDeviceTracks(
+  keys: readonly string[],
+  expectedAlbumKey?: string,
+) {
+  return removeTracks({ keys, deletedOnly: true, expectedAlbumKey })
 }
 export async function purgeDeviceAlbum(albumKey: string) {
   if (albumKey !== 'files' && !albumKey.startsWith('device:'))
@@ -406,11 +412,18 @@ export async function deleteTracks(keys: readonly string[]) {
 }
 async function removeTracks(
   selection:
-    { keys: readonly string[]; deletedOnly?: boolean } | { albumKey: string },
+    | {
+        keys: readonly string[]
+        deletedOnly?: boolean
+        expectedAlbumKey?: string
+      }
+    | { albumKey: string },
 ) {
   const albumKey = 'albumKey' in selection ? selection.albumKey : undefined
   const keys = new Set('keys' in selection ? selection.keys : [])
   const deletedOnly = 'deletedOnly' in selection && selection.deletedOnly
+  const expectedAlbumKey =
+    'expectedAlbumKey' in selection ? selection.expectedAlbumKey : undefined
   const purge = albumKey !== undefined || deletedOnly
   if (albumKey === undefined && !keys.size) return
   const db = await openLibrary()
@@ -430,7 +443,14 @@ async function removeTracks(
     )
     if (
       deletedOnly &&
-      !removed.some((track) => !track.metadata && track.deletedAt)
+      (removed.length !== keys.size ||
+        removed.some(
+          (track) =>
+            track.metadata ||
+            !track.deletedAt ||
+            (expectedAlbumKey !== undefined &&
+              savedAlbumKey(track) !== expectedAlbumKey),
+        ))
     ) {
       rejection = '削除した曲が見つかりません。'
       tx.abort()

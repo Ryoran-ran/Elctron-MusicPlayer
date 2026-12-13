@@ -1,4 +1,5 @@
 import { danceStyle, type DanceStyle } from './tags'
+import { catalogBeatsPerMeasure, type TempoUnit } from './tempo'
 
 const shop = 'https://musicmarket.jp'
 export const MAX_CD_CATALOG_BYTES = 512 * 1024
@@ -100,7 +101,7 @@ export function decodeCdCatalog(bytes: Uint8Array, contentType = ''): string {
   ).decode(bytes)
 }
 
-export type CdTempoUnit = 'bpm' | 'mpm'
+export type CdTempoUnit = TempoUnit
 
 export interface CdCatalogTrack {
   number: number
@@ -266,18 +267,6 @@ export function matchCdTrack(
     return compatible[0]
 }
 
-const beatsPerMeasure: Partial<Record<DanceStyle, number>> = {
-  ワルツ: 3,
-  // Match the quarter-note pulse used by the app's tango sample.
-  タンゴ: 4,
-  ヴェニーズワルツ: 3,
-  スローフォックス: 4,
-  クイックステップ: 4,
-  チャチャチャ: 4,
-  ルンバ: 4,
-  ジャイブ: 4,
-}
-
 export function cdTempoBpm(
   track: CdCatalogTrack,
   fallback?: CdTempoUnit,
@@ -285,6 +274,6 @@ export function cdTempoBpm(
   if (!track.tempo) return
   const { value, unit = fallback } = track.tempo
   if (unit === 'bpm') return value
-  const beats = track.style && beatsPerMeasure[track.style]
+  const beats = track.style && catalogBeatsPerMeasure[track.style]
   if (unit === 'mpm' && beats) return Math.round(value * beats * 1000) / 1000
 }

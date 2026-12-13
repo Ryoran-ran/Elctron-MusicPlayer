@@ -460,34 +460,70 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await pc.setViewportSize({ width: 920, height: 640 })
     await pc.getByRole('button', { name: '設定', exact: true }).click()
     const settings = pc.getByRole('dialog', { name: '設定', exact: true })
+    const displayEntry = settings.getByRole('button', {
+      name: '表示設定',
+      exact: true,
+    })
+    const libraryEntry = settings.getByRole('button', {
+      name: 'ライブラリ管理',
+      exact: true,
+    })
+    const previewEntry = settings.getByRole('button', {
+      name: 'Portable版のテスト画面',
+      exact: true,
+    })
+    await expect(settings.getByRole('switch')).toHaveCount(0)
     await expect(
-      settings.getByRole('button', { name: 'バックアップ', exact: true }),
-    ).toBeEnabled()
+      settings.getByRole('button', { name: 'テスト画面を開く', exact: true }),
+    ).toHaveCount(0)
+    await pc.screenshot({ path: '.test-data/desktop-settings.png' })
+    await displayEntry.click()
+    const display = pc.getByRole('dialog', { name: '表示設定', exact: true })
     await expect(
-      settings.getByRole('button', { name: '使用履歴', exact: true }),
-    ).toBeEnabled()
-    const open = settings.getByRole('button', {
-      name: 'テスト画面を開く',
+      display.getByRole('heading', { name: '表示設定', exact: true }),
+    ).toBeFocused()
+    await expect(
+      display.getByRole('switch', { name: 'タグを優先', exact: true }),
+    ).toBeInViewport({ ratio: 1 })
+    await pc.keyboard.press('Escape')
+    await expect(displayEntry).toBeFocused()
+    await libraryEntry.click()
+    const management = pc.getByRole('dialog', {
+      name: 'ライブラリ管理',
       exact: true,
     })
     await expect(
-      settings.getByRole('switch', { name: 'タグを優先', exact: true }),
-    ).toBeInViewport({ ratio: 1 })
+      management.getByRole('button', { name: 'バックアップ', exact: true }),
+    ).toBeEnabled()
     await expect(
-      settings.getByRole('switch', {
+      management.getByRole('button', { name: '使用履歴', exact: true }),
+    ).toBeEnabled()
+    await expect(
+      management.getByRole('switch', {
         name: 'その他のタグ候補を表示',
         exact: true,
       }),
     ).toBeInViewport({ ratio: 1 })
+    await management.getByRole('button', { name: '設定一覧に戻る' }).click()
+    await expect(libraryEntry).toBeFocused()
+    await previewEntry.click()
+    const testScreen = pc.getByRole('dialog', {
+      name: 'Portable版のテスト画面',
+      exact: true,
+    })
+    const open = testScreen.getByRole('button', {
+      name: 'テスト画面を開く',
+      exact: true,
+    })
+    await open.scrollIntoViewIfNeeded()
     await expect(open).toBeInViewport({ ratio: 1 })
     await expect
       .poll(() =>
-        settings
+        testScreen
           .locator('.settings-body')
           .evaluate((body) => body.scrollWidth <= body.clientWidth),
       )
       .toBe(true)
-    await pc.screenshot({ path: '.test-data/desktop-settings.png' })
     const profilePath = await app.evaluate(({ app }) => app.getPath('userData'))
     const port =
       49152 +
@@ -498,7 +534,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       occupied.listen(port, '127.0.0.1', resolve)
     })
     await open.click()
-    await expect(settings.getByRole('alert')).toContainText(
+    await expect(testScreen.getByRole('alert')).toContainText(
       '待ち受けを開始できません',
     )
     await expect(open).toBeEnabled()
@@ -601,6 +637,22 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(duration).toHaveText('0:30')
     await expect(duration).toHaveCSS('font-size', '16px')
     await expect(bpm).toHaveText('90 BPM')
+    await (
+      await menu(preview)
+    )
+      .getByRole('button', { name: '表示設定', exact: true })
+      .click()
+    const tempoSettings = preview.getByRole('dialog', {
+      name: '表示設定',
+      exact: true,
+    })
+    const mpm = tempoSettings.getByRole('radio', { name: 'MPM 小節/分' })
+    await mpm.click()
+    await expect(mpm).toBeChecked()
+    await tempoSettings
+      .getByRole('button', { name: 'ライブラリに戻る' })
+      .click()
+    await expect(bpm).toHaveText('30 MPM')
     expect((await bpm.boundingBox())!.x).toBeLessThan(
       (await duration.boundingBox())!.x,
     )
@@ -646,6 +698,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await setPreviewOffline(true)
     await preview.reload()
     await expect(song.locator('strong')).toHaveText('ワルツ')
+    await expect(bpm).toHaveText('30 MPM')
     await expect(preview.locator('.remote-track')).toHaveCount(1)
     expect(await paused(preview)).toBe(true)
     await song.click()
@@ -671,6 +724,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(
       playerDetails.locator('.remote-player-detail-original-title'),
     ).toHaveText('01 ワルツ')
+    await expect(playerDetails.locator('.track-bpm')).toHaveText('30 MPM')
     await expect(
       playerDetails.locator(
         '.remote-player-detail-tags .track-other-tag:visible',
@@ -748,7 +802,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       ['desktop', 1280],
     ] as const) {
       await pc.bringToFront()
-      await settings
+      await testScreen
         .getByRole('combobox', { name: 'テスト画面の表示サイズ' })
         .selectOption(size)
       await open.click()
@@ -775,7 +829,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .library!
     expect(pcData.albums).toEqual(initial.albums)
     await pc.bringToFront()
-    await settings
+    await testScreen
       .getByRole('button', { name: '設定を閉じる', exact: true })
       .click()
     await expect(
@@ -888,6 +942,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     )
     await closed
     await pc.getByRole('button', { name: '設定', exact: true }).click()
+    await previewEntry.click()
     const [reopened] = await Promise.all([
       app.waitForEvent('window'),
       open.click(),
@@ -1900,7 +1955,13 @@ test('the empty Portable preview isolates first-run testing from saved preview s
   try {
     const pc = await app.firstWindow()
     await pc.getByRole('button', { name: '設定', exact: true }).click()
-    const settings = pc.getByRole('dialog', { name: '設定', exact: true })
+    await pc
+      .getByRole('button', { name: 'Portable版のテスト画面', exact: true })
+      .click()
+    const settings = pc.getByRole('dialog', {
+      name: 'Portable版のテスト画面',
+      exact: true,
+    })
     const openPreview = async (name: string) => {
       await pc.bringToFront()
       const [preview] = await Promise.all([
@@ -2602,6 +2663,76 @@ test('Portable imports folders and manages directly imported albums offline', as
     await expect(soloFolder).toBeVisible()
     await savedAlbums.getByRole('button', { name: 'ライブラリに戻る' }).click()
     await expect(page.getByRole('button', { name: /^Lesson / })).toHaveCount(0)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Portable permanently deletes all trashed tracks without removing an active track or its shared audio', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-purge-trash-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 320, height: 640 })
+    const shared = silence()
+    const unique = silence()
+    unique[44] = 1
+    const folder = path.join(root, 'Bulk test album')
+    await mkdir(folder)
+    await writeFile(path.join(folder, 'First.wav'), shared)
+    await writeFile(path.join(folder, 'Second.wav'), unique)
+    await writeFile(path.join(folder, 'Keep.wav'), shared)
+    const importer = await importMusic(page)
+    const [folderChooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      importer.getByRole('button', { name: 'フォルダごと取り込む' }).click(),
+    ])
+    await folderChooser.setFiles(folder)
+    await importer
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 3, media: 2 })
+    await closeMenu(page)
+    await page
+      .getByRole('button', { name: 'Bulk test album 3曲', exact: true })
+      .click()
+    for (const title of ['First', 'Second']) {
+      await (
+        await trackMenu(page, title)
+      )
+        .getByRole('button', { name: '曲を削除', exact: true })
+        .click()
+      await page
+        .getByRole('dialog', { name: '曲を削除しますか？', exact: true })
+        .getByRole('button', { name: '削除する', exact: true })
+        .click()
+    }
+    await (
+      await otherAlbumMenu(page, 'Bulk test album')
+    )
+      .getByRole('button', { name: '削除した曲', exact: true })
+      .click()
+    const deleted = page.getByRole('dialog', {
+      name: '削除した曲',
+      exact: true,
+    })
+    await deleted.getByRole('button', { name: 'すべて完全に削除…' }).click()
+    const confirmation = page.getByRole('dialog', {
+      name: '削除した曲をすべて完全に削除しますか？',
+    })
+    await expect(confirmation).toContainText(
+      '「Bulk test album」の削除済み 2曲',
+    )
+    await confirmation
+      .getByRole('button', { name: '完全に削除する', exact: true })
+      .click()
+    await expect(deleted.getByText('削除した曲はありません。')).toBeVisible()
+    await deleted.getByRole('button', { name: '閉じる', exact: true }).click()
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    await expect(trackTitle(page, 'Keep')).toBeVisible()
   } finally {
     await app.close()
     await stopServer(host)
@@ -8062,6 +8193,9 @@ test('Portable preview imports a CD catalog and cover without pairing to the PC'
     })
     const pc = await app.firstWindow()
     await pc.getByRole('button', { name: '設定', exact: true }).click()
+    await pc
+      .getByRole('button', { name: 'Portable版のテスト画面', exact: true })
+      .click()
     const [preview] = await Promise.all([
       app.waitForEvent('window'),
       pc.getByRole('button', { name: '空のテスト画面を開く' }).click(),

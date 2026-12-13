@@ -8,7 +8,10 @@ import { LibraryRepository } from '../repositories/library'
 import { safePath, validateDatabaseFiles } from './paths'
 import { scanLibrary } from './scanner'
 import { purgeTrackCopy, recoverTrackPurge } from './track-purge'
-import type { LibrarySnapshot } from '../../../shared/types'
+import type {
+  LibrarySnapshot,
+  PurgeDeletedTracksResult,
+} from '../../../shared/types'
 import {
   discoverAudioImport,
   prepareAudioImport,
@@ -527,13 +530,60 @@ export class LibraryService {
         )
       const repository = this.requireRepository()
       await purgeTrackCopy(this.root, repository, idSchema.parse(id))
-      const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
-      this.warnings = [
-        ...purgeWarnings,
-        ...this.warnings.filter((warning) => warning !== pendingPurgeWarning),
-      ]
-      return this.snapshot()
+      return this.snapshotAfterTrackPurge(repository)
     })
+  }
+
+  purgeDeletedTracks(
+    albumId: number,
+    trackIds: number[],
+    token: string,
+  ): Promise<PurgeDeletedTracksResult> {
+    return this.exclusive(async () => {
+      if (token !== this.token)
+        throw new Error(
+          'ライブラリが切り替わりました。アルバムを開き直してください。',
+        )
+      const repository = this.requireRepository()
+      const ids = [...new Set(idSchema.array().nonempty().parse(trackIds))]
+      if (
+        ids.some((id) => {
+          const track = repository.track(id)
+          return track?.albumId !== albumId || !track.deletedAt
+        })
+      )
+        throw new Error(
+          '削除した曲の一覧が変わりました。対象を確認してください。',
+        )
+
+      let deleted = 0
+      let failure: string | null = null
+      try {
+        for (const id of ids) {
+          await purgeTrackCopy(this.root, repository, id)
+          deleted++
+        }
+      } catch (error) {
+        const detail =
+          error instanceof Error
+            ? error.message
+            : '音源の保存先を確認してください。'
+        failure = `${ids.length}曲中${deleted}曲を削除し、処理を中断しました。${detail}`
+      }
+      return {
+        library: await this.snapshotAfterTrackPurge(repository),
+        failure,
+      }
+    })
+  }
+
+  private async snapshotAfterTrackPurge(repository: LibraryRepository) {
+    const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
+    this.warnings = [
+      ...purgeWarnings,
+      ...this.warnings.filter((warning) => warning !== pendingPurgeWarning),
+    ]
+    return this.snapshot()
   }
 
   private async trackPurgeWarnings(

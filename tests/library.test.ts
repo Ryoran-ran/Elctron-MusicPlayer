@@ -51,6 +51,7 @@ import {
   type TrackDanceStyleChange,
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
+import { formatTrackTempo } from '../shared/tempo'
 import {
   cdCatalogCoverUrl,
   cdCatalogUrl,
@@ -1521,6 +1522,20 @@ test('album CSV round trips spreadsheet text and matches shuffled rows by ID', (
   )
 })
 
+test('MPM display uses consistent registered dance styles and preserves BPM when the meter is unknown', () => {
+  assert.equal(formatTrackTempo(92.5, 'bpm', ['ワルツ']), '92.5 BPM')
+  assert.equal(formatTrackTempo(92.5, 'mpm', ['Waltz', 'デモ']), '30.8 MPM')
+  assert.equal(
+    formatTrackTempo(128, 'mpm', ['タンゴ', 'スローフォックス']),
+    '32 MPM',
+  )
+  assert.equal(formatTrackTempo(128, 'mpm', ['タンゴ', 'ワルツ']), '128 BPM')
+  assert.equal(formatTrackTempo(104, 'mpm', ['サンバ']), '52 MPM')
+  assert.equal(formatTrackTempo(120, 'mpm', ['パソドブレ']), '60 MPM')
+  assert.equal(formatTrackTempo(126, 'mpm', ['マンボ']), '126 BPM')
+  assert.equal(formatTrackTempo(126, 'mpm', []), '126 BPM')
+})
+
 test('settings persist with serialized atomic writes', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-prefs-'))
   try {
@@ -1534,6 +1549,7 @@ test('settings persist with serialized atomic writes', async () => {
       }),
       store.updateDisplay({
         tagPriority: true,
+        tempoUnit: 'mpm',
         showOtherTagSuggestions: false,
       }),
       store.updatePlayback({
@@ -1550,11 +1566,13 @@ test('settings persist with serialized atomic writes', async () => {
     const {
       playbackMode: _mode,
       tagPriority,
+      tempoUnit,
       showOtherTagSuggestions,
       ...oldSettings
     } = reopened.values
     assert.equal(_mode, 'repeat-album')
     assert.equal(tagPriority, true)
+    assert.equal(tempoUnit, 'mpm')
     assert.equal(showOtherTagSuggestions, false)
     await writeFile(
       path.join(root, 'preferences.json'),
@@ -1565,6 +1583,7 @@ test('settings persist with serialized atomic writes', async () => {
       ...oldSettings,
       playbackMode: 'single',
       tagPriority: false,
+      tempoUnit: 'bpm',
       showOtherTagSuggestions: true,
     })
     const legacy = {
@@ -2440,6 +2459,88 @@ test('permanent deletion removes only the managed copy, playlist entries and imp
       (await service.purgeTrack(again.id, reopened.token)).albums[0]
         .deletedTracks,
       [],
+    )
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('bulk purge validates the album and deleted status, and reports remaining tracks after a filesystem failure', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-bulk-track-purge-'),
+  )
+  const root = path.join(workspace, 'Library')
+  const source = path.join(workspace, 'Source')
+  const service = new LibraryService()
+  try {
+    const albumTitles = ['First album', 'Second album']
+    for (const [albumIndex, title] of albumTitles.entries()) {
+      const folder = path.join(source, title)
+      await mkdir(folder, { recursive: true })
+      for (let index = 1; index <= 3; index++) {
+        const audio = tone()
+        audio[44] = albumIndex * 3 + index
+        await writeFile(path.join(folder, `${index}.wav`), audio)
+      }
+    }
+    await prepareManagedLibrary(root, null)
+    await service.open(root)
+    const {
+      albums: [album, other],
+      token,
+    } = await service.importAudio([source])
+    const [first, second, active] = album.tracks
+    const foreign = other.tracks[0]
+    for (const track of [first, second, foreign])
+      await service.deleteTrack(track.id)
+    for (const invalid of [active, foreign])
+      await assert.rejects(
+        service.purgeDeletedTracks(album.id, [first.id, invalid.id], token),
+        /一覧が変わりました/,
+      )
+    assert.deepEqual(
+      service.snapshot().albums[0].deletedTracks.map(({ id }) => id),
+      [first.id, second.id],
+    )
+
+    const secondCopy = path.join(root, second.filePath)
+    const secondSource = path.join(source, albumTitles[0], '2.wav')
+    await rename(secondCopy, `${secondCopy}.tmp`)
+    await symlink(secondSource, secondCopy)
+    const partial = await service.purgeDeletedTracks(
+      album.id,
+      [first.id, second.id],
+      token,
+    )
+    assert.match(partial.failure ?? '', /2曲中1曲/)
+    assert.deepEqual(
+      partial.library.albums[0].deletedTracks.map(({ id }) => id),
+      [second.id],
+    )
+    assert.deepEqual(
+      partial.library.albums[0].tracks.map(({ id }) => id),
+      [active.id],
+    )
+    assert.deepEqual(
+      partial.library.albums[1].deletedTracks.map(({ id }) => id),
+      [foreign.id],
+    )
+    await assert.rejects(lstat(path.join(root, first.filePath)), {
+      code: 'ENOENT',
+    })
+
+    await rm(secondCopy)
+    await rename(`${secondCopy}.tmp`, secondCopy)
+    const final = await service.purgeDeletedTracks(album.id, [second.id], token)
+    assert.equal(final.failure, null)
+    assert.deepEqual(final.library.albums[0].deletedTracks, [])
+    await assert.rejects(lstat(secondCopy), { code: 'ENOENT' })
+    assert.equal((await lstat(secondSource)).isFile(), true)
+    assert.equal((await lstat(path.join(root, active.filePath))).isFile(), true)
+    assert.equal(
+      (await lstat(path.join(root, foreign.filePath))).isFile(),
+      true,
     )
   } finally {
     service.close()

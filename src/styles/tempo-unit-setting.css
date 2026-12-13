@@ -1,0 +1,70 @@
+.tempo-unit-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 13px;
+  border-top: 1px solid var(--border, var(--line));
+}
+.tempo-unit-copy {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 3px;
+  font-size: 13px;
+}
+.tempo-unit-setting small {
+  color: color-mix(in srgb, currentColor 40%, var(--muted));
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.tempo-unit-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(62px, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 5%, #fff);
+}
+.tempo-unit-options label {
+  position: relative;
+  margin: 0;
+}
+.tempo-unit-options input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.tempo-unit-options input:disabled {
+  cursor: default;
+}
+.tempo-unit-options label > span {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.tempo-unit-options input:checked + span {
+  border-color: color-mix(
+    in srgb,
+    var(--accent) 24%,
+    var(--border, var(--line))
+  );
+  background: #fff;
+  color: var(--accent);
+}
+.tempo-unit-options input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

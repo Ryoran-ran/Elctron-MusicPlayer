@@ -110,6 +110,8 @@ const api: LibraryApi = {
     ipcRenderer.invoke('album:csv-apply', id, csv, revision),
   deleteTrack: (id) => ipcRenderer.invoke('track:delete', id),
   purgeTrack: (id, token) => ipcRenderer.invoke('track:purge', id, token),
+  purgeDeletedTracks: (albumId, trackIds, token) =>
+    ipcRenderer.invoke('album:purge-deleted-tracks', albumId, trackIds, token),
   restoreTrack: (id) => ipcRenderer.invoke('track:restore', id),
   showTrackInFolder: (id) => ipcRenderer.invoke('track:show-in-folder', id),
   openAlbumFolder: (id) => ipcRenderer.invoke('album:open-folder', id),
@@ -130,6 +132,7 @@ const api: LibraryApi = {
     ipcRenderer.invoke('preferences:playback', values),
   saveTagPriority: (enabled) =>
     ipcRenderer.invoke('preferences:tag-priority', enabled),
+  saveTempoUnit: (unit) => ipcRenderer.invoke('preferences:tempo-unit', unit),
   saveOtherTagSuggestions: (enabled) =>
     ipcRenderer.invoke('preferences:other-tag-suggestions', enabled),
 }

@@ -494,6 +494,9 @@ test('usage history records actual remote playback, searches and exports, and it
       .getByRole('button', { name: '接続画面を閉じる', exact: true })
       .click()
     await pc.getByRole('button', { name: '設定', exact: true }).click()
+    await pc
+      .getByRole('button', { name: 'ライブラリ管理', exact: true })
+      .click()
     await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
     const panel = pc.getByRole('dialog', { name: '使用履歴', exact: true })
     await expect(
@@ -545,6 +548,10 @@ test('usage history records actual remote playback, searches and exports, and it
     await panel
       .getByRole('button', { name: '使用履歴を閉じる', exact: true })
       .click()
+    await pc
+      .getByRole('dialog', { name: 'ライブラリ管理', exact: true })
+      .getByRole('button', { name: '設定を閉じる', exact: true })
+      .click()
     await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
     await pc
       .getByRole('button', { name: '01 Firstを再生', exact: true })
@@ -568,6 +575,9 @@ test('usage history records actual remote playback, searches and exports, and it
     pc = await app.firstWindow()
     await expect(pc.locator('.album-card')).toHaveCount(2)
     await pc.getByRole('button', { name: '設定', exact: true }).click()
+    await pc
+      .getByRole('button', { name: 'ライブラリ管理', exact: true })
+      .click()
     await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
     const restoredPanel = pc.getByRole('dialog', {
       name: '使用履歴',
@@ -603,6 +613,10 @@ test('usage history records actual remote playback, searches and exports, and it
     await restoredPanel
       .getByRole('button', { name: '使用履歴を閉じる', exact: true })
       .click()
+    await pc
+      .getByRole('dialog', { name: 'ライブラリ管理', exact: true })
+      .getByRole('button', { name: '設定を閉じる', exact: true })
+      .click()
     await pc.getByRole('button', { name: 'Waltz', exact: true }).click()
     await pc
       .getByRole('button', { name: '01 Firstを再生', exact: true })
@@ -632,12 +646,19 @@ test('a corrupt usage history shows an error without blocking library operations
       .click()
     await expect.poll(() => paused(pc)).toBe(false)
     await pc.getByRole('button', { name: '設定', exact: true }).click()
+    await pc
+      .getByRole('button', { name: 'ライブラリ管理', exact: true })
+      .click()
     await pc.getByRole('button', { name: '使用履歴', exact: true }).click()
     const panel = pc.getByRole('dialog', { name: '使用履歴', exact: true })
     await expect(panel.getByRole('alert')).toContainText('使用履歴を開けません')
     expect(await paused(pc)).toBe(false)
     await panel
       .getByRole('button', { name: '使用履歴を閉じる', exact: true })
+      .click()
+    await pc
+      .getByRole('dialog', { name: 'ライブラリ管理', exact: true })
+      .getByRole('button', { name: '設定を閉じる', exact: true })
       .click()
     await pc.getByRole('button', { name: '一時停止', exact: true }).click()
     expect(

@@ -93,6 +93,7 @@ import {
 import type { Playlist, PlaylistDetails } from '../shared/playlists'
 import { TrackMenu, type TrackMenuItem } from './components/TrackMenu'
 import { TrackBpm } from './components/TrackBpm'
+import type { TempoUnit } from '../shared/tempo'
 import {
   TrackOtherTagsDialog,
   TrackTagTitle,
@@ -223,6 +224,7 @@ export default function App() {
     styles: DanceStyle[]
   }>({ query: '', styles: [] })
   const [tagPriority, setTagPriority] = useState(false)
+  const [tempoUnit, setTempoUnit] = useState<TempoUnit>('bpm')
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
@@ -401,6 +403,7 @@ export default function App() {
       'setAlbumDanceStyle',
       'deleteTrack',
       'purgeTrack',
+      'purgeDeletedTracks',
       'restoreTrack',
       'showTrackInFolder',
       'openAlbumFolder',
@@ -414,6 +417,7 @@ export default function App() {
       'deleteGroup',
       'savePreferences',
       'saveTagPriority',
+      'saveTempoUnit',
       'saveOtherTagSuggestions',
     ]
     if (
@@ -489,6 +493,7 @@ export default function App() {
         }
         restore(state.preferences)
         setTagPriority(state.preferences.tagPriority)
+        setTempoUnit(state.preferences.tempoUnit)
         setShowOtherTagSuggestions(state.preferences.showOtherTagSuggestions)
         setStartupNotice(state.library ? null : state.notice)
         if (state.library && state.notice) toasts.push('info', state.notice)
@@ -645,6 +650,7 @@ export default function App() {
   function acceptRestoredLibrary(result: RestoreResult) {
     clear()
     setLibrary(result.library)
+    setShowSettings(false)
     setSelectedId(null)
     setShowPlaylists(false)
     setShowGroups(false)
@@ -1161,6 +1167,7 @@ export default function App() {
               onPlay={player.playPlaylist}
               selectOnly={player.selectOnly}
               tagPriority={tagPriority}
+              tempoUnit={tempoUnit}
               trackMenuItems={trackMenuItems}
             />
           ) : selected && library ? (
@@ -1509,6 +1516,8 @@ export default function App() {
                           <td className="time-column">
                             <TrackBpm
                               value={tagHeading ? track.bpm : undefined}
+                              tags={track.tags}
+                              unit={tempoUnit}
                             />
                             {formatTime(track.duration)}
                           </td>
@@ -1738,6 +1747,8 @@ export default function App() {
                         <span className="track-result-duration">
                           <TrackBpm
                             value={tagHeading ? track.bpm : undefined}
+                            tags={track.tags}
+                            unit={tempoUnit}
                           />
                           {formatTime(track.duration)}
                         </span>
@@ -1783,6 +1794,7 @@ export default function App() {
         footerRef={playerBarRef}
         onOpenAlbum={openPlayingAlbum}
         tagPriority={tagPriority}
+        tempoUnit={tempoUnit}
         onOpenPlaybackSettings={() => setShowPlaybackSettings(true)}
       />
       {groupDraft && library && (
@@ -1811,6 +1823,7 @@ export default function App() {
         <SettingsPanel
           backupDisabled={!ready || (busy && !backupProgress)}
           tagPriority={tagPriority}
+          tempoUnit={tempoUnit}
           showOtherTagSuggestions={showOtherTagSuggestions}
           displayDisabled={!ready}
           onPlaybackSettings={() => setShowPlaybackSettings(true)}
@@ -1818,18 +1831,16 @@ export default function App() {
             await window.libraryApi.saveTagPriority(enabled)
             setTagPriority(enabled)
           }}
+          onTempoUnitChange={async (unit) => {
+            await window.libraryApi.saveTempoUnit(unit)
+            setTempoUnit(unit)
+          }}
           onOtherTagSuggestionsChange={async (enabled) => {
             await window.libraryApi.saveOtherTagSuggestions(enabled)
             setShowOtherTagSuggestions(enabled)
           }}
-          onBackup={() => {
-            setShowSettings(false)
-            setShowBackup(true)
-          }}
-          onHistory={() => {
-            setShowSettings(false)
-            setShowHistory(true)
-          }}
+          onBackup={() => setShowBackup(true)}
+          onHistory={() => setShowHistory(true)}
           onClose={() => setShowSettings(false)}
         />
       )}
@@ -2012,6 +2023,20 @@ export default function App() {
               () => window.libraryApi.purgeTrack(id, library.token),
               '曲を完全に削除しました。',
             )
+          }
+          onPurgeAll={(ids) =>
+            commitChange(async () => {
+              const result = await window.libraryApi.purgeDeletedTracks(
+                selected.id,
+                ids,
+                library.token,
+              )
+              if (result.failure) {
+                setLibrary(result.library)
+                throw new Error(result.failure)
+              }
+              return result.library
+            }, `${ids.length}曲を完全に削除しました。`)
           }
           onClose={() => setShowDeleted(false)}
         />

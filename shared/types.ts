@@ -9,6 +9,7 @@ import type { AlbumCsvPreview } from './album-track-csv'
 import type { TrackDanceStyleChange } from './tags'
 import type { AlbumGroup, AlbumGroupDetails } from './groups'
 import type { HistoryInput, HistoryFilter, HistoryPage } from './history'
+import type { TempoUnit } from './tempo'
 import type {
   RemoteStatus,
   RemotePlayback,
@@ -72,12 +73,18 @@ export interface LibrarySnapshot {
   importSummary?: { imported: number; skipped: number; cancelled?: boolean }
 }
 
+export interface PurgeDeletedTracksResult {
+  library: LibrarySnapshot
+  failure: string | null
+}
+
 export interface Preferences extends PlaybackSettings {
   libraryRoot: string | null
   volume: number
   speed: number
   playbackMode: PlaybackMode
   tagPriority: boolean
+  tempoUnit: TempoUnit
   showOtherTagSuggestions: boolean
   width: number
   height: number
@@ -158,6 +165,11 @@ export interface LibraryApi {
   ): Promise<LibrarySnapshot>
   deleteTrack(trackId: number): Promise<LibrarySnapshot>
   purgeTrack(trackId: number, libraryToken: string): Promise<LibrarySnapshot>
+  purgeDeletedTracks(
+    albumId: number,
+    trackIds: number[],
+    libraryToken: string,
+  ): Promise<PurgeDeletedTracksResult>
   restoreTrack(trackId: number): Promise<LibrarySnapshot>
   showTrackInFolder(trackId: number): Promise<void>
   openAlbumFolder(albumId: number): Promise<void>
@@ -190,6 +202,7 @@ export interface LibraryApi {
       Partial<PlaybackSettings>,
   ): Promise<void>
   saveTagPriority(enabled: boolean): Promise<void>
+  saveTempoUnit(unit: TempoUnit): Promise<void>
   saveOtherTagSuggestions(enabled: boolean): Promise<void>
 }
 
