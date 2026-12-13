@@ -1904,7 +1904,7 @@ export default function App() {
           key={reservingTrackId}
           library={library}
           player={player}
-          initialTrackId={reservingTrackId}
+          trackId={reservingTrackId}
           onClose={() => setReservingTrackId(null)}
         />
       )}

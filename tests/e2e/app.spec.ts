@@ -1442,9 +1442,9 @@ test('playlist track menus share library actions and reservations while removal 
       name: '再生予約',
       exact: true,
     })
-    await expect(
-      reservation.getByRole('combobox', { name: '予約する曲', exact: true }),
-    ).toHaveValue(String(b.tracks[0].id))
+    const target = reservation.getByRole('group', { name: '予約する曲' })
+    await expect(target.getByText('予約曲', { exact: true })).toBeVisible()
+    await expect(target.getByText(b.title, { exact: true })).toBeVisible()
     await reservation
       .getByRole('button', { name: '次に再生', exact: true })
       .click()
@@ -2036,7 +2036,13 @@ test('final song reservations replace, cancel and play next without interrupting
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
     await page.getByRole('button', { name: b.title }).click()
     await clickTrackMenuItem(page, '02 Short tone', '02 Short toneの再生予約')
-    let dialog = page.getByRole('dialog', { name: '再生予約', exact: true })
+    const dialog = page.getByRole('dialog', { name: '再生予約', exact: true })
+    const target = dialog.getByRole('group', { name: '予約する曲' })
+    await expect(
+      target.getByText(b.tracks[1].title, { exact: true }),
+    ).toBeVisible()
+    await expect(target.getByText(b.title, { exact: true })).toBeVisible()
+    await expect(dialog.locator('select, input')).toHaveCount(0)
     await page.screenshot({
       path: 'test-results/reservation-dialog.png',
       fullPage: true,
@@ -2057,12 +2063,16 @@ test('final song reservations replace, cancel and play next without interrupting
       page.getByRole('button', { name: '一時停止', exact: true }),
     ).toBeVisible()
     await status
-      .getByRole('button', { name: '予約を変更', exact: true })
+      .getByRole('button', { name: '予約方法を変更', exact: true })
       .click()
-    dialog = page.getByRole('dialog', { name: '再生予約', exact: true })
-    await dialog
-      .getByRole('combobox', { name: '予約する曲', exact: true })
-      .selectOption(String(c.tracks[1].id))
+    await expect(target.getByText(b.title, { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: '次に再生', exact: true }).click()
+    await expect(status).toContainText('次に再生')
+    await expect(status).toContainText(b.title)
+    await page.getByRole('button', { name: 'CD棚に戻る' }).click()
+    await page.getByRole('button', { name: c.title }).click()
+    await clickTrackMenuItem(page, '02 Short tone', '02 Short toneの再生予約')
+    await expect(target.getByText(c.title, { exact: true })).toBeVisible()
     await dialog
       .getByRole('button', { name: '最後の曲として予約', exact: true })
       .click()
@@ -2071,6 +2081,8 @@ test('final song reservations replace, cancel and play next without interrupting
       .getByRole('button', { name: '再生予約を取り消す', exact: true })
       .click()
     await expect(status).toHaveCount(0)
+    await page.getByRole('button', { name: 'CD棚に戻る' }).click()
+    await page.getByRole('button', { name: b.title }).click()
     await clickTrackMenuItem(page, '02 Short tone', '02 Short toneの再生予約')
     await page
       .getByRole('dialog', { name: '再生予約', exact: true })

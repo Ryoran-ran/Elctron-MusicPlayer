@@ -1752,23 +1752,27 @@ svg {
   padding: 6px;
   white-space: nowrap;
 }
-.reservation-dialog > label {
-  display: block;
-}
-.reservation-dialog > select {
-  width: 100%;
-  padding: 10px;
+.reservation-target {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  font: inherit;
-  color: inherit;
-  background: #fff;
+  border-radius: 7px;
+  background: #f7f5fb;
+  overflow-wrap: anywhere;
+}
+.reservation-target small {
+  color: var(--muted);
+}
+.reservation-target [role='status'] {
+  color: #b45160;
+  font-size: 12px;
 }
 .reservation-choices {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin: 20px 0 14px;
+  margin: 12px 0 14px;
 }
 .reservation-choices .button {
   flex: 1;

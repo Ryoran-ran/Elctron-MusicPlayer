@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clock, Flag, SkipForward, X } from 'lucide-react'
 import type { LibrarySnapshot } from '../../shared/types'
 import type { ReservationKind } from '../../shared/reservations'
@@ -63,7 +63,7 @@ export function ReservationStatus({
             disabled={busy}
             onClick={() => onChange(pending.track.id)}
           >
-            予約を変更
+            予約方法を変更
           </button>
           <button
             className="icon-button"
@@ -89,20 +89,24 @@ export function ReservationStatus({
 export function ReservationDialog({
   library,
   player,
-  initialTrackId,
+  trackId,
   onClose,
 }: {
   library: LibrarySnapshot
   player: PlayerState
-  initialTrackId: number
+  trackId: number
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [trackId, setTrackId] = useState(initialTrackId)
   const [error, setError] = useState<string | null>(null)
-  const chosen = library.albums
-    .flatMap((album) => album.tracks.map((track) => ({ album, track })))
-    .find((item) => item.track.id === trackId)
+  const chosen = useMemo(() => {
+    for (const album of library.albums) {
+      const track = album.tracks.find((track) => track.id === trackId)
+      if (track && !track.deletedAt) return { album, track }
+    }
+    return null
+  }, [library.albums, trackId])
+  const canReserve = chosen && !chosen.track.missing && !!player.selection
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
@@ -135,46 +139,38 @@ export function ReservationDialog({
         </button>
       </div>
       <p className="editor-description">
-        今の曲を止めずに、すぐ次に流す曲を予約します。既存の予約は入れ替わります。
+        今の曲が終わったら、予約した曲を再生します。
+        {player.reservation && ' 既存の予約は入れ替わります。'}
       </p>
       {error && (
         <div className="notice" role="alert">
           {error}
         </div>
       )}
-      <label htmlFor="reservation-track">予約する曲</label>
-      <select
-        id="reservation-track"
-        value={trackId}
-        onChange={(event) => setTrackId(Number(event.target.value))}
-      >
-        {!chosen && (
-          <option value={trackId} disabled>
-            削除済みの曲・選び直してください
-          </option>
+      <div className="reservation-target" role="group" aria-label="予約する曲">
+        {chosen ? (
+          <>
+            <strong>{chosen.track.title}</strong>
+            <small>{chosen.album.title}</small>
+            {chosen.track.missing && (
+              <span role="status">音源ファイルが見つかりません。</span>
+            )}
+          </>
+        ) : (
+          <span role="status">予約対象の曲が見つかりません。</span>
         )}
-        {library.albums.map((album) => (
-          <optgroup key={album.id} label={album.title}>
-            {album.tracks.map((track) => (
-              <option key={track.id} value={track.id} disabled={track.missing}>
-                {track.title} / {album.title}
-                {track.missing ? '（ファイルが見つかりません）' : ''}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
+      </div>
       <div className="reservation-choices">
         <button
           className="button secondary"
-          disabled={!chosen || chosen.track.missing || !player.selection}
+          disabled={!canReserve}
           onClick={() => reserve('next')}
         >
           <SkipForward size={17} /> 次に再生
         </button>
         <button
           className="button primary"
-          disabled={!chosen || chosen.track.missing || !player.selection}
+          disabled={!canReserve}
           onClick={() => reserve('final')}
         >
           <Flag size={17} /> 最後の曲として予約
