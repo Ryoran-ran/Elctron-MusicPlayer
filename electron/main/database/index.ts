@@ -1,13 +1,15 @@
 import Database from 'better-sqlite3'
 
 export const DATABASE_VERSION = 10
+// Tempo analysis prototypes added only an optional tracks.tempo column in v11.
+export const MAX_READABLE_DATABASE_VERSION = 11
 
 export function openDatabase(file: string): Database.Database {
   const db = new Database(file)
   try {
     db.pragma('foreign_keys = ON')
     const version = db.pragma('user_version', { simple: true }) as number
-    if (version > DATABASE_VERSION)
+    if (version > MAX_READABLE_DATABASE_VERSION)
       throw new Error(
         'このライブラリは新しいバージョンのアプリで作成されています。',
       )
