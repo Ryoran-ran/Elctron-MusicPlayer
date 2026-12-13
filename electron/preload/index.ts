@@ -135,5 +135,7 @@ const api: LibraryApi = {
   saveTempoUnit: (unit) => ipcRenderer.invoke('preferences:tempo-unit', unit),
   saveOtherTagSuggestions: (enabled) =>
     ipcRenderer.invoke('preferences:other-tag-suggestions', enabled),
+  saveSidebarCollapsed: (collapsed) =>
+    ipcRenderer.invoke('preferences:sidebar-collapsed', collapsed),
 }
 contextBridge.exposeInMainWorld('libraryApi', api)

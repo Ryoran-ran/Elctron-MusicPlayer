@@ -40,6 +40,9 @@ import {
   Unplug,
   Settings,
   Tag,
+  Info,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react'
 import type {
   Album,
@@ -226,6 +229,7 @@ export default function App() {
   const [tagPriority, setTagPriority] = useState(false)
   const [tempoUnit, setTempoUnit] = useState<TempoUnit>('bpm')
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const scrollRef = useRef<HTMLElement | null>(null)
   const shelfScroll = useRef(0)
   const groupScroll = useRef(0)
@@ -495,6 +499,7 @@ export default function App() {
         setTagPriority(state.preferences.tagPriority)
         setTempoUnit(state.preferences.tempoUnit)
         setShowOtherTagSuggestions(state.preferences.showOtherTagSuggestions)
+        setSidebarCollapsed(state.preferences.sidebarCollapsed)
         setStartupNotice(state.library ? null : state.notice)
         if (state.library && state.notice) toasts.push('info', state.notice)
         setReady(true)
@@ -940,9 +945,14 @@ export default function App() {
     )
   }
 
+  const sidebarToggleLabel = sidebarCollapsed
+    ? 'サイドバーを広げる'
+    : 'サイドバーを折りたたむ'
+
   return (
     <div
       className="app"
+      data-sidebar-collapsed={sidebarCollapsed || undefined}
       inert={remote.status.controlled}
       onClickCapture={(event) => {
         if (
@@ -957,7 +967,11 @@ export default function App() {
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => event.preventDefault()}
     >
-      <aside className="sidebar">
+      <aside
+        id="library-sidebar"
+        className="sidebar"
+        aria-label="ライブラリのサイドバー"
+      >
         <div className="brand">
           <div className="brand-mark">
             <AppIcon size={42} />
@@ -970,6 +984,8 @@ export default function App() {
         <div className="sidebar-section-label">マイライブラリ</div>
         <button
           className={`nav-item ${!showPlaylists && !showGroups && !selectedGroup ? 'active' : ''}`}
+          aria-label={sidebarCollapsed ? 'CD棚' : undefined}
+          title={sidebarCollapsed ? 'CD棚' : undefined}
           aria-current={
             !showPlaylists && !showGroups && !selectedGroup ? 'page' : undefined
           }
@@ -981,6 +997,8 @@ export default function App() {
         </button>
         <button
           className={`nav-item ${showPlaylists ? 'active' : ''}`}
+          aria-label={sidebarCollapsed ? 'プレイリスト' : undefined}
+          title={sidebarCollapsed ? 'プレイリスト' : undefined}
           aria-current={showPlaylists ? 'page' : undefined}
           disabled={busy || !ready || !library}
           onClick={() => openPlaylist(null)}
@@ -991,6 +1009,8 @@ export default function App() {
         </button>
         <button
           className={`nav-item ${showGroups || selectedGroup ? 'active' : ''}`}
+          aria-label={sidebarCollapsed ? 'グループ' : undefined}
+          title={sidebarCollapsed ? 'グループ' : undefined}
           aria-current={showGroups || selectedGroup ? 'page' : undefined}
           disabled={busy || !ready || !library}
           onClick={() => openGroup(null)}
@@ -1006,6 +1026,8 @@ export default function App() {
         <div className="sidebar-bottom">
           <button
             className="nav-item"
+            aria-label="音源を追加"
+            title={sidebarCollapsed ? '音源を追加' : undefined}
             disabled={busy || !ready}
             onClick={() => void beginAudioImport()}
           >
@@ -1015,6 +1037,8 @@ export default function App() {
           </button>
           <button
             className="nav-item"
+            aria-label="設定"
+            title={sidebarCollapsed ? '設定' : undefined}
             disabled={!ready}
             onClick={() => setShowSettings(true)}
           >
@@ -1024,27 +1048,58 @@ export default function App() {
           <button
             className="version"
             aria-label="アプリのバージョン・更新"
+            title={sidebarCollapsed ? 'アプリのバージョン・更新' : undefined}
             disabled={!ready}
             onClick={() => setShowUpdates(true)}
           >
-            Dance Music Library · v{version}
+            {sidebarCollapsed ? (
+              <Info size={19} aria-hidden="true" />
+            ) : (
+              `Dance Music Library · v${version}`
+            )}
           </button>
         </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
-          <div className="breadcrumb">
-            <span>ライブラリ</span>
-            <span>/</span>
-            <strong>
-              {showPlaylists
-                ? (selectedPlaylist?.name ?? 'プレイリスト')
-                : showGroups
-                  ? (selectedGroup?.name ?? 'グループ')
-                  : selectedGroup
-                    ? `${selectedGroup.name} / ${selected?.title ?? ''}`
-                    : (selected?.title ?? 'CD棚')}
-            </strong>
+          <div className="topbar-library">
+            <button
+              type="button"
+              className="icon-button sidebar-toggle"
+              aria-label={sidebarToggleLabel}
+              title={sidebarToggleLabel}
+              aria-controls="library-sidebar"
+              aria-expanded={!sidebarCollapsed}
+              disabled={!ready}
+              onClick={() => {
+                const collapsed = !sidebarCollapsed
+                setSidebarCollapsed(collapsed)
+                void window.libraryApi
+                  .saveSidebarCollapsed(collapsed)
+                  .catch(() =>
+                    reportError('サイドバーの表示を保存できませんでした。'),
+                  )
+              }}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen size={20} aria-hidden="true" />
+              ) : (
+                <PanelLeftClose size={20} aria-hidden="true" />
+              )}
+            </button>
+            <div className="breadcrumb">
+              <span>ライブラリ</span>
+              <span>/</span>
+              <strong>
+                {showPlaylists
+                  ? (selectedPlaylist?.name ?? 'プレイリスト')
+                  : showGroups
+                    ? (selectedGroup?.name ?? 'グループ')
+                    : selectedGroup
+                      ? `${selectedGroup.name} / ${selected?.title ?? ''}`
+                      : (selected?.title ?? 'CD棚')}
+              </strong>
+            </div>
           </div>
           <div className="topbar-actions">
             <button

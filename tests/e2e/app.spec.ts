@@ -412,6 +412,43 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
         triggerBounds!.x -
         triggerBounds!.width,
     ).toBeLessThan(30)
+    const sidebar = page.getByRole('complementary', {
+      name: 'ライブラリのサイドバー',
+    })
+    const collapseSidebar = page.getByRole('button', {
+      name: 'サイドバーを折りたたむ',
+    })
+    const expandSidebar = page.getByRole('button', {
+      name: 'サイドバーを広げる',
+    })
+    await expect(collapseSidebar).toHaveAttribute('aria-expanded', 'true')
+    const expandedSidebarWidth = (await sidebar.boundingBox())!.width
+    await collapseSidebar.press('Enter')
+    await expect(expandSidebar).toBeFocused()
+    await expect(expandSidebar).toHaveAttribute('aria-expanded', 'false')
+    await expect(sidebar).toHaveCSS('width', '64px')
+    for (const name of [
+      'CD棚',
+      'プレイリスト',
+      'グループ',
+      '音源を追加',
+      '設定',
+      'アプリのバージョン・更新',
+    ]) {
+      await expect(
+        sidebar.getByRole('button', { name, exact: true }),
+      ).toBeVisible()
+    }
+    expect(
+      (await page.locator('.main-content').boundingBox())!.width,
+    ).toBeGreaterThan(libraryBounds!.width)
+    expect(await info.boundingBox()).toEqual(infoBounds)
+    expect(await footer.boundingBox()).toEqual(footerBounds)
+    await page.screenshot({
+      path: 'test-results/desktop-sidebar-collapsed.png',
+    })
+    await expandSidebar.click()
+    expect((await sidebar.boundingBox())!.width).toBe(expandedSidebarWidth)
     await expect(
       info.getByRole('button', { name: '再生中のアルバムを開く' }),
     ).toHaveCount(0)
@@ -610,11 +647,12 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
     await page.screenshot({ path: 'test-results/detail.png', fullPage: true })
     await page.getByRole('button', { name: '停止', exact: true }).click()
     await page.getByRole('button', { name: 'CD棚に戻る' }).click()
-    await page.getByRole('button', { name: '再読み込み' }).click()
+    const rescan = page.getByRole('button', { name: '再読み込み', exact: true })
+    await rescan.click()
     await expect(page.locator('.album-card')).toHaveCount(3)
     await expect(page.locator('.collection-count')).toContainText('6曲')
     await unlink(managedTrack)
-    await page.getByRole('button', { name: '再読み込み' }).click()
+    await rescan.click()
     await expect(page.locator('.warnings')).toContainText(
       '1曲の音楽ファイルが見つかりません',
     )
@@ -639,10 +677,25 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
       )
       .toBe(95)
     expect(errors).toEqual([])
+    await collapseSidebar.click()
+    await expect(expandSidebar).toBeVisible()
     await app.close()
     app = await launch()
     page = await app.firstWindow()
     await expect(page.locator('.album-card')).toHaveCount(3)
+    await expect(
+      page.getByRole('button', { name: 'サイドバーを広げる' }),
+    ).toHaveAttribute('aria-expanded', 'false')
+    const restoredSidebar = page.getByRole('complementary', {
+      name: 'ライブラリのサイドバー',
+    })
+    await expect(restoredSidebar).toHaveCSS('width', '64px')
+    await restoredSidebar
+      .getByRole('button', { name: 'プレイリスト', exact: true })
+      .click()
+    await expect(
+      page.getByRole('region', { name: 'プレイリスト', exact: true }),
+    ).toBeVisible()
     await openNativePlayerInfo(page)
     await expect(
       page.getByRole('spinbutton', { name: '再生速度（%）' }),

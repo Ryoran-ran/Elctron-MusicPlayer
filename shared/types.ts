@@ -86,6 +86,7 @@ export interface Preferences extends PlaybackSettings {
   tagPriority: boolean
   tempoUnit: TempoUnit
   showOtherTagSuggestions: boolean
+  sidebarCollapsed: boolean
   width: number
   height: number
 }
@@ -204,6 +205,7 @@ export interface LibraryApi {
   saveTagPriority(enabled: boolean): Promise<void>
   saveTempoUnit(unit: TempoUnit): Promise<void>
   saveOtherTagSuggestions(enabled: boolean): Promise<void>
+  saveSidebarCollapsed(collapsed: boolean): Promise<void>
 }
 
 export function mediaUrl(

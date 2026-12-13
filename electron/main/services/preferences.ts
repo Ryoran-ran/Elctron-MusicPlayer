@@ -35,7 +35,13 @@ export class PreferenceStore {
 
   updateDisplay(
     values: Partial<
-      Pick<Preferences, 'tagPriority' | 'showOtherTagSuggestions' | 'tempoUnit'>
+      Pick<
+        Preferences,
+        | 'tagPriority'
+        | 'showOtherTagSuggestions'
+        | 'tempoUnit'
+        | 'sidebarCollapsed'
+      >
     >,
   ): Promise<void> {
     return this.enqueue(async () => {

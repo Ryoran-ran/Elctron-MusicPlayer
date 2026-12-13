@@ -621,4 +621,7 @@ export function registerIpc(
   handle('preferences:tempo-unit', (input) =>
     preferences.updateDisplay({ tempoUnit: tempoUnitSchema.parse(input) }),
   )
+  handle('preferences:sidebar-collapsed', (input) =>
+    preferences.updateDisplay({ sidebarCollapsed: z.boolean().parse(input) }),
+  )
 }
