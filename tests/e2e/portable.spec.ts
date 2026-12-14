@@ -871,15 +871,6 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await selectedPreviewTrack.click()
     await expect.poll(() => paused(preview)).toBe(false)
     const previewMenu = await menu(preview)
-    await previewMenu
-      .getByRole('button', { name: 'アプリを更新', exact: true })
-      .click()
-    await expect(
-      previewMenu
-        .getByRole('alert')
-        .filter({ hasText: '再生を停止してからアプリを更新してください。' }),
-    ).toBeVisible()
-    expect(await paused(preview)).toBe(false)
     await Promise.all([
       preview.waitForEvent('load', { timeout: 5000 }),
       previewMenu.getByRole('button', { name: 'ページを再読み込み' }).click(),
@@ -923,6 +914,20 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       exact: true,
     })
     await expect(update).toBeVisible()
+    await selectedPreviewTrack.click()
+    await expect.poll(() => paused(preview)).toBe(false)
+    await update.click()
+    await expect(
+      preview
+        .getByRole('alert')
+        .filter({ hasText: '再生を停止してからアプリを更新してください。' }),
+    ).toBeVisible()
+    expect(await paused(preview)).toBe(false)
+    await preview
+      .getByRole('contentinfo', { name: '再生操作' })
+      .getByRole('button', { name: '停止', exact: true })
+      .click()
+    await expect.poll(() => paused(preview)).toBe(true)
     await Promise.all([
       preview.waitForEvent('load', { timeout: 5000 }),
       update.click(),
@@ -1579,6 +1584,14 @@ test('Portable checks for updates when reopened and shows an update action at th
     await expect(update.locator('svg')).toBeVisible()
     await expect(update).toHaveText('')
     await expect(update).toBeInViewport({ ratio: 1 })
+    const appMenu = (await menu(page)).getByRole('region', {
+      name: 'アプリ管理',
+    })
+    await expect(appMenu.getByRole('button')).toHaveText([
+      '再生の診断',
+      'ページを再読み込み',
+    ])
+    await closeMenu(page)
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

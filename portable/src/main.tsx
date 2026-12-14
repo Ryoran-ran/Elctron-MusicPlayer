@@ -1830,24 +1830,6 @@ function App() {
                       再生の診断
                       <ChevronRight className="portable-menu-arrow" size={17} />
                     </button>
-                    <button
-                      className={
-                        updateAvailable ? 'portable-update-button' : undefined
-                      }
-                      disabled={updateDisabled}
-                      onClick={updateApp}
-                    >
-                      {updatingApp ? (
-                        <LoaderCircle
-                          className="portable-spin"
-                          size={18}
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <CloudDownload size={18} aria-hidden="true" />
-                      )}
-                      {updatingApp ? 'アプリを更新中…' : 'アプリを更新'}
-                    </button>
                     <button onClick={() => window.location.reload()}>
                       <RotateCw size={18} />
                       ページを再読み込み

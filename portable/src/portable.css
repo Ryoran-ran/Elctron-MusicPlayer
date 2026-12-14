@@ -443,10 +443,6 @@
     var(--portable-drawer-width) - var(--toast-left) - var(--toast-right)
   );
 }
-button.portable-update-button {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 11%, transparent);
-}
 .portable-update-notice {
   display: flex;
   align-items: center;
