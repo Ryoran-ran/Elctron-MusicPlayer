@@ -755,11 +755,21 @@ export class RemoteServer {
         }
         if (url.pathname === PORTABLE_ALBUM_TRANSFER_PATH) {
           const generation = this.generation
-          const offer = portableAlbumOfferSchema.safeParse(await body(request))
+          const offer = portableAlbumOfferSchema.safeParse(
+            await body(request, 192 * 1024),
+          )
           if (!offer.success)
             throw new HttpError(
               400,
               '転送するアルバムの情報が正しくありません。',
+            )
+          if (
+            offer.data.recovery &&
+            offer.data.recovery.hostId !== (await this.portableIdentity())
+          )
+            throw new HttpError(
+              409,
+              '保存元のPCに接続してから復旧してください。',
             )
           this.authorized(request)
           if (
@@ -771,9 +781,7 @@ export class RemoteServer {
               409,
               'PCとの接続状態が変わりました。送り直してください。',
             )
-          json(response, 200, {
-            id: await inbox.request(sender, offer.data, response),
-          })
+          json(response, 200, await inbox.request(sender, offer.data, response))
           return
         }
         const [id, operation, rawOffset, ...rest] = url.pathname

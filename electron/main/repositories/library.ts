@@ -41,6 +41,32 @@ export interface ImportTarget {
 const pendingTrackPurgeKey = 'pending-track-purge'
 const lastPurgedTrackIdKey = 'last-purged-track-id'
 const lastPurgedAlbumIdKey = 'last-purged-album-id'
+const portableDeletedTrackKey = (id: number) => `portable-deleted-track:${id}`
+const portableDeletedAlbumKey = (id: number) => `portable-deleted-album:${id}`
+const portableRecoveryKey = 'pending-portable-recovery'
+const deletedTrackSchema = z.object({
+  albumId: z.number().int().positive(),
+  hash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable(),
+  revision: z.uuid(),
+})
+const pendingPortableRecoverySchema = z.object({
+  id: z.uuid(),
+  committed: z.boolean(),
+  files: z.array(
+    z.object({
+      name: z
+        .string()
+        .regex(/^(track-[a-f0-9]{64}\.(mp3|m4a|wav)|cover\.(jpg|png|webp))$/),
+      filePath: z.string().min(1),
+    }),
+  ),
+})
+export type PendingPortableRecovery = z.infer<
+  typeof pendingPortableRecoverySchema
+>
 const pendingTrackPurgeSchema = z.object({
   id: z.uuid(),
   filePath: z.string().min(1),
@@ -558,18 +584,24 @@ export class LibraryRepository {
         )
         .run(id)
       if (!result.changes) throw new Error('削除する曲が見つかりません。')
+      this.recordPortableDeletion(id, null)
       this.db.prepare('DELETE FROM playback_queue WHERE track_id = ?').run(id)
     })()
   }
 
   restoreTrack(id: number, missing: boolean): void {
-    const result = this.db
-      .prepare(
-        `UPDATE tracks SET deleted_at = NULL, missing = ?,
+    this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE tracks SET deleted_at = NULL, missing = ?,
       updated_at = datetime('now') WHERE id = ? AND deleted_at IS NOT NULL`,
-      )
-      .run(Number(missing), id)
-    if (!result.changes) throw new Error('復元する曲が見つかりません。')
+        )
+        .run(Number(missing), id)
+      if (!result.changes) throw new Error('復元する曲が見つかりません。')
+      this.db
+        .prepare('DELETE FROM settings WHERE key = ?')
+        .run(portableDeletedTrackKey(id))
+    })()
   }
 
   pendingPurge(): PendingPurge | null {
@@ -595,8 +627,10 @@ export class LibraryRepository {
     id: number,
     filePath: string,
     pending: PendingTrackPurge | null,
+    hash: string | null = null,
   ): void {
     this.db.transaction(() => {
+      this.recordPortableDeletion(id, hash)
       const result = this.db
         .prepare(
           'DELETE FROM tracks WHERE id = ? AND file_path = ? AND deleted_at IS NOT NULL',
@@ -608,6 +642,132 @@ export class LibraryRepository {
         .run(filePath)
       this.retireId(lastPurgedTrackIdKey, id)
       if (pending) this.setPendingPurge({ ...pending, committed: true })
+    })()
+  }
+
+  importedHash(filePath: string): string | null {
+    const rows = this.db
+      .prepare(
+        'SELECT DISTINCT content_hash AS hash FROM imported_files WHERE file_path = ? LIMIT 2',
+      )
+      .all(filePath) as { hash: string }[]
+    return rows.length === 1 ? rows[0].hash : null
+  }
+
+  private recordPortableDeletion(id: number, hash: string | null) {
+    const track = this.db
+      .prepare('SELECT album_id AS albumId FROM tracks WHERE id = ?')
+      .get(id) as { albumId: number } | undefined
+    if (track)
+      this.db
+        .prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+        .run(
+          portableDeletedTrackKey(id),
+          JSON.stringify({
+            albumId: track.albumId,
+            hash,
+            revision: randomUUID(),
+          }),
+        )
+  }
+
+  portableDeletedTrack(id: number) {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get(portableDeletedTrackKey(id)) as { value: string } | undefined
+    return row ? deletedTrackSchema.parse(JSON.parse(row.value)) : null
+  }
+
+  portableDeletedAlbum(id: number): boolean {
+    return !!this.db
+      .prepare('SELECT 1 FROM settings WHERE key = ?')
+      .get(portableDeletedAlbumKey(id))
+  }
+
+  pendingPortableRecovery(): PendingPortableRecovery | null {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get(portableRecoveryKey) as { value: string } | undefined
+    return row
+      ? pendingPortableRecoverySchema.parse(JSON.parse(row.value))
+      : null
+  }
+
+  setPendingPortableRecovery(pending: PendingPortableRecovery | null) {
+    if (pending)
+      this.db
+        .prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+        .run(portableRecoveryKey, JSON.stringify(pending))
+    else
+      this.db
+        .prepare('DELETE FROM settings WHERE key = ?')
+        .run(portableRecoveryKey)
+  }
+
+  commitPortableRecovery(
+    album: {
+      id: number
+      folderPath: string
+      details: AlbumDetails
+      coverPath: string | null
+      adjustment?: CoverAdjustment
+    },
+    tracks: readonly {
+      id: number
+      previous: Track | undefined
+      filePath: string | undefined
+      details: TrackDetails
+      duration: number | null
+    }[],
+    pending: PendingPortableRecovery,
+  ) {
+    this.db.transaction(() => {
+      const clear = this.db.prepare('DELETE FROM settings WHERE key = ?')
+      if (!this.importTarget(album.id)) {
+        if (!this.portableDeletedAlbum(album.id))
+          throw new Error('復旧するアルバムが見つかりません。')
+        this.db
+          .prepare(
+            'INSERT INTO albums (id, title, folder_path, cover_path) VALUES (?, ?, ?, ?)',
+          )
+          .run(album.id, album.details.title, album.folderPath, album.coverPath)
+        this.updateAlbum(album.id, album.details)
+        if (album.adjustment && album.coverPath)
+          this.adjustCover(album.id, album.adjustment, album.coverPath)
+        clear.run(portableDeletedAlbumKey(album.id))
+      }
+      for (const { id, previous, filePath, details, duration } of tracks) {
+        if (previous) {
+          const result = this.db
+            .prepare(
+              `UPDATE tracks SET deleted_at = NULL, missing = 0,
+            file_path = COALESCE(?, file_path), updated_at = datetime('now')
+            WHERE id = ? AND album_id = ? AND deleted_at IS NOT NULL`,
+            )
+            .run(filePath ?? null, id, album.id)
+          if (!result.changes)
+            throw new Error('復旧する曲の状態が変わりました。')
+        } else {
+          if (!filePath || this.portableDeletedTrack(id)?.albumId !== album.id)
+            throw new Error('復旧する曲が見つかりません。')
+          this.db
+            .prepare(
+              'INSERT INTO tracks (id, album_id, title, artist, track_number, file_path, duration) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            )
+            .run(
+              id,
+              album.id,
+              details.title,
+              details.artist,
+              details.trackNumber,
+              filePath,
+              duration,
+            )
+          this.updateTrack(id, details)
+        }
+        clear.run(portableDeletedTrackKey(id))
+      }
+      this.setPendingPortableRecovery({ ...pending, committed: true })
     })()
   }
 
@@ -636,7 +796,11 @@ export class LibraryRepository {
     return rows.map((row) => row.path)
   }
 
-  purgeAlbum(id: number, pending: PendingAlbumPurge | null): void {
+  purgeAlbum(
+    id: number,
+    pending: PendingAlbumPurge | null,
+    hashes = new Map<string, string | null>(),
+  ): void {
     this.db.transaction(() => {
       const album = this.importTarget(id)
       if (!album) throw new Error('削除するアルバムが見つかりません。')
@@ -645,6 +809,19 @@ export class LibraryRepository {
         .get(id) as { last: number | null }
       if (last !== null) this.retireId(lastPurgedTrackIdKey, last)
       this.retireId(lastPurgedAlbumIdKey, id)
+      const tracks = this.db
+        .prepare(
+          'SELECT id, file_path AS filePath FROM tracks WHERE album_id = ?',
+        )
+        .all(id) as { id: number; filePath: string }[]
+      for (const track of tracks)
+        this.recordPortableDeletion(
+          track.id,
+          hashes.get(track.filePath) ?? null,
+        )
+      this.db
+        .prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+        .run(portableDeletedAlbumKey(id), '1')
       this.db
         .prepare(
           'DELETE FROM imported_files WHERE file_path IN (SELECT file_path FROM tracks WHERE album_id = ?)',

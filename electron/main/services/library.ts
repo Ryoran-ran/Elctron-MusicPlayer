@@ -29,6 +29,12 @@ import {
   extractPortableAlbum,
   withPortableAlbum,
 } from './portable-album-transfer'
+import {
+  PortableRecoveryError,
+  portableRecoveryState,
+  recoverInterruptedPortableRecovery,
+  restorePortableAlbum,
+} from './portable-album-recovery'
 import type {
   PortableAlbumLink,
   PortableAlbumLinkRequest,
@@ -315,6 +321,7 @@ export class LibraryService {
       const db = openDatabase(path.join(root, 'library.sqlite'))
       const repository = new LibraryRepository(db)
       try {
+        await recoverInterruptedPortableRecovery(root, repository)
         const purgeWarnings = await this.purgeWarnings(root, repository)
         const paths = new Set(repository.allFilePaths())
         const result = await scanLibrary(root, paths)
@@ -335,6 +342,7 @@ export class LibraryService {
 
   private async scan(): Promise<LibrarySnapshot> {
     const repository = this.requireRepository()
+    await recoverInterruptedPortableRecovery(this.root, repository)
     const purgeWarnings = await this.purgeWarnings(this.root, repository)
     const paths = new Set(repository.allFilePaths())
     const result = await scanLibrary(this.root, paths)
@@ -800,12 +808,22 @@ export class LibraryService {
     }
   }
 
+  portableRecoveryPreflight(offer: PortableAlbumOffer) {
+    if (!offer.recovery) return
+    const { stamp, complete } = portableRecoveryState(
+      this.requireRepository(),
+      offer.recovery,
+    )
+    return { stamp, complete }
+  }
+
   async receivePortableAlbum(
     file: string,
     offer: PortableAlbumOffer,
     libraryToken: string,
     signal: AbortSignal,
-  ) {
+    recoveryStamp?: string,
+  ): Promise<LibrarySnapshot> {
     const manifest = await withPortableAlbum(file, signal, (value) => value)
     signal.throwIfAborted()
     if (libraryToken !== this.token)
@@ -814,11 +832,42 @@ export class LibraryService {
       )
     if (
       manifest.album.title !== offer.title ||
-      manifest.tracks.length !== offer.trackCount
+      manifest.tracks.length !== offer.trackCount ||
+      JSON.stringify(manifest.recovery) !== JSON.stringify(offer.recovery)
     )
       throw new Error(
         '受け取りを確認したアルバムと転送された内容が一致しません。',
       )
+    const recovery = offer.recovery
+    if (recovery) {
+      if (
+        !recoveryStamp ||
+        recovery.tracks.some(
+          ({ hash }, index) => manifest.tracks[index].hash !== hash,
+        )
+      )
+        throw new PortableRecoveryError(
+          '復旧対象の曲IDと転送された内容が一致しません。',
+        )
+      return this.exclusive(async () => {
+        if (libraryToken !== this.token)
+          throw new PortableRecoveryError(
+            'PCのライブラリが切り替わりました。スマホから送り直してください。',
+          )
+        const repository = this.requireRepository()
+        await recoverMediaPurge(this.root, repository)
+        const importSummary = await restorePortableAlbum(
+          this.root,
+          repository,
+          file,
+          manifest,
+          recovery,
+          recoveryStamp,
+          signal,
+        )
+        return { ...this.snapshot(), importSummary }
+      })
+    }
     return this.importAudio([file], undefined, undefined, {
       manifest,
       title: offer.title,
@@ -871,6 +920,11 @@ export class LibraryService {
   ): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       const repository = this.requireRepository()
+      if (portable?.manifest.recovery)
+        throw new PortableRecoveryError(
+          'この音源はPortable版の復旧メニューから送ってください。',
+        )
+      await recoverInterruptedPortableRecovery(this.root, repository)
       const target =
         albumId === undefined
           ? undefined

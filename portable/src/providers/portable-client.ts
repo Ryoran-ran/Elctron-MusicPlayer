@@ -485,6 +485,9 @@ export class PortableClient implements MusicClient {
   get downloadableTrackIds() {
     return this.availableRemoteIds
   }
+  hasPCTrack(id: number) {
+    return this.remoteIds.has(id)
+  }
   remoteTrackId(id: number) {
     const actual = this.remoteIds.get(id)
     if (actual === undefined)

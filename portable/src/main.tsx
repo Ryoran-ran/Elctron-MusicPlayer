@@ -26,6 +26,7 @@ import {
 import { readPortableLaunch } from '../../shared/portable'
 import { EMPTY_PREVIEW_QUERY } from '../../shared/preview'
 import { ALBUM_CSV_IMPORT } from '../../shared/album-track-csv'
+import type { PortableAlbumRecovery } from '../../shared/portable-album-transfer'
 import { downloadAlbumTrackCsv } from './storage/album-track-csv'
 import {
   deleteTracks,
@@ -158,6 +159,8 @@ function App() {
     title: string
     trackCount: number
     hostId: string
+    recovery?: PortableAlbumRecovery
+    trackId?: number
   } | null>(null)
   const connectionNoticeShown = useRef(false)
   const [toasts] = useState(() => new ToastStore())
@@ -357,8 +360,9 @@ function App() {
     }
   }
   function albumActions(albumId: number): RemoteAlbumMenu | undefined {
+    const restore = recoveryAction(albumId)
     const selected = client.deviceAlbum(albumId, true)
-    if (!selected) return
+    if (!selected) return restore && { primary: [restore], other: [] }
     const disabled = busy || !!download
     const exportZip: RemoteLibraryAction = {
       label: 'PC取り込み用ZIPを書き出す',
@@ -393,7 +397,10 @@ function App() {
       },
     }
     if (local.albumManagedByPC(selected.key))
-      return { primary: [exportZip, exportCsv], other: [] }
+      return {
+        primary: [...(restore ? [restore] : []), exportZip, exportCsv],
+        other: [],
+      }
     const open =
       (
         kind:
@@ -504,7 +511,10 @@ function App() {
     albumId: number,
     trackId: number,
   ): RemoteLibraryAction[] | undefined {
-    if (!client.deviceAlbum(albumId) || !client.deviceTrack(trackId)) return
+    if (!client.deviceAlbum(albumId) || !client.deviceTrack(trackId)) {
+      const restore = recoveryAction(albumId, trackId)
+      return restore ? [restore] : undefined
+    }
     const disabled = busy || !!download
     return [
       {
@@ -521,6 +531,87 @@ function App() {
         danger: true,
       },
     ]
+  }
+  function recoverySelection(
+    albumId: number,
+    trackId: number | undefined,
+    hostId: string,
+  ) {
+    const { connected, library } = remote.snapshot()
+    if (!connected || !library || remote.pair?.hostId !== hostId) return
+    const album = client
+      .snapshot()
+      .library?.albums.find(({ id }) => id === albumId)
+    if (!album) return
+    const candidates = album.tracks.flatMap((track) => {
+      if (
+        client.hasPCTrack(track.id) ||
+        (trackId !== undefined && track.id !== trackId)
+      )
+        return []
+      const record = client
+        .savedTracks(track.id)
+        .find((item) => !item.deletedAt && item.metadata?.hostId === hostId)
+      return record?.metadata
+        ? [{ track, record, metadata: record.metadata }]
+        : []
+    })
+    const original = candidates[0]?.metadata.album.id
+    if (
+      !original ||
+      candidates.some(({ metadata }) => metadata.album.id !== original)
+    )
+      return
+    return {
+      key: savedAlbumKey(candidates[0].record),
+      album: { ...album, tracks: candidates.map(({ track }) => track) },
+      tracks: candidates.map(({ record }) => record),
+      recovery: {
+        hostId,
+        albumId: original,
+        tracks: candidates.map(({ record, metadata }) => ({
+          id: metadata.track.id,
+          hash: record.hash,
+        })),
+      },
+    }
+  }
+  function selectedRecovery(request: NonNullable<typeof albumToSend>) {
+    if (!request.recovery) return
+    const selected = recoverySelection(
+      request.id,
+      request.trackId,
+      request.hostId,
+    )
+    if (
+      selected &&
+      JSON.stringify(selected.recovery) === JSON.stringify(request.recovery)
+    )
+      return selected
+  }
+  function recoveryAction(
+    albumId: number,
+    trackId?: number,
+  ): RemoteLibraryAction | undefined {
+    const hostId = remote.pair?.hostId
+    if (!hostId || !state.connected) return
+    const selected = recoverySelection(albumId, trackId, hostId)
+    if (!selected) return
+    return {
+      label:
+        trackId === undefined ? '保存済みの曲をPCへ復旧…' : 'この曲をPCへ復旧…',
+      icon: <Upload size={18} />,
+      disabled: busy || !!download,
+      action: () =>
+        setAlbumToSend({
+          id: albumId,
+          title: selected.album.title,
+          trackCount: selected.tracks.length,
+          hostId,
+          recovery: selected.recovery,
+          trackId,
+        }),
+    }
   }
   async function action(fn: () => Promise<unknown>, connecting = false) {
     if (gate.current) return
@@ -875,8 +966,10 @@ function App() {
   function sendDeviceAlbum() {
     if (!albumToSend) return
     if (transfer.current || gate.current) return
-    const { id, hostId, title, trackCount } = albumToSend
-    const selected = client.deviceAlbum(id)
+    const request = albumToSend
+    const { id, hostId, title, trackCount } = request
+    const restore = selectedRecovery(request)
+    const selected = request.recovery ? restore : client.deviceAlbum(id)
     setAlbumToSend(null)
     if (!remote.snapshot().connected || remote.pair?.hostId !== hostId) {
       reportError('受け取り先のPCに接続してから、もう一度お試しください。')
@@ -892,9 +985,9 @@ function App() {
       )
       return
     }
-    const tracks = selected.album.tracks.map((track) =>
-      client.deviceTrack(track.id),
-    )
+    const tracks =
+      restore?.tracks ??
+      selected.album.tracks.map((track) => client.deviceTrack(track.id))
     if (!tracks.every((track) => track !== undefined)) {
       reportError('端末で取り込んだ曲が見つかりません。')
       return
@@ -910,15 +1003,19 @@ function App() {
         selected.album,
         tracks,
         controller.signal,
+        restore?.recovery,
       )
       if (remote.pair?.hostId !== hostId)
         throw new Error('接続先のPCが変わりました。')
+      if (restore && !selectedRecovery(request))
+        throw new Error('PCとの接続または復旧対象が変わりました。')
       const result = await remote.sendAlbum(
         zip,
         selected.album.title,
         tracks.length,
         controller.signal,
         setDownload,
+        restore?.recovery,
       )
       const { imported, skipped } = result
       if (
@@ -929,6 +1026,15 @@ function App() {
         imported + skipped !== tracks.length
       )
         throw new Error('PCですべての曲の取り込みを確認できませんでした。')
+      if (restore) {
+        notify(
+          imported
+            ? `${imported}曲をPCに復旧しました。`
+            : '対象の曲はすでにPCに登録されています。',
+          'success',
+        )
+        return
+      }
       try {
         await handOffAlbumToPC(selected.key, hostId)
       } catch {
@@ -2026,7 +2132,11 @@ function App() {
       )}
       {albumToSend && (
         <PortableLibraryDialog
-          title="アルバムをPCへ送る"
+          title={
+            albumToSend.recovery
+              ? '保存済みの曲をPCへ復旧'
+              : 'アルバムをPCへ送る'
+          }
           busy={false}
           onClose={() => setAlbumToSend(null)}
         >
@@ -2034,8 +2144,9 @@ function App() {
             <strong>{albumToSend.title}</strong> · {albumToSend.trackCount}曲
           </p>
           <p className="editor-description">
-            PCで受け取りが完了すると、曲の追加・並べ替えやアルバム情報の編集はPCで行います。
-            端末では同じアルバムとして表示され、保存済みの曲はオフラインでも再生できます。
+            {albumToSend.recovery
+              ? 'PCで受け取りを確認すると、端末に保存済みの曲を元のIDで復旧します。'
+              : 'PCで受け取りが完了すると、曲の追加・並べ替えやアルバム情報の編集はPCで行います。端末では同じアルバムとして表示され、保存済みの曲はオフラインでも再生できます。'}
           </p>
           <div className="editor-actions">
             <button type="button" onClick={() => setAlbumToSend(null)}>
@@ -2044,9 +2155,12 @@ function App() {
             <button
               type="button"
               className="button primary"
+              disabled={
+                !!albumToSend.recovery && !selectedRecovery(albumToSend)
+              }
               onClick={sendDeviceAlbum}
             >
-              PCへ送る
+              {albumToSend.recovery ? '復旧を依頼する' : 'PCへ送る'}
             </button>
           </div>
         </PortableLibraryDialog>

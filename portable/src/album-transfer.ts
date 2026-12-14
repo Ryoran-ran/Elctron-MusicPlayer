@@ -9,6 +9,7 @@ import {
   PORTABLE_ALBUM_MANIFEST_MAX_BYTES,
   PORTABLE_ALBUM_MAX_BYTES,
   portableAlbumTransferSchema,
+  type PortableAlbumRecovery,
 } from '../../shared/portable-album-transfer'
 import type { RemoteLibrary } from '../../shared/remote'
 import { editAlbum, portableAlbumTrackIdentity } from './storage/album-edits'
@@ -32,21 +33,23 @@ export async function buildPortableAlbum(
   album: RemoteLibrary['albums'][number],
   records: SavedTrack[],
   signal?: AbortSignal,
+  recovery?: PortableAlbumRecovery,
 ) {
   signal?.throwIfAborted()
   if (records.length !== album.tracks.length || !records.length)
     throw new Error('書き出す曲が見つかりません。')
   const edit = await getSetting<AlbumEdit>(ALBUM_EDIT_PREFIX + key)
-  let albumId = edit?.transferId
+  let albumId = recovery ? crypto.randomUUID() : edit?.transferId
   if (!albumId) {
     await editAlbum(key, (current) => {
       albumId = current.transferId ?? crypto.randomUUID()
       return { ...current, transferId: albumId }
     })
   }
-  const cover = edit?.pcAlbumId
-    ? records.find((record) => record.cover)?.cover
-    : edit?.cover
+  const cover =
+    recovery || edit?.pcAlbumId
+      ? records.find((record) => record.cover)?.cover
+      : edit?.cover
   const coverName = cover && coverNames.get(cover.type)
   if (cover && !coverName)
     throw new Error('ジャケット画像の形式を確認してください。')
@@ -76,6 +79,7 @@ export async function buildPortableAlbum(
     format: 'dance-music-portable-album',
     version: 1,
     albumId,
+    recovery,
     album: {
       title: album.title,
       artist: album.artist,
