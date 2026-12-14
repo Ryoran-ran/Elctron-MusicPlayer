@@ -3681,6 +3681,55 @@ test('Portable shows a pending selection immediately and plays only the latest t
   }
 })
 
+test('Portable can stop and replay before the previous local play promise settles', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-transport-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await importAudioFiles(page, {
+      name: 'Practice.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await closeMenu(page)
+    await page.getByRole('button', { name: '端末から取り込み 1曲' }).click()
+    await page
+      .getByRole('button', { name: 'Practice 端末から取り込み' })
+      .click()
+    await expect.poll(() => paused(page)).toBe(false)
+    const controller = page.getByRole('contentinfo', { name: '再生操作' })
+    const play = controller.getByRole('button', { name: '再生', exact: true })
+    const stop = controller.getByRole('button', { name: '停止', exact: true })
+    await stop.click()
+    await page.evaluate(() => {
+      const prototype = HTMLMediaElement.prototype
+      const original = prototype.play
+      prototype.play = async function () {
+        prototype.play = original
+        await original.call(this)
+        await new Promise<void>((resolve) => {
+          Reflect.set(window, 'releaseLocalPlay', resolve)
+        })
+      }
+    })
+    await play.click()
+    await page.waitForFunction(() => 'releaseLocalPlay' in window)
+    await expect(
+      controller.getByRole('button', { name: '一時停止', exact: true }),
+    ).toBeVisible()
+    await stop.click()
+    expect(await paused(page)).toBe(true)
+    await play.click()
+    await expect.poll(() => paused(page)).toBe(false)
+    await page.evaluate(() => Reflect.get(window, 'releaseLocalPlay')())
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('portable song rows use source icons and player titles scroll automatically only when overflowing', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-titles-'))
   const host = await server()

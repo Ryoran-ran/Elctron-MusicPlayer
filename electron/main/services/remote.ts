@@ -575,6 +575,8 @@ export class RemoteServer {
         'Content-Length, Content-Type',
       )
       if (request.method === 'OPTIONS') {
+        if (url.pathname === '/api/command')
+          response.setHeader('Access-Control-Max-Age', '60')
         response.writeHead(204)
         response.end()
         return

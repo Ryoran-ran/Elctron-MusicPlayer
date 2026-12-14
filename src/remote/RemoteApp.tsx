@@ -373,8 +373,13 @@ export function RemoteApp({
     }
   }
   async function command(command: RemoteCommand, leadIn?: boolean) {
+    const localTransport =
+      local &&
+      (command.type === 'toggle' ||
+        command.type === 'startNow' ||
+        command.type === 'stop')
     if (
-      pendingRef.current ||
+      (pendingRef.current && !localTransport) ||
       phase !== 'connected' ||
       !player?.ready ||
       !session?.enabled ||
@@ -387,7 +392,8 @@ export function RemoteApp({
         command.type === 'playTrack' ||
         command.type === 'selectPlaylist' ||
         command.type === 'playPlaylist')
-    if (!localSelection) {
+    const lock = !localSelection && !localTransport
+    if (lock) {
       pendingRef.current = true
       setPending(true)
     }
@@ -423,7 +429,7 @@ export function RemoteApp({
       )
       return false
     } finally {
-      if (!localSelection) {
+      if (lock) {
         pendingRef.current = false
         setPending(false)
       }
@@ -439,10 +445,13 @@ export function RemoteApp({
     !player?.ready ||
     !session?.enabled ||
     !session.controlId
-  const allTracks =
-    library?.albums.flatMap((album) =>
-      album.tracks.map((track) => ({ album, track })),
-    ) ?? []
+  const allTracks = useMemo(
+    () =>
+      library?.albums.flatMap((album) =>
+        album.tracks.map((track) => ({ album, track })),
+      ) ?? [],
+    [library],
+  )
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
   const currentTitle = current?.track.title ?? '曲を選択してください'
   const playerTagPriority = sharedLibrary && tagPriority && !!current
@@ -1991,7 +2000,7 @@ export function RemoteApp({
               className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${modalPlayerOpen ? 'remote-obscured' : ''}`}
               role="contentinfo"
               aria-label="再生操作"
-              aria-disabled={(!compactPlayer && pending) || undefined}
+              aria-disabled={(!local && !compactPlayer && pending) || undefined}
             >
               {!modalPlayerOpen && playbackNotice}
               {compactPlayer ? (
@@ -2095,7 +2104,7 @@ export function RemoteApp({
                     <div
                       className="remote-compact-buttons"
                       data-playback-shortcut
-                      aria-disabled={pending || undefined}
+                      aria-disabled={(!local && pending) || undefined}
                     >
                       <button
                         className={`remote-icon${compactCountdown != null ? ' portable-compact-start' : ''}`}
@@ -2330,7 +2339,7 @@ export function RemoteApp({
                 {dockedPlayer ? (
                   <div
                     className="portable-info-controls"
-                    aria-disabled={pending || undefined}
+                    aria-disabled={(!local && pending) || undefined}
                   >
                     {playbackNotice}
                     {transportControls(true)}
@@ -2343,7 +2352,7 @@ export function RemoteApp({
                     className="remote-player-detail-controls"
                     role="contentinfo"
                     aria-label="再生操作"
-                    aria-disabled={pending || undefined}
+                    aria-disabled={(!local && pending) || undefined}
                   >
                     {playbackNotice}
                     {playbackControls}

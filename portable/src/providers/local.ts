@@ -105,6 +105,7 @@ export class LocalPlayback {
   } = { selection: null, next: null }
   private fadeLeadTimer: ReturnType<typeof setTimeout> | undefined
   private revision = 0
+  private startingRevision: number | null = null
   private restart = true
   private readonly completion = new PlaybackCompletion()
   private listeners = new Set<() => void>()
@@ -200,7 +201,7 @@ export class LocalPlayback {
   }
   private bindAudio(audio: HTMLAudioElement, bind: boolean) {
     if (bind) {
-      audio.preload = 'metadata'
+      audio.preload = 'auto'
       audio.preservesPitch = true
     }
     const events: [string, EventListener][] = [
@@ -489,6 +490,7 @@ export class LocalPlayback {
   get playing() {
     if (this.loadingTrack) return false
     if (this.recovery) return !!this.recovery.controller
+    if (this.startingRevision === this.revision) return true
     return this.pendingSeek?.resume ?? !this.audio.paused
   }
   private resetMediaPosition(
@@ -1157,14 +1159,22 @@ export class LocalPlayback {
       }
       try {
         const seek = this.pendingSeek
-        if (seek) seek.resume = true
-        await this.prepareOutput()
-        if (revision !== this.revision) return
-        if (seek && !(await seek.done)) return
-        if (revision !== this.revision) return
+        const needsOutput = this.output?.state !== 'running'
+        if (seek || needsOutput) {
+          this.startingRevision = revision
+          if (seek) seek.resume = true
+          const output = needsOutput ? this.prepareOutput() : undefined
+          this.notify()
+          await output
+          if (revision !== this.revision) return
+          if (seek && !(await seek.done)) return
+          if (revision !== this.revision) return
+        }
         this.completion.arm()
         this.diagnostic('play-request', { revision })
-        await this.audio.play()
+        const started = this.audio.play()
+        this.notify()
+        await started
         this.diagnostic('play-resolved', {
           revision,
           stale: revision !== this.revision,
@@ -1184,6 +1194,11 @@ export class LocalPlayback {
             : '再生ボタンを押して再生してください。'
         this.notify()
         throw error
+      } finally {
+        if (this.startingRevision === revision) {
+          this.startingRevision = null
+          if (revision === this.revision) this.notify()
+        }
       }
     }
     if (delay > 0)

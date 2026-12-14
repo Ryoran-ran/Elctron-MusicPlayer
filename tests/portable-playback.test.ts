@@ -1262,3 +1262,24 @@ test('stopping while the audio output is being unlocked cancels that delayed sta
   assert.equal(audio.paused, true)
   assert.equal(player.track, null)
 })
+
+test('a play button tap can be paused while audio output is still being unlocked', async (t) => {
+  const { player, audio } = setup(t)
+  await player.select(tracks[0], context)
+  let unlock!: () => void
+  player.prepareOutput = () =>
+    new Promise<void>((resolve) => {
+      unlock = resolve
+    })
+
+  const start = player.command({ type: 'toggle' })
+  assert.equal(player.playing, true)
+  assert.equal(audio.plays, 0)
+  await player.command({ type: 'toggle' })
+  assert.equal(player.playing, false)
+
+  unlock()
+  await start
+  assert.equal(audio.plays, 0)
+  assert.equal(audio.paused, true)
+})
