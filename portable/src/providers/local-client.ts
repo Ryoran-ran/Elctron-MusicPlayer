@@ -8,6 +8,8 @@ import type {
 } from '../../../shared/remote'
 import { DEFAULT_COVER_ADJUSTMENT } from '../../../shared/cover'
 import {
+  DEFAULT_DEVICE_INBOX,
+  DEVICE_INBOX_SETTING,
   getSetting,
   listTracks,
   savedAlbumKey,
@@ -43,6 +45,8 @@ export class LocalClient implements MusicClient {
   }
   private tracks = new Map<number, SavedTrack>()
   private albumKeys = new Map<number, string>()
+  private managedAlbums = new Set<string>()
+  inboxAlbumKey = DEFAULT_DEVICE_INBOX
   private ids = new Map<string, number>()
   private nextId = 1
   private covers = new Map<string, CoverSource>()
@@ -69,6 +73,9 @@ export class LocalClient implements MusicClient {
   }
   albumKey(id: number) {
     return this.albumKeys.get(id)
+  }
+  albumManagedByPC(key: string) {
+    return this.managedAlbums.has(key)
   }
   albumCoverSource(key: string) {
     return this.covers.get(key)?.remoteSource
@@ -191,7 +198,11 @@ export class LocalClient implements MusicClient {
       this.initialized = true
     }
     const reload = ++this.reload
-    const [saved, edits] = await Promise.all([listTracks(), listAlbumEdits()])
+    const [saved, edits, inbox] = await Promise.all([
+      listTracks(),
+      listAlbumEdits(),
+      getSetting<string>(DEVICE_INBOX_SETTING),
+    ])
     if (reload !== this.reload) return
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const covers = new Map<string, CoverSource>()
@@ -268,7 +279,7 @@ export class LocalClient implements MusicClient {
           a.title.localeCompare(b.title, 'ja', { numeric: true }),
       )
     for (const [key, edit] of edits) {
-      if (albums.has(key) || !edit.title) continue
+      if (albums.has(key) || !edit.title || edit.managedByPC) continue
       albums.set(key, {
         id: albums.size + 1,
         title: edit.title,
@@ -285,6 +296,10 @@ export class LocalClient implements MusicClient {
     }
     this.covers = covers
     this.tracks = tracks
+    this.inboxAlbumKey = inbox ?? DEFAULT_DEVICE_INBOX
+    this.managedAlbums = new Set(
+      [...edits].filter(([, edit]) => edit.managedByPC).map(([key]) => key),
+    )
     this.albumKeys = new Map([...albums].map(([key, album]) => [album.id, key]))
     this.library = {
       albums: [...albums.values()],

@@ -539,6 +539,8 @@ export function RemoteApp({
   )
   const album = library?.albums.find((item) => item.id === albumId)
   const activeAlbumMenu = album ? albumActions?.(album.id) : undefined
+  const managedAlbumCopy =
+    album && client?.albumSaveStatus?.(album.id)?.managedByPC
   const playlist = library?.playlists.find((item) => item.id === playlistId)
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
@@ -827,7 +829,9 @@ export function RemoteApp({
           item.tracks.every((track) => savedTrackIds?.has(track.id))
   }
   function albumSourceLabel(id: number) {
-    const source = client?.albumSaveStatus?.(id)?.source
+    const status = client?.albumSaveStatus?.(id)
+    if (status?.managedByPC) return 'PCで管理'
+    const source = status?.source
     return source ? ALBUM_SOURCE_LABELS[source] : null
   }
   function albumSaveLabel(item: RemoteLibrary['albums'][number], id?: string) {
@@ -1712,7 +1716,7 @@ export function RemoteApp({
                         }
                         remove={
                           onRemoveSavedAlbum &&
-                          !activeAlbumMenu &&
+                          (!activeAlbumMenu || managedAlbumCopy) &&
                           album.tracks.some((track) =>
                             savedTrackIds?.has(track.id),
                           )
