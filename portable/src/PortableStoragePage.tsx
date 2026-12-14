@@ -73,9 +73,11 @@ export function PortableStoragePage({
         if (!key || !first) return []
         const source = first.key.startsWith(PREVIEW_SAMPLE_KEY_PREFIX)
           ? 'サンプル'
-          : first.metadata
-            ? 'PCから保存'
-            : '端末から取り込み'
+          : local.albumManagedByPC(key)
+            ? 'PCで管理'
+            : first.metadata
+              ? 'PCから保存'
+              : '端末から取り込み'
         return [{ key, album, tracks, bytes: audioBytes(tracks), source }]
       })
       .sort(
@@ -90,7 +92,10 @@ export function PortableStoragePage({
   } | null>(null)
   const folder = folders.find((item) => item.key === selection?.key)
   const selectedTracks = folder?.tracks ?? []
-  const deviceAlbum = selectedTracks.every((track) => !track.metadata)
+  const deviceAlbum =
+    folder &&
+    !local.albumManagedByPC(folder.key) &&
+    selectedTracks.every((track) => !track.metadata)
   const heading = useRef<HTMLHeadingElement>(null)
   const listTop = useRef(0)
   const returnKey = useRef<string | null>(null)

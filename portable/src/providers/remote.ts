@@ -528,7 +528,10 @@ export class RemoteProvider implements MusicClient {
         5 * 60_000,
       )
     } catch (error) {
-      if (samePC()) void this.json(`${transfer}/cancel`, {}).catch(() => {})
+      if (samePC())
+        await this.json(`${transfer}/cancel`, {}, undefined, 2000).catch(
+          () => {},
+        )
       throw error
     }
   }

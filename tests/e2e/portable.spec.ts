@@ -2555,32 +2555,66 @@ test('Portable sends an album directly to the paired PC after the PC approves re
           return { response: accept ? 0 : 1, checkboxChecked: false }
         }) as typeof dialog.showMessageBox
       }, accept)
-    const send = async () =>
+    const confirmSend = page.getByRole('dialog', { name: 'アルバムをPCへ送る' })
+    const openSend = async () =>
       (await albumMenu(page, album))
         .getByRole('button', { name: 'PCへ送る', exact: true })
         .click()
+    const send = async () => {
+      await openSend()
+      await confirmSend
+        .getByRole('button', { name: 'PCへ送る', exact: true })
+        .click()
+    }
+    await openSend()
+    await expect(confirmSend).toContainText('アルバム情報の編集はPCで行います')
+    await expect(confirmSend).toContainText('オフラインでも再生できます')
+    await confirmSend
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(confirmSend).toBeHidden()
+    expect(
+      await app.evaluate(
+        () => !!Reflect.get(globalThis, 'portableAlbumApproval'),
+      ),
+    ).toBe(false)
     await choose(false)
     await send()
     await expect(
       page.getByText('PCでの受け取りが中止されました。', { exact: true }),
     ).toBeVisible()
     await expect(pc.locator('.album-card')).toHaveCount(0)
+    const editable = async () => {
+      const menu = await albumMenu(page, album)
+      await expect(
+        menu.getByRole('button', { name: 'アルバム情報を編集', exact: true }),
+      ).toBeEnabled()
+      await page.keyboard.press('Escape')
+    }
+    await editable()
 
     await choose(true)
+    const transferError = '転送のテスト用エラー'
     await page.route(
-      '**/api/portable/album-transfer/*/chunk/4194304',
+      '**/api/portable/album-transfer/*/cancel',
       (route) => route.abort('failed'),
       { times: 1 },
     )
-    const cleared = page.waitForResponse(
-      (response) =>
-        /\/api\/portable\/album-transfer\/[^/]+\/cancel$/.test(
-          response.url(),
-        ) && response.ok(),
+    await page.route(
+      '**/api/portable/album-transfer/*/chunk/4194304',
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: transferError },
+          headers: { 'Access-Control-Allow-Origin': new URL(PORTABLE).origin },
+        }),
+      { times: 1 },
     )
     await send()
-    await cleared
+    await expect(page.getByText(transferError, { exact: true })).toBeVisible()
+    await expect(page.locator('.portable-download')).toBeHidden()
     await expect(pc.locator('.album-card')).toHaveCount(0)
+    await editable()
 
     const chunks: number[] = []
     page.on('request', (request) => {
@@ -2592,7 +2626,7 @@ test('Portable sends an album directly to the paired PC after the PC approves re
     })
     await send()
     await expect(
-      page.getByText('PCに1曲を取り込みました。0曲は取り込み済みです。', {
+      page.getByText(`「${album}」の管理をPCに引き継ぎました。`, {
         exact: true,
       }),
     ).toBeVisible()
@@ -2612,14 +2646,62 @@ test('Portable sends an album directly to the paired PC after the PC approves re
         path.join(library.root, library.albums[0].tracks[0].filePath),
       ),
     ).toEqual(song)
-    await send()
-    await expect(
-      page.getByText('PCに0曲を取り込みました。1曲は取り込み済みです。', {
-        exact: true,
-      }),
-    ).toBeVisible()
-    await expect(pc.locator('.album-card')).toHaveCount(1)
     expect(await counts(page)).toEqual({ tracks: 1, media: 1 })
+    const assertReadOnly = async () => {
+      const albumActions = await albumMenu(page, album)
+      await expect(
+        albumActions.getByRole('button', { name: 'PCへ送る', exact: true }),
+      ).toHaveCount(0)
+      await expect(
+        albumActions.getByRole('button', {
+          name: 'アルバム情報を編集',
+          exact: true,
+        }),
+      ).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      const trackActions = await trackMenu(page, 'Direct')
+      await expect(
+        trackActions.getByRole('button', {
+          name: '曲の情報を編集',
+          exact: true,
+        }),
+      ).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(page.getByText('PCで管理', { exact: true })).toBeVisible()
+    }
+    await assertReadOnly()
+    await app.evaluate(({ session }) => {
+      session
+        .fromPartition('persist:portable-proof')
+        .enableNetworkEmulation({ offline: true })
+    })
+    await page.reload()
+    await assertReadOnly()
+    const backup = path.join(root, 'managed-album.zip')
+    await app.evaluate(({ session }, file) => {
+      session
+        .fromPartition('persist:portable-proof')
+        .once('will-download', (_event, item) => item.setSavePath(file))
+    }, backup)
+    await (
+      await albumMenu(page, album)
+    )
+      .getByRole('button', { name: 'PC取り込み用ZIPを書き出す', exact: true })
+      .click()
+    await expect
+      .poll(async () => (await readFile(backup).catch(() => null))?.length ?? 0)
+      .toBeGreaterThan(song.length)
+    await trackTitle(page, 'Direct').click()
+    await expect.poll(() => paused(page)).toBe(false)
+
+    await importAudioFiles(page, {
+      name: 'New.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await closeMenu(page)
+    expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
+    await expect(trackTitle(page, 'New')).toHaveCount(0)
   } finally {
     await app.close()
     await stopServer(host)

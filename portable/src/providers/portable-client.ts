@@ -241,7 +241,7 @@ export class PortableClient implements MusicClient {
       )
       .map(([, album]) => album)
     this.albumSaveStatuses = new Map(
-      sortedAlbums.map((album) => {
+      [...albums].map(([key, album]) => {
         const source = albumSources.get(album.id) ?? 'device'
         const total =
           remoteTotals.get(album.id) ??
@@ -251,6 +251,7 @@ export class PortableClient implements MusicClient {
           album.id,
           {
             source,
+            managedByPC: this.local.albumManagedByPC(key),
             saved: album.tracks.filter((track) => this.localIds.has(track.id))
               .length,
             total: total === null ? null : Math.max(total, album.tracks.length),
@@ -394,9 +395,10 @@ export class PortableClient implements MusicClient {
   albumSaveStatus(id: number) {
     return this.albumSaveStatuses.get(id)
   }
-  deviceAlbum(id: number) {
+  deviceAlbum(id: number, includeManaged = false) {
     const key = this.viewKeys.get(id)?.slice('album:'.length)
     if (key !== 'files' && !key?.startsWith('device:')) return
+    if (!includeManaged && this.local.albumManagedByPC(key)) return
     const album = this.library.albums.find((item) => item.id === id)
     if (album) return { key, album, deleted: this.deletedTracks.get(id) ?? [] }
   }

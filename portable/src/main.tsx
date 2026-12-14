@@ -74,6 +74,8 @@ import { PortableDrawer } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
 import { PortableStoragePage } from './PortableStoragePage'
 import { PortableAudioImport } from './PortableAudioImport'
+import { PortableLibraryDialog } from './PortableLibraryDialog'
+import { handOffAlbumToPC } from './storage/album-edits'
 import {
   PortableLibraryEditors,
   type LibraryEditor,
@@ -151,6 +153,12 @@ function App() {
   )
   const pageReturnFocus = useRef<HTMLElement>(null)
   const [libraryEditor, setLibraryEditor] = useState<LibraryEditor | null>(null)
+  const [albumToSend, setAlbumToSend] = useState<{
+    id: number
+    title: string
+    trackCount: number
+    hostId: string
+  } | null>(null)
   const connectionNoticeShown = useRef(false)
   const [toasts] = useState(() => new ToastStore())
   const [menuOpen, setMenuOpen] = useState(false)
@@ -349,9 +357,42 @@ function App() {
     }
   }
   function albumActions(albumId: number): RemoteAlbumMenu | undefined {
-    const selected = client.deviceAlbum(albumId)
+    const selected = client.deviceAlbum(albumId, true)
     if (!selected) return
     const disabled = busy || !!download
+    const exportZip: RemoteLibraryAction = {
+      label: 'PC取り込み用ZIPを書き出す',
+      icon: <Download size={18} />,
+      disabled: disabled || !selected.album.tracks.length,
+      action: () =>
+        void action(async () => {
+          const tracks = selected.album.tracks.map((track) =>
+            client.deviceTrack(track.id),
+          )
+          if (!tracks.every((track) => track !== undefined))
+            throw new Error('端末で取り込んだ曲が見つかりません。')
+          const { exportPortableAlbum } = await import('./album-transfer')
+          await exportPortableAlbum(selected.key, selected.album, tracks)
+          notify('PC取り込み用ZIPを書き出しました。')
+        }),
+    }
+    const exportCsv: RemoteLibraryAction = {
+      label: 'CSVを書き出す',
+      icon: <Download size={18} />,
+      disabled: disabled || !selected.album.tracks.length,
+      action: () => {
+        const tracks = selected.album.tracks.map((track) =>
+          client.deviceTrack(track.id),
+        )
+        if (!tracks.every((track) => track !== undefined)) {
+          reportError('端末で取り込んだ曲が見つかりません。')
+          return
+        }
+        downloadAlbumTrackCsv(selected.album.title, tracks)
+      },
+    }
+    if (local.albumManagedByPC(selected.key))
+      return { primary: [exportZip, exportCsv], other: [] }
     const open =
       (
         kind:
@@ -389,7 +430,16 @@ function App() {
         label: 'PCへ送る',
         icon: <Upload size={18} />,
         disabled: disabled || !state.connected || !selected.album.tracks.length,
-        action: () => sendDeviceAlbum(albumId),
+        action: () => {
+          const hostId = remote.pair?.hostId
+          if (hostId)
+            setAlbumToSend({
+              id: albumId,
+              title: selected.album.title,
+              trackCount: selected.album.tracks.length,
+              hostId,
+            })
+        },
       },
     ]
     if (selected.album.tracks.length > 1)
@@ -400,22 +450,7 @@ function App() {
         disabled,
       })
     const other: RemoteLibraryAction[] = [
-      {
-        label: 'PC取り込み用ZIPを書き出す',
-        icon: <Download size={18} />,
-        disabled: disabled || !selected.album.tracks.length,
-        action: () =>
-          void action(async () => {
-            const tracks = selected.album.tracks.map((track) =>
-              client.deviceTrack(track.id),
-            )
-            if (!tracks.every((track) => track !== undefined))
-              throw new Error('端末で取り込んだ曲が見つかりません。')
-            const { exportPortableAlbum } = await import('./album-transfer')
-            await exportPortableAlbum(selected.key, selected.album, tracks)
-            notify('PC取り込み用ZIPを書き出しました。')
-          }),
-      },
+      exportZip,
       {
         label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
         icon: <ImagePlus size={18} />,
@@ -432,21 +467,7 @@ function App() {
             },
           ]
         : []),
-      {
-        label: 'CSVを書き出す',
-        icon: <Download size={18} />,
-        disabled: disabled || !selected.album.tracks.length,
-        action: () => {
-          const tracks = selected.album.tracks.map((track) =>
-            client.deviceTrack(track.id),
-          )
-          if (!tracks.every((track) => track !== undefined)) {
-            reportError('端末で取り込んだ曲が見つかりません。')
-            return
-          }
-          downloadAlbumTrackCsv(selected.album.title, tracks)
-        },
-      },
+      exportCsv,
       {
         label: ALBUM_CSV_IMPORT,
         icon: <Upload size={18} />,
@@ -850,11 +871,26 @@ function App() {
       setSwitchTo(next)
     else void finishSwitch(next, true)
   }
-  function sendDeviceAlbum(albumId: number) {
+  function sendDeviceAlbum() {
+    if (!albumToSend) return
     if (transfer.current || gate.current) return
-    const selected = client.deviceAlbum(albumId)
-    const host = remote.pair?.hostId
-    if (!selected || !host || !remote.snapshot().connected) return
+    const { id, hostId, title, trackCount } = albumToSend
+    const selected = client.deviceAlbum(id)
+    setAlbumToSend(null)
+    if (!remote.snapshot().connected || remote.pair?.hostId !== hostId) {
+      reportError('受け取り先のPCに接続してから、もう一度お試しください。')
+      return
+    }
+    if (
+      !selected ||
+      selected.album.title !== title ||
+      selected.album.tracks.length !== trackCount
+    ) {
+      reportError(
+        'アルバムの状態が変わりました。開き直してからお試しください。',
+      )
+      return
+    }
     const tracks = selected.album.tracks.map((track) =>
       client.deviceTrack(track.id),
     )
@@ -874,7 +910,7 @@ function App() {
         tracks,
         controller.signal,
       )
-      if (remote.pair?.hostId !== host)
+      if (remote.pair?.hostId !== hostId)
         throw new Error('接続先のPCが変わりました。')
       const result = await remote.sendAlbum(
         zip,
@@ -883,10 +919,26 @@ function App() {
         controller.signal,
         setDownload,
       )
-      notify(
-        `PCに${result.imported}曲を取り込みました。${result.skipped}曲は取り込み済みです。`,
-        result.imported ? 'success' : 'info',
+      const { imported, skipped } = result
+      if (
+        !Number.isSafeInteger(imported) ||
+        imported < 0 ||
+        !Number.isSafeInteger(skipped) ||
+        skipped < 0 ||
+        imported + skipped !== tracks.length
       )
+        throw new Error('PCですべての曲の取り込みを確認できませんでした。')
+      try {
+        await handOffAlbumToPC(selected.key, hostId)
+      } catch {
+        reportError(
+          'PCにアルバムが届きました。管理の引き継ぎを保存できなかったため、もう一度送ってください。',
+        )
+        return
+      }
+      notify(`「${title}」の管理をPCに引き継ぎました。`, 'success')
+      await local.reconnect()
+      client.refreshAlbumPlayback()
     })()
       .catch((error) => {
         if (controller.signal.aborted) notify('PCへの転送を中止しました。')
@@ -955,7 +1007,10 @@ function App() {
       const subject = album
         ? `「${album.title}」の保存済み${album.count}曲`
         : `「${saved[0].title}」`
-      const original = saved.every((track) => track.metadata)
+      const original = saved.every(
+        (track) =>
+          track.metadata || local.albumManagedByPC(savedAlbumKey(track)),
+      )
         ? 'PCの音源は残ります。'
         : '保存管理から削除すると復元できません。'
       if (
@@ -1784,7 +1839,7 @@ function App() {
           }
           if (page === 'import') {
             const inbox = localState.library?.albums.find(
-              (album) => local.albumKey(album.id) === 'files',
+              (album) => local.albumKey(album.id) === local.inboxAlbumKey,
             )
             return (
               <PortablePage
@@ -1967,6 +2022,33 @@ function App() {
             notify(notice, 'success')
           }}
         />
+      )}
+      {albumToSend && (
+        <PortableLibraryDialog
+          title="アルバムをPCへ送る"
+          busy={false}
+          onClose={() => setAlbumToSend(null)}
+        >
+          <p>
+            <strong>{albumToSend.title}</strong> · {albumToSend.trackCount}曲
+          </p>
+          <p className="editor-description">
+            PCで受け取りが完了すると、曲の追加・並べ替えやアルバム情報の編集はPCで行います。
+            この端末には送信時点の音源と情報が残り、オフラインでも再生できます。
+          </p>
+          <div className="editor-actions">
+            <button type="button" onClick={() => setAlbumToSend(null)}>
+              キャンセル
+            </button>
+            <button
+              type="button"
+              className="button primary"
+              onClick={sendDeviceAlbum}
+            >
+              PCへ送る
+            </button>
+          </div>
+        </PortableLibraryDialog>
       )}
       {scannerOpen && page === 'connection' && (
         <PortableQRScanner

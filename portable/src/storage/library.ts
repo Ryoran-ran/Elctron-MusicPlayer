@@ -11,6 +11,9 @@ import { readAudioDuration } from '../audio-duration'
 
 export const PREVIEW_SAMPLE_KEY_PREFIX = 'preview-sample-v1:'
 export const ALBUM_EDIT_PREFIX = 'album-edit:'
+export const DEVICE_INBOX_SETTING = 'deviceInboxAlbum'
+export const DEFAULT_DEVICE_INBOX = 'files'
+export const PC_MANAGED_ALBUM_ERROR = 'このアルバムはPCで管理しています。'
 
 export interface SavedTrack {
   key: string
@@ -33,7 +36,7 @@ export interface SavedTrack {
 export function savedAlbumKey(track: SavedTrack) {
   return track.metadata
     ? `${track.metadata.hostId}:${track.metadata.album.id}`
-    : (track.localAlbumKey ?? 'files')
+    : (track.localAlbumKey ?? DEFAULT_DEVICE_INBOX)
 }
 export interface SavedPair {
   base: string
@@ -263,7 +266,7 @@ export async function storeAudio(
     throw new Error('音源の検証に失敗しました。保存していません。')
   const db = await openLibrary()
   signal?.throwIfAborted()
-  const tx = db.transaction(['tracks', 'media'], 'readwrite')
+  const tx = db.transaction(['tracks', 'media', 'settings'], 'readwrite')
   const done = complete(tx)
   const abort = () => tx.abort()
   signal?.addEventListener('abort', abort, { once: true })
@@ -276,6 +279,7 @@ export async function storeAudio(
   try {
     const tracks = tx.objectStore('tracks')
     let existing: SavedTrack | undefined
+    let managed = false
     const put = () => {
       tx.objectStore('media').put({
         hash,
@@ -283,14 +287,29 @@ export async function storeAudio(
       })
       tracks.put(saved)
     }
-    if (keepExisting) {
+    const write = () => {
+      if (!keepExisting) {
+        put()
+        return
+      }
       const lookup = tracks.get(saved.key)
       lookup.onsuccess = () => {
         existing = lookup.result
         if (!existing) put()
       }
-    } else put()
+    }
+    if (saved.metadata) write()
+    else {
+      const lookup = tx
+        .objectStore('settings')
+        .get(ALBUM_EDIT_PREFIX + savedAlbumKey(saved))
+      lookup.onsuccess = () => {
+        managed = !!lookup.result?.value.managedByPC
+        if (!managed) write()
+      }
+    }
     await done
+    if (managed) throw new Error(PC_MANAGED_ALBUM_ERROR)
     return existing ?? saved
   } catch (error) {
     await done.catch(() => {})
@@ -315,18 +334,24 @@ export async function importFile(
     .replace(/\.[^.]+$/, '')
     .trim()
     .slice(0, 200)
+  const inbox = album
+    ? undefined
+    : await getSetting<string>(DEVICE_INBOX_SETTING)
+  const albumKey = album?.key ?? inbox
   return storeAudio(
     file,
     (hash) => ({
-      key: album ? `file:${album.key}:${hash}:${file.name}` : `file:${hash}`,
+      key: album
+        ? `file:${album.key}:${hash}:${file.name}`
+        : inbox
+          ? `file:${inbox}:${hash}`
+          : `file:${hash}`,
       title: title || file.name.slice(0, 200),
       album: album?.title ?? '端末から取り込み',
       mime,
       duration: duration ?? undefined,
-      ...(album && {
-        localAlbumKey: album.key,
-        trackNumber: album.trackNumber,
-      }),
+      localAlbumKey: albumKey,
+      trackNumber: album?.trackNumber,
     }),
     undefined,
     signal,
@@ -364,23 +389,30 @@ export async function editTracks(
 ) {
   if (!keys.length) throw new Error('端末に保存した曲が見つかりません。')
   const db = await openLibrary()
-  const tx = db.transaction('tracks', 'readwrite')
+  const tx = db.transaction(['tracks', 'settings'], 'readwrite')
   const done = complete(tx)
   const tracks = tx.objectStore('tracks')
+  const settings = tx.objectStore('settings')
   let editError: unknown
   for (const key of new Set(keys)) {
     const entry = tracks.get(key)
     entry.onsuccess = () => {
-      if (!entry.result || entry.result.metadata) {
+      const track = entry.result as SavedTrack | undefined
+      if (!track || track.metadata) {
         editError = new Error('端末で取り込んだ曲が見つかりません。')
         tx.abort()
         return
       }
-      try {
-        tracks.put(edit(entry.result as SavedTrack))
-      } catch (error) {
-        editError = error
-        tx.abort()
+      const ownership = settings.get(ALBUM_EDIT_PREFIX + savedAlbumKey(track))
+      ownership.onsuccess = () => {
+        try {
+          if (ownership.result?.value.managedByPC)
+            throw new Error(PC_MANAGED_ALBUM_ERROR)
+          tracks.put(edit(track))
+        } catch (error) {
+          editError = error
+          tx.abort()
+        }
       }
     }
   }
@@ -431,9 +463,21 @@ async function removeTracks(
   const tx = db.transaction(stores, 'readwrite')
   const done = complete(tx)
   const tracks = tx.objectStore('tracks')
-  const all = tracks.getAll()
   let nextCollections: DeviceCollections | undefined
   let rejection: string | undefined
+  const deviceAlbumKey = albumKey ?? expectedAlbumKey
+  if (purge && deviceAlbumKey !== undefined) {
+    const ownership = tx
+      .objectStore('settings')
+      .get(ALBUM_EDIT_PREFIX + deviceAlbumKey)
+    ownership.onsuccess = () => {
+      if (ownership.result?.value.managedByPC) {
+        rejection = PC_MANAGED_ALBUM_ERROR
+        tx.abort()
+      }
+    }
+  }
+  const all = tracks.getAll()
   all.onsuccess = () => {
     const saved = all.result as SavedTrack[]
     const removed = saved.filter((track) =>

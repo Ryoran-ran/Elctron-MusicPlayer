@@ -28,6 +28,7 @@ export interface MusicSnapshot {
 }
 export interface AlbumSaveStatus {
   source: 'pc' | 'device' | 'sample'
+  managedByPC?: boolean
   saved: number
   total: number | null
 }

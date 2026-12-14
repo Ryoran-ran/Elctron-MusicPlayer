@@ -112,11 +112,19 @@ export class PortableAlbumInbox {
     offer: PortableAlbumOffer,
     response: ServerResponse,
   ) {
-    if (this.current)
-      throw new PortableAlbumReceiveError(
-        409,
-        '別のアルバムを受け取り中です。完了してから送ってください。',
+    const previous = this.current
+    if (previous) {
+      if (
+        previous.working ||
+        previous.sender.id !== sender.id ||
+        previous.sender.origin !== sender.origin
       )
+        throw new PortableAlbumReceiveError(
+          409,
+          '別のアルバムを受け取り中です。完了してから送ってください。',
+        )
+      this.cancel(sender.id)
+    }
     const transfer: Transfer = {
       id: randomUUID(),
       sender,
