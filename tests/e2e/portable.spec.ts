@@ -4673,6 +4673,85 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(miniTrack.locator('.playback-next')).toHaveCount(0)
     const details = await openPlayer(page)
     await expect(details.locator('.playback-next')).toHaveText('この曲で停止')
+
+    // A command can be acknowledged before its new value arrives in the stream.
+    await page.evaluate(() => {
+      const fetchFromPC = window.fetch
+      Reflect.set(window, 'restoreRangeFetch', () => {
+        window.fetch = fetchFromPC
+      })
+      window.fetch = (input, init) => {
+        if (typeof input === 'string' && input.endsWith('/api/command')) {
+          const command = JSON.parse(String(init?.body))
+          if (command.type === 'seek' || command.type === 'volume') {
+            Reflect.set(window, 'delayedRange', {
+              command,
+              send: async () => (await fetchFromPC(input, init)).ok,
+            })
+            return Promise.resolve(Response.json({ ok: true }))
+          }
+        }
+        return fetchFromPC(input, init)
+      }
+    })
+    const portableShell = page.locator('.remote-shell')
+    const seek = details.getByRole('slider', { name: '再生位置', exact: true })
+    await expect(seek).toHaveAttribute('max', '30')
+    const range = (await seek.boundingBox())!
+    await page.mouse.move(range.x + 7, range.y + range.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(
+      range.x + range.width / 2,
+      range.y + range.height / 2,
+      { steps: 5 },
+    )
+    await page.mouse.up()
+    await expect(portableShell).toHaveAttribute('aria-busy', 'false')
+    const target = await page.evaluate(
+      () => Reflect.get(window, 'delayedRange').command.seconds as number,
+    )
+    expect(target).toBeGreaterThan(10)
+    await seek.press('Tab')
+    await expect(seek).toHaveValue(String(target))
+    expect(
+      await pc.evaluate(() => document.querySelector('audio')?.currentTime),
+    ).toBe(0)
+    expect(
+      await page.evaluate(() => Reflect.get(window, 'delayedRange').send()),
+    ).toBe(true)
+    await expect
+      .poll(() =>
+        pc.evaluate(() => document.querySelector('audio')?.currentTime),
+      )
+      .toBeCloseTo(target, 1)
+
+    const volume = details.getByRole('slider', { name: '音量', exact: true })
+    await volume.press('End')
+    await expect(portableShell).toHaveAttribute('aria-busy', 'false')
+    await expect(volume).toHaveValue('1')
+    expect(
+      await pc.evaluate(() => document.querySelector('audio')?.volume),
+    ).toBe(0)
+    expect(
+      await page.evaluate(() => Reflect.get(window, 'delayedRange').send()),
+    ).toBe(true)
+    await expect
+      .poll(() => pc.evaluate(() => document.querySelector('audio')?.volume))
+      .toBe(1)
+    await page.evaluate(() => Reflect.get(window, 'restoreRangeFetch')())
+    await volume.press('Home')
+    await expect
+      .poll(() => pc.evaluate(() => document.querySelector('audio')?.volume))
+      .toBe(0)
+    await expect(portableShell).toHaveAttribute('aria-busy', 'false')
+    await seek.press('Home')
+    await expect
+      .poll(() =>
+        pc.evaluate(() => document.querySelector('audio')?.currentTime),
+      )
+      .toBe(0)
+    await expect(portableShell).toHaveAttribute('aria-busy', 'false')
+
     await details.getByRole('button', { name: '再生', exact: true }).click()
     await expect.poll(() => paused(pc)).toBe(false)
     await expect(pc.locator('.remote-lock-banner')).toContainText(
@@ -4700,6 +4779,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
             ['play', 'pause', 'resume'].includes(entry.kind),
           ).length,
       )
+    await expect.poll(operations).toBeGreaterThan(0)
     const beforeDisconnect = await operations()
     await app.evaluate(async ({ session }) => {
       const browser = session.fromPartition('persist:portable-proof')
