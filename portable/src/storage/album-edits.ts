@@ -4,8 +4,10 @@ import {
   ALBUM_EDIT_PREFIX,
   DEFAULT_DEVICE_INBOX,
   DEVICE_INBOX_SETTING,
+  digest,
   openLibrary,
   PC_MANAGED_ALBUM_ERROR,
+  type SavedTrack,
 } from './library'
 
 export interface AlbumEdit {
@@ -16,6 +18,22 @@ export interface AlbumEdit {
   adjustment?: CoverAdjustment
   transferId?: string
   managedByPC?: string
+  pcAlbumId?: number
+}
+
+const audioExtensions = new Map([
+  ['audio/mpeg', 'mp3'],
+  ['audio/mp4', 'm4a'],
+  ['audio/wav', 'wav'],
+])
+
+export async function portableAlbumTrackIdentity(track: SavedTrack) {
+  const extension = audioExtensions.get(track.mime)
+  if (!extension) throw new Error('書き出せない音源形式が含まれています。')
+  return {
+    name: `track-${await digest(new Blob([track.key]))}.${extension}`,
+    hash: track.hash,
+  }
 }
 
 export async function listAlbumEdits() {

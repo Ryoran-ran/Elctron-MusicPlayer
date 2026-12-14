@@ -4759,6 +4759,76 @@ test('album editor saves metadata, keeps playback, handles cancel/errors and per
   }
 })
 
+test('album overflow confirms permanent deletion and stops playback of the removed album', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-album-delete-e2e-'),
+  )
+  const source = path.join(workspace, 'source')
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  const title = '01 Waltz Practice'
+  const other = '02 Rumba Practice'
+  const original = path.join(source, title, '01 Original tone.wav')
+  const originalBytes = await readFile(original)
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${path.join(workspace, 'profile')}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await chooseImport(app, page, [source])
+    const albumCard = page.getByRole('button', { name: title, exact: true })
+    await albumCard.click()
+    const menu = page.getByRole('button', {
+      name: `${title}のアルバム操作`,
+      exact: true,
+    })
+    const confirm = page.getByRole('dialog', {
+      name: 'アルバムを完全に削除しますか？',
+      exact: true,
+    })
+    const openConfirmation = async () => {
+      await menu.click()
+      await page
+        .getByRole('menuitem', { name: 'アルバムを削除', exact: true })
+        .click()
+    }
+    await openConfirmation()
+    await expect(confirm).toContainText(`「${title}」 2曲`)
+    await expect(confirm).toContainText('取り込み元のファイルは残ります')
+    await confirm
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
+    await page
+      .getByRole('button', { name: '01 Original toneを再生', exact: true })
+      .click()
+    const pause = page.getByRole('button', { name: '一時停止', exact: true })
+    await expect(pause).toBeVisible()
+    await openConfirmation()
+    await expect(confirm).toContainText('このアルバムの再生を停止します')
+    await confirm
+      .getByRole('button', { name: '完全に削除する', exact: true })
+      .click()
+    await expect(confirm).toBeHidden()
+    await expect(albumCard).toHaveCount(0)
+    await expect(
+      page.getByRole('button', { name: other, exact: true }),
+    ).toBeVisible()
+    await expect(pause).toHaveCount(0)
+    await page.getByRole('button', { name: '再読み込み', exact: true }).click()
+    await expect(page.locator('.main-content')).toHaveAttribute(
+      'aria-busy',
+      'false',
+    )
+    await expect(albumCard).toHaveCount(0)
+    expect(await readFile(original)).toEqual(originalBytes)
+  } finally {
+    await app.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('track management edits, adds, restores and permanently deletes managed audio without changing originals', async () => {
   const workspace = await mkdtemp(
     path.join(tmpdir(), 'dance-track-management-e2e-'),

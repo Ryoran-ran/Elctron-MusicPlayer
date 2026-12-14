@@ -11,7 +11,7 @@ import {
   portableAlbumTransferSchema,
 } from '../../shared/portable-album-transfer'
 import type { RemoteLibrary } from '../../shared/remote'
-import { editAlbum } from './storage/album-edits'
+import { editAlbum, portableAlbumTrackIdentity } from './storage/album-edits'
 import {
   ALBUM_EDIT_PREFIX,
   digest,
@@ -21,11 +21,6 @@ import {
 } from './storage/library'
 import type { AlbumEdit } from './storage/album-edits'
 
-const audioExtensions = new Map([
-  ['audio/mpeg', 'mp3'],
-  ['audio/mp4', 'm4a'],
-  ['audio/wav', 'wav'],
-])
 const coverNames = new Map([
   ['image/jpeg', 'cover.jpg'],
   ['image/png', 'cover.png'],
@@ -49,7 +44,9 @@ export async function buildPortableAlbum(
       return { ...current, transferId: albumId }
     })
   }
-  const cover = edit?.cover
+  const cover = edit?.pcAlbumId
+    ? records.find((record) => record.cover)?.cover
+    : edit?.cover
   const coverName = cover && coverNames.get(cover.type)
   if (cover && !coverName)
     throw new Error('ジャケット画像の形式を確認してください。')
@@ -61,11 +58,8 @@ export async function buildPortableAlbum(
   const tracks = await Promise.all(
     album.tracks.map(async (track, index) => {
       const record = records[index]
-      const extension = audioExtensions.get(record.mime)
-      if (!extension) throw new Error('書き出せない音源形式が含まれています。')
       return {
-        name: `track-${await digest(new Blob([record.key]))}.${extension}`,
-        hash: record.hash,
+        ...(await portableAlbumTrackIdentity(record)),
         bytes: record.bytes,
         details: {
           title: track.title,

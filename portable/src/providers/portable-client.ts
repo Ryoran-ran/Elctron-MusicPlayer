@@ -18,6 +18,7 @@ import {
   PREVIEW_SAMPLE_KEY_PREFIX,
   purgeDeviceAlbum,
   purgeDeviceTracks,
+  savedAlbumKey,
   setSetting,
 } from '../storage/library'
 import type { LocalPlaybackContext } from './local'
@@ -54,6 +55,7 @@ export class PortableClient implements MusicClient {
   private localViewIds = new Map<number, number>()
   private availableRemoteIds = new Set<number>()
   private albumSaveStatuses = new Map<number, AlbumSaveStatus>()
+  private albumAliases = new Map<string, string>()
   private deletedTracks = new Map<number, LibraryAlbum['tracks']>()
   private savedCovers = new Map<string, Blob>()
   private sourceLibrary: RemoteLibrary | null = null
@@ -153,14 +155,22 @@ export class PortableClient implements MusicClient {
     this.availableRemoteIds.clear()
     this.deletedTracks.clear()
     this.savedCovers.clear()
+    this.albumAliases.clear()
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const albumIds = new Map<number, number>()
     const remoteTotals = new Map<number, number>()
     const savedTotals = new Map<number, { total: number; savedAt: string }>()
     const albumSources = new Map<number, AlbumSaveStatus['source']>()
+    const albumViewId = (key: string) => {
+      const origins = this.local.originalAlbumKeys(key)
+      const viewKey = `album:${origins[0] ?? key}`
+      for (const alias of [key, ...origins])
+        this.albumAliases.set(`album:${alias}`, viewKey)
+      return this.id(viewKey)
+    }
     if (host && source)
       for (const album of source.albums) {
-        const id = this.id(`album:${host}:${album.id}`)
+        const id = albumViewId(`${host}:${album.id}`)
         albumIds.set(album.id, id)
         remoteTotals.set(id, album.tracks.length)
         albumSources.set(id, 'pc')
@@ -181,7 +191,14 @@ export class PortableClient implements MusicClient {
       if (!key) continue
       let destination = albums.get(key)
       if (!destination) {
-        destination = { ...album, id: this.id(`album:${key}`), tracks: [] }
+        if (
+          this.local.originalAlbumKeys(key).length &&
+          album.tracks.every(
+            (track) => this.local.savedTrack(track.id)?.deletedAt,
+          )
+        )
+          continue
+        destination = { ...album, id: albumViewId(key), tracks: [] }
         albums.set(key, destination)
       }
       // Display a newly saved copy even if the PC URL already failed to load.
@@ -400,9 +417,24 @@ export class PortableClient implements MusicClient {
     if (key !== 'files' && !key?.startsWith('device:')) return
     if (!includeManaged && this.local.albumManagedByPC(key)) return
     const album = this.library.albums.find((item) => item.id === id)
-    if (album) return { key, album, deleted: this.deletedTracks.get(id) ?? [] }
+    if (!album) return
+    if (this.local.albumEdit(key)?.pcAlbumId) {
+      const tracks = album.tracks.filter((track) =>
+        this.deviceTrack(track.id, key),
+      )
+      return tracks.length
+        ? { key, album: { ...album, tracks }, deleted: [] }
+        : undefined
+    }
+    return { key, album, deleted: this.deletedTracks.get(id) ?? [] }
   }
-  deviceTrack(id: number) {
+  deviceTrack(id: number, originalAlbum?: string) {
+    if (originalAlbum)
+      return this.savedTracks(id).find(
+        (track) =>
+          track.transferredFrom === originalAlbum ||
+          (!track.metadata && savedAlbumKey(track) === originalAlbum),
+      )
     // Visible rows already have a direct lookup. Deleted tracks are excluded
     // from that lookup but still need to be found in the editor.
     const localId = this.localIds.get(id)
@@ -643,6 +675,15 @@ export class PortableClient implements MusicClient {
         .flatMap((album) => album.tracks)
         .map((track) => [track.key, track]),
     )
+    const availableById = new Map(
+      [...available.values()].map((track) => [track.trackId, track]),
+    )
+    for (const [localId, id] of this.localViewIds) {
+      const record = this.local.savedTrack(localId)
+      const track = availableById.get(id)
+      if (record?.transferredFrom && track)
+        available.set(`track:${record.key}`, track)
+    }
     this.collectionView = {
       ready: this.collectionsReady,
       source: this.collectionSource,
@@ -652,8 +693,8 @@ export class PortableClient implements MusicClient {
         id: this.id(`device-playlist:${playlist.id}`),
         name: playlist.name,
         entries: playlist.entries.map((entry) => {
-          const trackId = this.id(entry.key)
           const current = available.get(entry.key)
+          const trackId = current?.trackId ?? this.id(entry.key)
           return {
             ...entry,
             ...(current ?? {}),
@@ -665,12 +706,17 @@ export class PortableClient implements MusicClient {
       groups: this.deviceCollections.groups.map((group) => ({
         id: this.id(`device-group:${group.id}`),
         name: group.name,
-        albums: group.albums.map((member) => ({
-          ...member,
-          title:
-            candidates.find((album) => album.key === member.key)?.album.title ??
-            member.title,
-        })),
+        albums: [
+          ...new Map(
+            group.albums.map((member) => {
+              const key = this.albumAliases.get(member.key) ?? member.key
+              const title =
+                candidates.find((album) => album.key === key)?.album.title ??
+                member.title
+              return [key, { key, title }]
+            }),
+          ).values(),
+        ],
       })),
     }
   }

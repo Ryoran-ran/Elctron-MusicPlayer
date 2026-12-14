@@ -53,6 +53,7 @@ const HISTORY_OPERATIONS: Record<string, string> = {
   'queue:save': 'キューを編集',
   'playlist:queue': 'プレイリストをキューへ追加・再生',
   'album:update': 'アルバム情報を編集',
+  'album:delete': 'アルバムを完全に削除',
   'track:update': '曲の情報を編集',
   'album:set-dance-style': '曲の種目を一括設定',
   'album:csv-apply': 'CSVから曲の情報を一括更新',
@@ -509,6 +510,13 @@ export function registerIpc(
         .string()
         .regex(/^[a-f0-9]{64}$/u)
         .parse(revision),
+    ),
+  )
+  handle('album:delete', (id, trackIds, token) =>
+    library.deleteAlbum(
+      idSchema.parse(id),
+      idSchema.array().parse(trackIds),
+      z.uuid().parse(token),
     ),
   )
   handle('track:delete', (id) => library.deleteTrack(idSchema.parse(id)))

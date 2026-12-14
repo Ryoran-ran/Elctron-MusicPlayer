@@ -36,8 +36,12 @@ import { PORTABLE_ORIGINS, portableLaunchUrl } from '../../../shared/portable'
 import { CD_CATALOG_API_PATH } from '../../../shared/cd-catalog'
 import { portableAudio } from './portable-audio'
 import {
+  PORTABLE_ALBUM_LINK_PATH,
   PORTABLE_ALBUM_TRANSFER_PATH,
+  portableAlbumLinkRequestSchema,
   portableAlbumOfferSchema,
+  type PortableAlbumLink,
+  type PortableAlbumLinkRequest,
 } from '../../../shared/portable-album-transfer'
 import {
   PortableAlbumInbox,
@@ -83,13 +87,13 @@ function json(response: ServerResponse, status: number, value: unknown) {
   })
   response.end(JSON.stringify(value))
 }
-async function body(request: IncomingMessage): Promise<unknown> {
+async function body(request: IncomingMessage, limit = 4096): Promise<unknown> {
   if (!request.headers['content-type']?.startsWith('application/json'))
     throw new HttpError(415, '無効なリクエストです。')
   let text = ''
   for await (const part of request) {
     text += part.toString()
-    if (Buffer.byteLength(text) > 4096)
+    if (Buffer.byteLength(text) > limit)
       throw new HttpError(413, 'リクエストが大きすぎます。')
   }
   try {
@@ -145,6 +149,10 @@ export class RemoteServer {
       tls?: { cert: Buffer; key: Buffer }
       previewOrigin?: () => string | null
       portableAlbum?: PortableAlbumInboxOptions
+      findPortableAlbumLink?: (
+        request: PortableAlbumLinkRequest,
+        signal: AbortSignal,
+      ) => Promise<PortableAlbumLink | null>
     },
   ) {
     this.store = new RemoteDeviceStore(options.storagePath)
@@ -694,6 +702,35 @@ export class RemoteServer {
     }
     if (url.pathname.startsWith('/api/')) {
       const device = this.authorized(request)
+      if (
+        url.pathname === PORTABLE_ALBUM_LINK_PATH &&
+        request.method === 'POST' &&
+        this.options.findPortableAlbumLink
+      ) {
+        const parsed = portableAlbumLinkRequestSchema.safeParse(
+          await body(request, 192 * 1024),
+        )
+        if (!parsed.success)
+          throw new HttpError(400, 'アルバムの照合情報が正しくありません。')
+        this.authorized(request)
+        const token = this.albumInbox?.libraryToken()
+        const controller = new AbortController()
+        const abort = () => controller.abort()
+        response.once('close', abort)
+        try {
+          const link = await this.options.findPortableAlbumLink(
+            parsed.data,
+            controller.signal,
+          )
+          this.authorized(request)
+          if (token !== this.albumInbox?.libraryToken())
+            throw new HttpError(409, 'PCのライブラリが切り替わりました。')
+          json(response, 200, link)
+        } finally {
+          response.off('close', abort)
+        }
+        return
+      }
       if (
         request.method === 'POST' &&
         (url.pathname === PORTABLE_ALBUM_TRANSFER_PATH ||

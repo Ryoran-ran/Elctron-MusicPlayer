@@ -16,6 +16,7 @@ interface StorageFolder {
   key: string
   album: RemoteAlbum
   tracks: SavedTrack[]
+  rows: SavedTrack[][]
   bytes: number
   source: string
 }
@@ -71,6 +72,13 @@ export function PortableStoragePage({
         })
         const first = tracks[0]
         if (!key || !first) return []
+        const grouped = new Map<number | string, SavedTrack[]>()
+        for (const track of tracks) {
+          const id = track.metadata?.track.id ?? track.key
+          const row = grouped.get(id) ?? []
+          row.push(track)
+          grouped.set(id, row)
+        }
         const source = first.key.startsWith(PREVIEW_SAMPLE_KEY_PREFIX)
           ? 'サンプル'
           : local.albumManagedByPC(key)
@@ -78,7 +86,16 @@ export function PortableStoragePage({
             : first.metadata
               ? 'PCから保存'
               : '端末から取り込み'
-        return [{ key, album, tracks, bytes: audioBytes(tracks), source }]
+        return [
+          {
+            key,
+            album,
+            tracks,
+            rows: [...grouped.values()],
+            bytes: audioBytes(tracks),
+            source,
+          },
+        ]
       })
       .sort(
         (a, b) =>
@@ -102,7 +119,10 @@ export function PortableStoragePage({
   const lastFolder = useRef<HTMLButtonElement>(null)
   const totals = useMemo(() => {
     const tracks = folders.flatMap((item) => item.tracks)
-    return { count: tracks.length, bytes: audioBytes(tracks) }
+    return {
+      count: folders.reduce((count, folder) => count + folder.rows.length, 0),
+      bytes: audioBytes(tracks),
+    }
   }, [folders])
 
   useLayoutEffect(() => {
@@ -143,26 +163,26 @@ export function PortableStoragePage({
                 {folder?.album.title ?? selection.title}
               </h2>
               <p>
-                {selectedTracks.length}曲 · {sizeLabel(folder?.bytes ?? 0)}
+                {folder?.rows.length ?? 0}曲 · {sizeLabel(folder?.bytes ?? 0)}
               </p>
             </div>
           </div>
           {folder && selectedTracks.length ? (
             <div className="portable-panel portable-storage-tracks">
               <ul aria-label="保存した曲">
-                {selectedTracks.map((track) => (
+                {folder.rows.map(([track, ...copies]) => (
                   <li key={track.key}>
                     <span>
                       <strong>{track.title}</strong>
                       <small>
-                        {sizeLabel(track.bytes)}
+                        {sizeLabel(audioBytes([track, ...copies]))}
                         {track.deletedAt && ' · 削除した曲'}
                       </small>
                     </span>
                     <button
                       aria-label={`${track.title}を端末から削除`}
                       disabled={disabled}
-                      onClick={() => onRemove([track])}
+                      onClick={() => onRemove([track, ...copies])}
                     >
                       端末から削除
                     </button>
@@ -174,7 +194,7 @@ export function PortableStoragePage({
                 disabled={disabled}
                 onClick={() => {
                   const { key, album } = folder
-                  const count = selectedTracks.length
+                  const count = folder.rows.length
                   if (deviceAlbum) onRemoveDeviceAlbum(key, album.title, count)
                   else onRemove(selectedTracks, { title: album.title, count })
                 }}
@@ -220,10 +240,10 @@ export function PortableStoragePage({
             </h2>
             {folders.length ? (
               <ul>
-                {folders.map(({ key, album, tracks, bytes, source }) => (
+                {folders.map(({ key, album, rows, bytes, source }) => (
                   <li key={key}>
                     <button
-                      aria-label={`${album.title} ${tracks.length}曲 · ${sizeLabel(bytes)} · ${source}`}
+                      aria-label={`${album.title} ${rows.length}曲 · ${sizeLabel(bytes)} · ${source}`}
                       ref={returnKey.current === key ? lastFolder : undefined}
                       onClick={(event) => {
                         listTop.current =
@@ -242,7 +262,7 @@ export function PortableStoragePage({
                       <span className="portable-storage-folder-label">
                         <strong>{album.title}</strong>
                         <small>
-                          {tracks.length}曲 · {sizeLabel(bytes)} · {source}
+                          {rows.length}曲 · {sizeLabel(bytes)} · {source}
                         </small>
                       </span>
                       <ChevronRight

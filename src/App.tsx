@@ -105,6 +105,7 @@ import {
 import { ReservationDialog, ReservationStatus } from './components/Reservations'
 import type { CoverAdjustment } from '../shared/cover'
 import {
+  AlbumDeletion,
   TrackEditor,
   TrackDeletion,
   DeletedTracks,
@@ -189,6 +190,10 @@ export default function App() {
   const [csvAlbumId, setCsvAlbumId] = useState<number | null>(null)
   const [trackOtherTags, setTrackOtherTags] =
     useState<TrackOtherTagDetails | null>(null)
+  const [deletingAlbum, setDeletingAlbum] = useState<{
+    album: Album
+    token: string
+  } | null>(null)
   const [deletingTrack, setDeletingTrack] = useState<Track | null>(null)
   const [showDeleted, setShowDeleted] = useState(false)
   const [showPlaylists, setShowPlaylists] = useState(false)
@@ -405,6 +410,7 @@ export default function App() {
       'previewAlbumTrackCsv',
       'applyAlbumTrackCsv',
       'setAlbumDanceStyle',
+      'deleteAlbum',
       'deleteTrack',
       'purgeTrack',
       'purgeDeletedTracks',
@@ -933,6 +939,22 @@ export default function App() {
     )
   }
 
+  async function removeAlbum(): Promise<void> {
+    if (!deletingAlbum) return
+    const { album, token } = deletingAlbum
+    const trackIds = [...album.tracks, ...album.deletedTracks].map(
+      (track) => track.id,
+    )
+    await commitChange(
+      () => window.libraryApi.deleteAlbum(album.id, trackIds, token),
+      `「${album.title}」を削除しました。`,
+    )
+    if (selectedId === album.id) {
+      if (selectedGroupId === null) openShelf()
+      else openGroup(selectedGroupId)
+    }
+  }
+
   async function dropCover(event: React.DragEvent) {
     event.preventDefault()
     event.stopPropagation()
@@ -1334,6 +1356,17 @@ export default function App() {
                           icon: <Upload size={16} />,
                           disabled: !selected.tracks.length,
                           onSelect: () => setCsvAlbumId(selected.id),
+                        },
+                        {
+                          label: 'アルバムを削除',
+                          ariaLabel: 'アルバムを削除',
+                          icon: <Trash2 size={16} />,
+                          danger: true,
+                          onSelect: () =>
+                            setDeletingAlbum({
+                              album: selected,
+                              token: library.token,
+                            }),
                         },
                       ]}
                     />
@@ -2083,6 +2116,15 @@ export default function App() {
           playing={player.selection?.track.id === deletingTrack.id}
           onDelete={removeTrack}
           onClose={() => setDeletingTrack(null)}
+        />
+      )}
+      {deletingAlbum && (
+        <AlbumDeletion
+          key={deletingAlbum.album.id}
+          album={deletingAlbum.album}
+          playing={player.selection?.album.id === deletingAlbum.album.id}
+          onDelete={removeAlbum}
+          onClose={() => setDeletingAlbum(null)}
         />
       )}
       {showDeleted && selected && library && (

@@ -1,13 +1,16 @@
 import {
   PORTABLE_MAX_BYTES,
+  portableAudioSchema,
   type PortableAudio,
 } from '../../../shared/portable'
+import type { PortableAlbumLink } from '../../../shared/portable-album-transfer'
 import type { CoverAdjustment } from '../../../shared/cover'
 import type { RemoteLibrary } from '../../../shared/remote'
 import type { TrackDetails } from '../../../shared/types'
 import { savedMetadata } from './saved-metadata'
 import { deviceCollectionsSchema, type DeviceCollections } from './collections'
 import { readAudioDuration } from '../audio-duration'
+import type { AlbumEdit } from './album-edits'
 
 export const PREVIEW_SAMPLE_KEY_PREFIX = 'preview-sample-v1:'
 export const ALBUM_EDIT_PREFIX = 'album-edit:'
@@ -28,6 +31,7 @@ export interface SavedTrack {
   cover?: Blob
   coverSource?: string | null
   localAlbumKey?: string
+  transferredFrom?: string
   trackNumber?: number
   duration?: number
   edits?: Partial<TrackDetails>
@@ -89,6 +93,129 @@ export async function listTracks(): Promise<SavedTrack[]> {
   return request(
     (await openLibrary()).transaction('tracks').objectStore('tracks').getAll(),
   )
+}
+
+// Convert the existing records into the PC album's saved tracks. Their keys
+// and audio blobs stay put so playback and device playlists can follow them.
+export async function linkSavedDeviceAlbum(
+  key: string,
+  transferId: string,
+  hostId: string,
+  saved: readonly SavedTrack[],
+  link: PortableAlbumLink,
+  album: RemoteLibrary['albums'][number],
+  signal: AbortSignal,
+) {
+  if (
+    link.trackIds.length !== saved.length ||
+    new Set(link.trackIds).size !== saved.length
+  )
+    return false
+  const albumTracks = new Map(album.tracks.map((track) => [track.id, track]))
+  const albumMetadata = {
+    id: album.id,
+    title: album.title,
+    artist: album.artist,
+    tags: album.tags,
+    memo: album.memo ?? '',
+    coverAdjustment: album.coverAdjustment,
+  }
+  const aliases = new Map(
+    saved.map((record, index) => [
+      record.key,
+      { hash: record.hash, id: link.trackIds[index] },
+    ]),
+  )
+  const db = await openLibrary()
+  signal.throwIfAborted()
+  const tx = db.transaction(['settings', 'tracks'], 'readwrite')
+  const done = complete(tx)
+  const abort = () => tx.abort()
+  signal.addEventListener('abort', abort, { once: true })
+  const settings = tx.objectStore('settings')
+  const tracks = tx.objectStore('tracks')
+  const editKey = ALBUM_EDIT_PREFIX + key
+  const edit = settings.get(editKey)
+  const inbox = settings.get(DEVICE_INBOX_SETTING)
+  const all = tracks.getAll()
+  let changed = false
+  all.onsuccess = () => {
+    const previous = edit.result?.value as AlbumEdit | undefined
+    if (
+      previous?.transferId !== transferId ||
+      previous.pcAlbumId ||
+      (previous.managedByPC && previous.managedByPC !== hostId)
+    )
+      return
+    const records = (all.result as SavedTrack[]).filter(
+      (track) =>
+        !track.metadata && !track.deletedAt && savedAlbumKey(track) === key,
+    )
+    if (
+      records.length !== saved.length ||
+      records.some((record) => aliases.get(record.key)?.hash !== record.hash)
+    )
+      return
+    const linked = records.map((record) => {
+      const id = aliases.get(record.key)!.id
+      const track = albumTracks.get(id)
+      return portableAudioSchema.safeParse({
+        hostId,
+        hash: record.hash,
+        bytes: record.bytes,
+        mime: record.mime,
+        album: albumMetadata,
+        track: {
+          id,
+          title: track?.title ?? record.edits?.title ?? record.title,
+          artist: track?.artist ?? record.edits?.artist ?? '',
+          memo: track?.memo ?? record.edits?.memo ?? '',
+          tags: track?.tags ?? record.edits?.tags ?? [],
+          duration: track ? track.duration : (record.duration ?? null),
+          bpm: track ? (track.bpm ?? null) : (record.edits?.bpm ?? null),
+          trackNumber:
+            track?.trackNumber ??
+            record.edits?.trackNumber ??
+            record.trackNumber ??
+            0,
+        },
+      })
+    })
+    if (!linked.every((item) => item.success)) return
+    for (const [index, record] of records.entries()) {
+      const metadata = linked[index].data
+      tracks.put({
+        ...record,
+        transferredFrom: key,
+        album: album.title,
+        title: metadata.track.title,
+        metadata,
+        edits: undefined,
+        albumTrackCount: link.total,
+        cover: previous.cover ?? record.cover,
+      } satisfies SavedTrack)
+    }
+    settings.put({
+      key: editKey,
+      value: {
+        ...previous,
+        managedByPC: hostId,
+        pcAlbumId: link.albumId,
+      } satisfies AlbumEdit,
+    })
+    if ((inbox.result?.value ?? DEFAULT_DEVICE_INBOX) === key)
+      settings.put({
+        key: DEVICE_INBOX_SETTING,
+        value: `device:${crypto.randomUUID()}`,
+      })
+    changed = true
+  }
+  try {
+    await done
+    return changed
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
 }
 export async function updateSavedMetadata(
   hostId: string,

@@ -16,15 +16,16 @@ const csvKeyPrefix = '曲-'
 
 function csvTrack(track: SavedTrack): AlbumCsvTrack {
   const { edits } = track
+  const source = edits ?? track.metadata?.track
   return {
     key: csvKeyPrefix + track.key,
     details: {
-      title: edits?.title ?? track.title,
-      artist: edits?.artist ?? '',
-      trackNumber: edits?.trackNumber ?? track.trackNumber ?? 0,
-      bpm: edits?.bpm ?? null,
-      memo: edits?.memo ?? '',
-      tags: edits?.tags ?? [],
+      title: source?.title ?? track.title,
+      artist: source?.artist ?? '',
+      trackNumber: source?.trackNumber ?? track.trackNumber ?? 0,
+      bpm: source?.bpm ?? null,
+      memo: source?.memo ?? '',
+      tags: source?.tags ?? [],
     },
   }
 }

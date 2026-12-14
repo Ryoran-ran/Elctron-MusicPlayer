@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import { LoaderCircle, RotateCcw, Trash2, X } from 'lucide-react'
-import type { Track, TrackDetails } from '../../shared/types'
+import type { Album, Track, TrackDetails } from '../../shared/types'
 import { trackDetailsSchema } from '../../shared/validation'
 import { errorMessage } from '../utils/errors'
 import { createTagDraft, TagInput, tagDraftValues } from './Tags'
@@ -230,6 +230,78 @@ export function TrackDeletion({
   onDelete: () => Promise<void>
   onClose: () => void
 }) {
+  return (
+    <DeleteConfirmation
+      title={
+        batch
+          ? '削除した曲をすべて完全に削除しますか？'
+          : permanent
+            ? '曲を完全に削除しますか？'
+            : '曲を削除しますか？'
+      }
+      subject={
+        batch
+          ? `「${batch.albumTitle}」の削除済み ${batch.trackIds.length}曲`
+          : track.title
+      }
+      description={
+        permanent
+          ? 'アプリ内の音源と曲情報を消去し、登録先のプレイリストからも外します。「削除した曲」からの復元はできなくなります。取り込み元の音源は残ります。'
+          : 'このアルバムの曲一覧から取り除きます。「削除した曲」から元に戻せます。取り込み元の音源は変更しません。'
+      }
+      playingNote={
+        playing ? 'この曲を削除すると、現在の再生を停止します。' : undefined
+      }
+      permanent={permanent}
+      onDelete={onDelete}
+      onClose={onClose}
+    />
+  )
+}
+
+export function AlbumDeletion({
+  album,
+  playing,
+  onDelete,
+  onClose,
+}: {
+  album: Pick<Album, 'title' | 'tracks' | 'deletedTracks'>
+  playing: boolean
+  onDelete: () => Promise<void>
+  onClose: () => void
+}) {
+  const deleted = album.deletedTracks.length
+  const count = album.tracks.length + deleted
+  return (
+    <DeleteConfirmation
+      title="アルバムを完全に削除しますか？"
+      subject={`「${album.title}」 ${count}曲${deleted ? `（削除済み${deleted}曲を含む）` : ''}`}
+      description="アルバム情報とアプリに保存した音源・ジャケットを消去し、プレイリストやグループからも外します。取り込み元のファイルは残ります。復元には削除前のバックアップが必要です。"
+      playingNote={playing ? 'このアルバムの再生を停止します。' : undefined}
+      permanent
+      onDelete={onDelete}
+      onClose={onClose}
+    />
+  )
+}
+
+function DeleteConfirmation({
+  title,
+  subject,
+  description,
+  playingNote,
+  permanent,
+  onDelete,
+  onClose,
+}: {
+  title: string
+  subject: string
+  description: string
+  playingNote?: string
+  permanent: boolean
+  onDelete: () => Promise<void>
+  onClose: () => void
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -247,32 +319,10 @@ export function TrackDeletion({
     }
   }
   return (
-    <TrackDialog
-      title={
-        batch
-          ? '削除した曲をすべて完全に削除しますか？'
-          : permanent
-            ? '曲を完全に削除しますか？'
-            : '曲を削除しますか？'
-      }
-      busy={busy}
-      onClose={onClose}
-    >
-      <p className="delete-track-title">
-        {batch
-          ? `「${batch.albumTitle}」の削除済み ${batch.trackIds.length}曲`
-          : track.title}
-      </p>
-      <p className="editor-description">
-        {permanent
-          ? 'アプリ内の音源と曲情報を消去し、登録先のプレイリストからも外します。「削除した曲」からの復元はできなくなります。取り込み元の音源は残ります。'
-          : 'このアルバムの曲一覧から取り除きます。「削除した曲」から元に戻せます。取り込み元の音源は変更しません。'}
-      </p>
-      {playing && (
-        <p className="deletion-playing-note">
-          この曲を削除すると、現在の再生を停止します。
-        </p>
-      )}
+    <TrackDialog title={title} busy={busy} onClose={onClose}>
+      <p className="delete-track-title">{subject}</p>
+      <p className="editor-description">{description}</p>
+      {playingNote && <p className="deletion-playing-note">{playingNote}</p>}
       {error && (
         <div className="notice" role="alert">
           {error}
