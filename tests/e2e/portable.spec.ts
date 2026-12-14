@@ -7,7 +7,14 @@ import {
   type Page,
 } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  rename,
+  rm,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -2515,6 +2522,340 @@ test('Portable unifies a newly transferred album with the paired PC after approv
 
 test('Portable unifies an album transferred before album linking was available', async () => {
   await verifyAlbumHandoff(true)
+})
+
+test('two Portable devices restore deleted PC tracks in request order and reconcile a PC reimport', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-recovery-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const pc = await app.firstWindow()
+    const source = path.join(root, 'Recovery album')
+    await mkdir(source)
+    const audio = silence()
+    const otherAudio = Buffer.from(audio)
+    otherAudio[44] = 1
+    await writeFile(path.join(source, '01 First.wav'), audio)
+    await writeFile(path.join(source, '02 Second.wav'), otherAudio)
+    await expect(
+      pc.getByRole('button', { name: '音源を追加', exact: true }),
+    ).toBeEnabled()
+    await app.evaluate(
+      ({ dialog }, filePaths) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths })
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+          const { detail, title } = args.at(-1) as {
+            detail: string
+            title: string
+          }
+          if (title !== 'Portable版から曲を復旧')
+            return { response: 0, checkboxChecked: false }
+          Reflect.set(globalThis, 'recoveryPrompt', detail)
+          return new Promise((resolve) =>
+            Reflect.set(
+              globalThis,
+              'finishRecoveryPrompt',
+              (response: number) =>
+                resolve({ response, checkboxChecked: false }),
+            ),
+          )
+        }) as typeof dialog.showMessageBox
+      },
+      [source],
+    )
+    await pc.getByRole('button', { name: '音源を追加', exact: true }).click()
+    await pc
+      .getByRole('dialog', { name: '音源を取り込む', exact: true })
+      .getByRole('button', { name: '取り込む', exact: true })
+      .click()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    const snapshot = () =>
+      pc.evaluate(async () => (await window.libraryApi.initialize()).library!)
+    const original = (await snapshot()).albums[0]
+
+    async function register(name: string) {
+      const status = await pc.evaluate(async () => {
+        await window.libraryApi.startRemote()
+        return window.libraryApi.setPortableRemoteEnabled(true)
+      })
+      const invitation = pcInvitation(status.portableConnections[0].url)
+      invitation.hostname = '127.0.0.1'
+      const device = await portable(app, false, PORTABLE, `persist:${name}`)
+      await connectionPage(device)
+      await device.getByLabel('初回登録用URL・接続用URL').fill(invitation.href)
+      await device.getByLabel('端末名', { exact: true }).fill(name)
+      await device
+        .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+        .click()
+      await expect(networkStatus(device)).toContainText('PC接続中')
+      await closeMenu(device)
+      await device
+        .getByRole('button', { name: 'Recovery album 2曲', exact: true })
+        .click()
+      await device.evaluate(() => {
+        window.confirm = () => true
+      })
+      await downloadAlbum(device, 'Recovery album')
+      await expect.poll(() => counts(device)).toEqual({ tracks: 2, media: 2 })
+      return device
+    }
+    const iphone = await register('iPhone-Recovery')
+    const ipad = await register('iPad-Recovery')
+
+    const trackRecoveryLabel = 'この曲をPCへ復旧…'
+    const albumRecoveryLabel = '保存済みの曲をPCへ復旧…'
+    const expectRecoveryHidden = async (device: Page) => {
+      await expect(
+        (await trackMenu(device, original.tracks[0].title)).getByRole(
+          'button',
+          {
+            name: trackRecoveryLabel,
+            exact: true,
+          },
+        ),
+      ).toHaveCount(0)
+      await device.keyboard.press('Escape')
+      await expect(
+        (await albumMenu(device, 'Recovery album')).getByRole('button', {
+          name: albumRecoveryLabel,
+          exact: true,
+        }),
+      ).toHaveCount(0)
+      await device.keyboard.press('Escape')
+    }
+    await expectRecoveryHidden(iphone)
+
+    const managedAudio = path.join(
+      (await snapshot()).root,
+      original.tracks[0].filePath,
+    )
+    const heldAudio = path.join(root, 'held.wav')
+    const rescan = async (missing: boolean) => {
+      const updated = iphone.waitForResponse(async (response) => {
+        if (
+          new URL(response.url()).pathname !== '/api/library' ||
+          !response.ok()
+        )
+          return false
+        const library = (await response.json()) as {
+          albums: { tracks: { id: number; missing: boolean }[] }[]
+        }
+        return library.albums
+          .flatMap((album) => album.tracks)
+          .some(
+            (track) =>
+              track.id === original.tracks[0].id && track.missing === missing,
+          )
+      })
+      await pc.getByRole('button', { name: '再読み込み', exact: true }).click()
+      await updated
+    }
+    await rename(managedAudio, heldAudio)
+    await rescan(true)
+    await expectRecoveryHidden(iphone)
+    await rename(heldAudio, managedAudio)
+    await rescan(false)
+
+    await pc.locator('.album-card').click()
+    await pc
+      .getByRole('button', { name: 'Recovery albumのアルバム操作' })
+      .click()
+    await pc
+      .getByRole('menuitem', { name: 'アルバムを削除', exact: true })
+      .click()
+    await pc
+      .getByRole('button', { name: '完全に削除する', exact: true })
+      .click()
+    await expect(pc.locator('.album-card')).toHaveCount(0)
+
+    const openRecovery = async (device: Page, track: string) => {
+      await (
+        await trackMenu(device, track)
+      )
+        .getByRole('button', { name: trackRecoveryLabel, exact: true })
+        .click()
+    }
+    const request = async (device: Page, track: string) => {
+      await openRecovery(device, track)
+      await device
+        .getByRole('button', { name: '復旧を依頼する', exact: true })
+        .click()
+    }
+    const waitForPrompt = (name: string) =>
+      expect
+        .poll(() =>
+          app.evaluate(() => Reflect.get(globalThis, 'recoveryPrompt')),
+        )
+        .toContain(name)
+    const choose = (response: number) =>
+      app.evaluate((_electron, response) => {
+        Reflect.set(globalThis, 'recoveryPrompt', '')
+        Reflect.get(globalThis, 'finishRecoveryPrompt')(response)
+      }, response)
+
+    await openRecovery(iphone, original.tracks[0].title)
+    await iphone.route('**/api/**', (route) =>
+      route.abort('internetdisconnected'),
+    )
+    await iphone.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(networkStatus(iphone)).toContainText('PC未接続')
+    const recoveryDialog = iphone.getByRole('dialog', {
+      name: '保存済みの曲をPCへ復旧',
+    })
+    await expect(
+      recoveryDialog.getByRole('button', {
+        name: '復旧を依頼する',
+        exact: true,
+      }),
+    ).toBeDisabled()
+    await recoveryDialog
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    await expectRecoveryHidden(iphone)
+    await iphone.unroute('**/api/**')
+    await iphone.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(networkStatus(iphone)).toContainText('PC接続中')
+
+    await request(iphone, original.tracks[0].title)
+    await waitForPrompt('iPhone-Recovery')
+    await request(ipad, original.tracks[0].title)
+    await expect(ipad.getByText(/先に受け付けた端末から復旧/)).toBeVisible()
+    await choose(1)
+    await expect(
+      iphone.getByText('PCでの受け取りが中止されました。', { exact: true }),
+    ).toBeVisible()
+    await expect(pc.locator('.album-card')).toHaveCount(0)
+
+    await request(ipad, original.tracks[0].title)
+    await waitForPrompt('iPad-Recovery')
+    await choose(0)
+    await expect(
+      ipad.getByText('1曲をPCに復旧しました。', { exact: true }),
+    ).toBeVisible()
+    const restored = (await snapshot()).albums[0]
+    expect(restored.id).toBe(original.id)
+    expect(restored.tracks.map(({ id }) => id)).toEqual([original.tracks[0].id])
+    expect(
+      await readFile(
+        path.join((await snapshot()).root, restored.tracks[0].filePath),
+      ),
+    ).toEqual(audio)
+    await expect(
+      (await trackMenu(iphone, original.tracks[0].title)).getByRole('button', {
+        name: trackRecoveryLabel,
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await iphone.keyboard.press('Escape')
+    await (
+      await albumMenu(iphone, 'Recovery album')
+    )
+      .getByRole('button', { name: albumRecoveryLabel, exact: true })
+      .click()
+    await expect(
+      iphone.getByRole('dialog', { name: '保存済みの曲をPCへ復旧' }),
+    ).toContainText('1曲')
+    await iphone
+      .getByRole('button', { name: '復旧を依頼する', exact: true })
+      .click()
+    await waitForPrompt('iPhone-Recovery')
+    await choose(0)
+    await expect(
+      iphone.getByText('1曲をPCに復旧しました。', { exact: true }),
+    ).toBeVisible()
+    const final = (await snapshot()).albums
+    expect(final.map(({ id }) => id)).toEqual([original.id])
+    expect(final[0].tracks.map(({ id }) => id)).toEqual(
+      original.tracks.map(({ id }) => id),
+    )
+    for (const device of [iphone, ipad]) {
+      await expect(trackTitle(device, original.tracks[0].title)).toHaveCount(1)
+      await expect(trackTitle(device, original.tracks[1].title)).toHaveCount(1)
+      expect(await counts(device)).toEqual({ tracks: 2, media: 2 })
+    }
+
+    await deviceLists(iphone, 'プレイリスト')
+    await iphone
+      .getByRole('button', { name: 'プレイリストを作成', exact: true })
+      .click()
+    const editor = iphone.getByRole('dialog', {
+      name: '端末のプレイリストを作成',
+      exact: true,
+    })
+    await editor
+      .getByLabel('プレイリスト名', { exact: true })
+      .fill('復旧前のリスト')
+    await addEditorSong(editor, original.tracks[0].title)
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await expect(editor).toBeHidden()
+    await iphone.getByRole('button', { name: 'アルバム', exact: true }).click()
+
+    const freshFolder = path.join(root, 'another source', 'Recovery album')
+    await mkdir(freshFolder, { recursive: true })
+    await writeFile(path.join(freshFolder, '01 First.wav'), audio)
+    await writeFile(path.join(freshFolder, '02 Second.wav'), otherAudio)
+    const active = await snapshot()
+    await pc.evaluate(
+      async ({ id, tracks, token }) =>
+        window.libraryApi.deleteAlbum(id, tracks, token),
+      {
+        id: active.albums[0].id,
+        tracks: active.albums[0].tracks.map(({ id }) => id),
+        token: active.token,
+      },
+    )
+    await app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [folder],
+      })
+    }, freshFolder)
+    const draft = await pc.evaluate(() => window.libraryApi.chooseAudioImport())
+    expect(draft).toBeTruthy()
+    const imported = await pc.evaluate(
+      ({ id, names }) => window.libraryApi.confirmAudioImport(id, names),
+      { id: draft!.id, names: ['Recovery album'] },
+    )
+    const [replacement] = imported!.albums
+    expect(replacement.id).not.toBe(original.id)
+    const albumsButton = (device: Page) =>
+      device.getByRole('button', { name: 'Recovery album 2曲', exact: true })
+    const back = (device: Page) =>
+      device.getByRole('button', { name: 'アルバム一覧', exact: true })
+    if (await back(ipad).isVisible()) await back(ipad).click()
+    await expect(albumsButton(ipad)).toHaveCount(2)
+    await albumsButton(ipad).filter({ hasText: '2曲中0曲保存済み' }).click()
+    await downloadAlbum(ipad, 'Recovery album')
+    await expect.poll(() => counts(ipad)).toEqual({ tracks: 4, media: 2 })
+    await back(ipad).click()
+
+    if (await back(iphone).isVisible()) await back(iphone).click()
+    await expect(albumsButton(iphone)).toHaveCount(2)
+    await albumsButton(iphone).filter({ hasText: '2曲中2曲保存済み' }).click()
+    await request(iphone, original.tracks[0].title)
+    await waitForPrompt('再取り込み済みの曲は「Recovery album」')
+    await choose(0)
+    await expect(
+      iphone.getByText('対象の曲はすでにPCに登録されています。', {
+        exact: true,
+      }),
+    ).toBeVisible()
+    if (await back(iphone).isVisible()) await back(iphone).click()
+    for (const device of [iphone, ipad]) {
+      await expect(albumsButton(device)).toHaveCount(1)
+      await expect(albumsButton(device)).toContainText('2曲中2曲保存済み')
+    }
+    expect((await snapshot()).albums).toEqual(imported!.albums)
+    await deviceLists(iphone, 'プレイリスト')
+    await iphone
+      .getByRole('button', { name: '復旧前のリスト 1曲', exact: true })
+      .click()
+    await expect(trackTitle(iphone, original.tracks[0].title)).toHaveCount(1)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 async function verifyAlbumHandoff(previouslyTransferred: boolean) {

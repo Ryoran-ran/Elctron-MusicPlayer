@@ -34,20 +34,26 @@ interface Transfer {
   received: number
   working: boolean
   timer?: ReturnType<typeof setTimeout>
+  recoveryStamp?: string
 }
 
 export interface PortableAlbumInboxOptions {
   libraryToken: () => string
+  recoveryPreflight?: (
+    offer: PortableAlbumOffer,
+  ) => { stamp: string; complete: boolean; reimportTitle?: string } | undefined
   approve: (
     offer: PortableAlbumOffer,
     sender: string,
     signal: AbortSignal,
+    reimportTitle?: string,
   ) => Promise<boolean>
   import: (
     file: string,
     offer: PortableAlbumOffer,
     libraryToken: string,
     signal: AbortSignal,
+    recoveryStamp?: string,
   ) => Promise<PortableAlbumReceipt>
 }
 
@@ -114,6 +120,14 @@ export class PortableAlbumInbox {
   ) {
     const previous = this.current
     if (previous) {
+      if (previous.offer.recovery && offer.recovery) {
+        const ids = new Set(previous.offer.recovery.tracks.map(({ id }) => id))
+        if (offer.recovery.tracks.some(({ id }) => ids.has(id)))
+          throw new PortableAlbumReceiveError(
+            409,
+            '同じ曲を先に受け付けた端末から復旧しています。完了後に保存済み音源が紐づきます。',
+          )
+      }
       if (
         previous.working ||
         previous.sender.id !== sender.id ||
@@ -125,6 +139,14 @@ export class PortableAlbumInbox {
         )
       this.cancel(sender.id)
     }
+    const recovery = this.options.recoveryPreflight?.(offer)
+    if (offer.recovery && !recovery)
+      throw new PortableAlbumReceiveError(
+        409,
+        'このPCは保存済み音源からの復旧に対応していません。',
+      )
+    if (recovery?.complete)
+      return { receipt: { imported: 0, skipped: offer.trackCount } }
     const transfer: Transfer = {
       id: randomUUID(),
       sender,
@@ -133,13 +155,19 @@ export class PortableAlbumInbox {
       directory: null,
       received: 0,
       working: true,
+      recoveryStamp: recovery?.stamp,
     }
     this.current = transfer
     const unwatch = this.watchClient(transfer, response)
     const { signal } = transfer.controller
     try {
       transfer.timer = setTimeout(() => this.cancel(), 90_000)
-      const approved = await this.options.approve(offer, sender.name, signal)
+      const approved = await this.options.approve(
+        offer,
+        sender.name,
+        signal,
+        recovery?.reimportTitle,
+      )
       if (!approved || signal.aborted)
         throw new PortableAlbumReceiveError(
           409,
@@ -151,7 +179,7 @@ export class PortableAlbumInbox {
       signal.throwIfAborted()
       clearTimeout(transfer.timer)
       transfer.timer = setTimeout(() => this.cancel(), 10 * 60_000)
-      return transfer.id
+      return { id: transfer.id }
     } catch (error) {
       await this.dispose(transfer)
       throw error
@@ -245,6 +273,7 @@ export class PortableAlbumInbox {
         transfer.offer,
         transfer.sender.libraryToken,
         transfer.controller.signal,
+        transfer.recoveryStamp,
       )
     } finally {
       unwatch()

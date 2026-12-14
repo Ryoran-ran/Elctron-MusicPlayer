@@ -251,7 +251,7 @@ type RemoteTrack = Pick<
 
 export type RemoteLibrary = Pick<
   LibrarySnapshot,
-  'queue' | 'playlists' | 'groups'
+  'queue' | 'playlists' | 'groups' | 'portableTrackLinks'
 > & {
   albums: (Pick<
     Album,
@@ -294,5 +294,8 @@ export function remoteLibrary(
     queue: snapshot.queue,
     playlists: snapshot.playlists,
     groups: snapshot.groups,
+    ...(snapshot.portableTrackLinks?.length
+      ? { portableTrackLinks: snapshot.portableTrackLinks }
+      : {}),
   }
 }

@@ -421,6 +421,199 @@ test('Portable album import checks file hashes and skips the same album already 
   }
 })
 
+test('Portable recovery preserves the original track ID and rejects a stale deletion or a different saved audio file', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-portable-restore-'),
+  )
+  const root = path.join(workspace, 'Library')
+  const source = path.join(root, 'Practice')
+  const service = new LibraryService()
+  try {
+    await mkdir(source, { recursive: true })
+    const bytes = tone()
+    await writeFile(path.join(source, 'Original.wav'), bytes)
+    const {
+      albums: [album],
+      token,
+    } = await service.open(root)
+    const [track] = album.tracks
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    const name = `track-${hash}.wav`
+    const recovery = {
+      hostId: randomUUID(),
+      albumId: album.id,
+      tracks: [{ id: track.id, hash }],
+    }
+    const manifest = {
+      format: 'dance-music-portable-album',
+      version: 1,
+      albumId: randomUUID(),
+      recovery,
+      album: { title: album.title, artist: '', memo: '' },
+      cover: null,
+      tracks: [
+        {
+          name,
+          hash,
+          bytes: bytes.length,
+          details: {
+            title: 'Saved title',
+            artist: '',
+            memo: '',
+            trackNumber: 1,
+          },
+        },
+      ],
+    }
+    const writer = new ZipWriter(new BlobWriter(), {
+      level: 0,
+      useWebWorkers: false,
+    })
+    await writer.add(
+      PORTABLE_ALBUM_MANIFEST,
+      new TextReader(JSON.stringify(manifest)),
+    )
+    await writer.add(name, new Uint8ArrayReader(bytes))
+    const archive = await writer.close()
+    const zip = path.join(workspace, 'album.zip')
+    await writeFile(zip, Buffer.from(await archive.arrayBuffer()))
+    const offer = {
+      title: album.title,
+      bytes: archive.size,
+      trackCount: 1,
+      recovery,
+    }
+    const signal = new AbortController().signal
+
+    await service.deleteTrack(track.id)
+    const stale = service.portableRecoveryPreflight(offer)!.stamp
+    await service.restoreTrack(track.id)
+    await service.deleteTrack(track.id)
+    await assert.rejects(
+      service.receivePortableAlbum(zip, offer, token, signal, stale),
+      /状態が変わりました/,
+    )
+    const softRestored = await service.receivePortableAlbum(
+      zip,
+      offer,
+      token,
+      signal,
+      service.portableRecoveryPreflight(offer)!.stamp,
+    )
+    assert.deepEqual(softRestored.albums[0].tracks[0], track)
+
+    await service.deleteTrack(track.id)
+    await service.purgeTrack(track.id, token)
+    const wrong = {
+      ...offer,
+      recovery: {
+        ...recovery,
+        tracks: [{ id: track.id, hash: '0'.repeat(64) }],
+      },
+    }
+    assert.throws(
+      () => service.portableRecoveryPreflight(wrong),
+      /音源が一致しません/,
+    )
+    const result = await service.receivePortableAlbum(
+      zip,
+      offer,
+      token,
+      signal,
+      service.portableRecoveryPreflight(offer)!.stamp,
+    )
+    const restored = result.albums[0].tracks[0]
+    assert.equal(restored.id, track.id)
+    assert.equal(restored.albumId, album.id)
+    assert.equal(restored.title, 'Saved title')
+    assert.deepEqual(await readFile(path.join(root, restored.filePath)), bytes)
+    assert.equal(service.portableRecoveryPreflight(offer)?.complete, true)
+    assert.equal((await service.rescan()).albums[0].tracks.length, 1)
+    await rename(
+      path.join(root, restored.filePath),
+      path.join(workspace, 'held.wav'),
+    )
+    assert.equal((await service.rescan()).albums[0].tracks[0].missing, true)
+    const linked = service.portableRecoveryPreflight(offer)!
+    assert.equal(linked.complete, true)
+    const repeated = await service.receivePortableAlbum(
+      zip,
+      offer,
+      token,
+      signal,
+      linked.stamp,
+    )
+    assert.deepEqual(repeated.importSummary, { imported: 0, skipped: 1 })
+    assert.equal(repeated.albums[0].tracks[0].missing, true)
+
+    await rename(
+      path.join(workspace, 'held.wav'),
+      path.join(root, restored.filePath),
+    )
+    const existingSource = path.join(workspace, 'older source', album.title)
+    await mkdir(existingSource, { recursive: true })
+    await writeFile(path.join(existingSource, 'Earlier copy.wav'), bytes)
+    const existing = (await service.importAudio([existingSource])).albums.find(
+      ({ id }) => id !== album.id,
+    )!
+    await service.deleteAlbum(album.id, [track.id], token)
+    assert.equal(
+      service.portableRecoveryPreflight(offer)?.reimportTitle,
+      undefined,
+    )
+    const anotherSource = path.join(workspace, album.title)
+    await mkdir(anotherSource)
+    await writeFile(path.join(anotherSource, 'Another copy.wav'), bytes)
+    const alreadyImported = (
+      await service.importAudio([anotherSource])
+    ).albums.find(({ id }) => id !== existing.id)!
+    assert.notEqual(alreadyImported.id, album.id)
+    const ambiguousSource = path.join(workspace, 'extra source', album.title)
+    await mkdir(ambiguousSource, { recursive: true })
+    await writeFile(path.join(ambiguousSource, 'Another copy.wav'), bytes)
+    const ambiguous = (
+      await service.importAudio([ambiguousSource])
+    ).albums.find(({ id }) => id !== alreadyImported.id && id !== existing.id)!
+    assert.throws(
+      () => service.portableRecoveryPreflight(offer),
+      /重複を避けるため/,
+    )
+    await service.deleteAlbum(
+      ambiguous.id,
+      ambiguous.tracks.map(({ id }) => id),
+      token,
+    )
+    const duplicate = service.portableRecoveryPreflight(offer)!
+    assert.equal(duplicate.reimportTitle, album.title)
+    const merged = await service.receivePortableAlbum(
+      zip,
+      offer,
+      token,
+      signal,
+      duplicate.stamp,
+    )
+    assert.deepEqual(merged.albums, [existing, alreadyImported])
+    assert.deepEqual(merged.portableTrackLinks, [
+      {
+        fromAlbumId: album.id,
+        fromTrackId: track.id,
+        albumId: alreadyImported.id,
+        trackId: alreadyImported.tracks[0].id,
+        hash,
+      },
+    ])
+    assert.equal(service.portableRecoveryPreflight(offer)?.complete, true)
+    service.close()
+    assert.deepEqual(
+      (await service.open(root)).portableTrackLinks,
+      merged.portableTrackLinks,
+    )
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('folder import naming, discarded/cancelled drafts, stale library tokens and unsupported sources', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-import-draft-'))
   const source = path.join(workspace, 'source')
@@ -2532,7 +2725,7 @@ test('permanent deletion removes only the managed copy, playlist entries and imp
     const again = reimported.albums[0].tracks.find(
       (track) => track.filePath === target.filePath,
     )!
-    assert.ok(again.id > target.id)
+    assert.equal(again.id, target.id)
     await service.deleteTrack(again.id)
     await rm(copy)
     assert.deepEqual(
@@ -2673,7 +2866,7 @@ test('reopening recovers an interrupted purge on either side of the database com
   }
 })
 
-test('deleting an album removes its managed files and list entries and retires its IDs', async () => {
+test('deleting an album removes its managed files and list entries and reuses IDs only for its verified reimport', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-delete-album-'))
   const root = path.join(workspace, 'Library')
   const service = new LibraryService()
@@ -2765,8 +2958,11 @@ test('deleting an album removes its managed files and list entries and retires i
     )
     const reimported = await service.importAudio([targetFolder])
     const again = reimported.albums.find(({ title }) => title === 'Target')!
-    assert.ok(again.id > album.id)
-    assert.ok(again.tracks.every((track) => track.id > Math.max(...ids)))
+    assert.equal(again.id, album.id)
+    assert.deepEqual(
+      again.tracks.map(({ id }) => id),
+      ids,
+    )
   } finally {
     service.close()
     await rm(workspace, { recursive: true, force: true })

@@ -62,6 +62,14 @@ export interface TrackDetails {
   tags?: string[]
 }
 
+export interface PortableTrackLink {
+  fromAlbumId: number
+  fromTrackId: number
+  albumId: number
+  trackId: number
+  hash: string
+}
+
 export interface LibrarySnapshot {
   root: string
   token: string
@@ -70,6 +78,7 @@ export interface LibrarySnapshot {
   playlists: Playlist[]
   groups: AlbumGroup[]
   warnings: string[]
+  portableTrackLinks?: PortableTrackLink[]
   importSummary?: { imported: number; skipped: number; cancelled?: boolean }
 }
 

@@ -32,6 +32,7 @@ export interface SavedTrack {
   coverSource?: string | null
   localAlbumKey?: string
   transferredFrom?: string
+  previousPCRefs?: { albumId: number; trackId: number }[]
   trackNumber?: number
   duration?: number
   edits?: Partial<TrackDetails>
@@ -226,21 +227,51 @@ export async function updateSavedMetadata(
   const db = await openLibrary()
   signal.throwIfAborted()
   const albums = new Map(library.albums.map((album) => [album.id, album]))
-  const tx = db.transaction('tracks', 'readwrite')
+  const links = new Map(
+    library.portableTrackLinks?.map((link) => [link.fromTrackId, link]),
+  )
+  const tx = db.transaction(['tracks', 'settings'], 'readwrite')
   const done = complete(tx)
   const abort = () => tx.abort()
   signal.addEventListener('abort', abort, { once: true })
   let changed = false
   const store = tx.objectStore('tracks')
+  const settings = tx.objectStore('settings')
   const all = store.getAll()
   all.onsuccess = () => {
     for (const track of all.result as SavedTrack[]) {
-      const album =
-        track.metadata?.hostId === hostId
-          ? albums.get(track.metadata.album.id)
-          : undefined
-      if (!album) continue
-      const next = savedMetadata(track, album)
+      const metadata = track.metadata
+      if (metadata?.hostId !== hostId) continue
+      const link = links.get(metadata.track.id)
+      let updated = track
+      if (link?.hash === track.hash && link.fromAlbumId === metadata.album.id) {
+        updated = {
+          ...track,
+          previousPCRefs: [
+            ...(track.previousPCRefs ?? []),
+            { albumId: metadata.album.id, trackId: metadata.track.id },
+          ],
+          metadata: {
+            ...metadata,
+            album: { ...metadata.album, id: link.albumId },
+            track: { ...metadata.track, id: link.trackId },
+          },
+        }
+        if (track.transferredFrom && link.albumId !== metadata.album.id) {
+          const key = ALBUM_EDIT_PREFIX + track.transferredFrom
+          const current = settings.get(key)
+          current.onsuccess = () => {
+            const edit = current.result?.value as AlbumEdit | undefined
+            if (
+              edit?.managedByPC === hostId &&
+              edit.pcAlbumId === metadata.album.id
+            )
+              settings.put({ key, value: { ...edit, pcAlbumId: link.albumId } })
+          }
+        }
+      }
+      const album = albums.get(updated.metadata!.album.id)
+      const next = album ? savedMetadata(updated, album) : updated
       if (next !== track) {
         store.put(next)
         changed = true

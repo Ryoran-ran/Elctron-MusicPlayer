@@ -9,6 +9,7 @@ import type {
 } from '../repositories/library'
 import { safePath } from './paths'
 import { audioExtensions } from './scanner'
+import { hashFile } from './importer'
 
 function missing(error: unknown): boolean {
   return ['ENOENT', 'ENOTDIR'].includes(
@@ -101,8 +102,11 @@ export async function purgeTrackCopy(
   const { filePath } = track
   checkAudioPath(filePath)
   const original = await regularFile(root, filePath)
+  const hash = original
+    ? await hashFile(original).catch(() => null)
+    : repository.importedHash(filePath)
   if (!original) {
-    repository.purgeDeletedTrack(id, filePath, null)
+    repository.purgeDeletedTrack(id, filePath, null, hash)
     return
   }
 
@@ -112,7 +116,7 @@ export async function purgeTrackCopy(
     committed: false,
   }
   await stagePurge(root, repository, pending, [original], () =>
-    repository.purgeDeletedTrack(id, filePath, pending),
+    repository.purgeDeletedTrack(id, filePath, pending, hash),
   )
 }
 
@@ -144,15 +148,23 @@ export async function purgeAlbumCopies(
   }
   const filePaths: string[] = []
   const originals: string[] = []
+  const hashes = new Map<string, string | null>()
   for (const filePath of paths) {
     const original = await regularFile(root, filePath)
+    if (audioExtensions.has(path.posix.extname(filePath).toLowerCase()))
+      hashes.set(
+        filePath,
+        original
+          ? await hashFile(original).catch(() => null)
+          : repository.importedHash(filePath),
+      )
     if (original) {
       filePaths.push(filePath)
       originals.push(original)
     }
   }
   if (!filePaths.length) {
-    repository.purgeAlbum(id, null)
+    repository.purgeAlbum(id, null, hashes)
     return
   }
   const pending: PendingAlbumPurge = {
@@ -161,7 +173,7 @@ export async function purgeAlbumCopies(
     committed: false,
   }
   await stagePurge(root, repository, pending, originals, () =>
-    repository.purgeAlbum(id, pending),
+    repository.purgeAlbum(id, pending, hashes),
   )
 }
 

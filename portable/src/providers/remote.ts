@@ -26,6 +26,7 @@ import {
   PORTABLE_ALBUM_TRANSFER_PATH,
   portableAlbumLinkSchema,
   type PortableAlbumLinkRequest,
+  type PortableAlbumRecovery,
   type PortableAlbumReceipt,
 } from '../../../shared/portable-album-transfer'
 
@@ -480,6 +481,7 @@ export class RemoteProvider implements MusicClient {
     trackCount: number,
     signal: AbortSignal,
     progress: (message: string) => void,
+    recovery?: PortableAlbumRecovery,
   ): Promise<PortableAlbumReceipt> {
     const pair = this.pair
     if (!pair || !this.state.connected)
@@ -487,9 +489,12 @@ export class RemoteProvider implements MusicClient {
     const samePC = () =>
       this.pair?.base === pair.base && this.pair.token === pair.token
     progress('PCで受け取りを確認してください…')
-    const { id } = await this.json<{ id: string }>(
+    const start = await this.json<{
+      id?: string
+      receipt?: PortableAlbumReceipt
+    }>(
       PORTABLE_ALBUM_TRANSFER_PATH,
-      { title, trackCount, bytes: zip.size },
+      { title, trackCount, bytes: zip.size, recovery },
       signal,
       95_000,
     ).catch((error: unknown) => {
@@ -497,7 +502,9 @@ export class RemoteProvider implements MusicClient {
         throw new Error('PC版を更新してからアルバムを送ってください。')
       throw error
     })
-    if (!/^[a-f0-9-]{36}$/.test(id))
+    if (recovery && start.receipt) return start.receipt
+    const { id } = start
+    if (!id || !/^[a-f0-9-]{36}$/.test(id))
       throw new Error('PCから受け取り情報を取得できませんでした。')
     const transfer = `${PORTABLE_ALBUM_TRANSFER_PATH}/${id}`
     try {
