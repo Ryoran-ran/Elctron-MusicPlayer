@@ -4,6 +4,7 @@ import {
   LocalPlayback,
   type LocalPlaybackContext,
 } from '../portable/src/providers/local'
+import { preparePlaybackLeadIn } from '../portable/src/providers/playback-lead-in'
 import type { SavedTrack } from '../portable/src/storage/library'
 import type { PlaybackMode } from '../shared/playback'
 
@@ -953,7 +954,6 @@ test('WebKit seeks and stop/replay wait for real media readiness while retaining
   assert.equal(player.duration, 30)
   assert.equal(audio.plays, 2)
   audio.metadataReady()
-  audio.finishSeek()
   await replay
   assert.equal(audio.currentTime, 0)
   assert.equal(audio.plays, 3)
@@ -966,7 +966,6 @@ test('WebKit stop and pause cancel resume after a pending seek without reviving 
   const seek = player.command({ type: 'seek', seconds: 12 })
   player.stop()
   audio.metadataReady()
-  audio.finishSeek()
   await seek
   assert.equal(audio.currentTime, 0)
   assert.equal(audio.paused, true)
@@ -998,11 +997,45 @@ test('WebKit rapid seeks retain only the latest target and a stopped pending pla
   await flush()
   player.stop()
   audio.metadataReady()
-  audio.finishSeek()
   await pendingPlay
   assert.equal(audio.currentTime, 0)
   assert.equal(audio.paused, true)
   assert.equal(audio.plays, 2)
+})
+
+test('lead-in preparation can reuse a saved duration without reading media metadata again', async (t) => {
+  const previous = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'OfflineAudioContext',
+  )
+  Object.defineProperty(globalThis, 'OfflineAudioContext', {
+    configurable: true,
+    value: class {
+      async decodeAudioData() {
+        return {
+          numberOfChannels: 1,
+          duration: 1,
+          sampleRate: 8000,
+          length: 8000,
+          getChannelData: () => new Float32Array(8000).fill(0.5),
+        }
+      }
+    },
+  })
+  t.after(() => {
+    if (previous)
+      Object.defineProperty(globalThis, 'OfflineAudioContext', previous)
+    else Reflect.deleteProperty(globalThis, 'OfflineAudioContext')
+  })
+  const blob = new Blob(['audio'], { type: 'audio/mpeg' })
+  const result = await preparePlaybackLeadIn(
+    blob,
+    new AbortController().signal,
+    1,
+  )
+  assert.ok(result)
+  assert.equal(result.seconds, 0.1)
+  assert.equal(result.blob.size, 44 + 8800 * 2)
 })
 
 test('restoring a local selection waits at the start and leaves a newer choice in place', async (t) => {
@@ -1261,4 +1294,25 @@ test('stopping while the audio output is being unlocked cancels that delayed sta
   assert.equal(audio.plays, 0)
   assert.equal(audio.paused, true)
   assert.equal(player.track, null)
+})
+
+test('a play button tap can be paused while audio output is still being unlocked', async (t) => {
+  const { player, audio } = setup(t)
+  await player.select(tracks[0], context)
+  let unlock!: () => void
+  player.prepareOutput = () =>
+    new Promise<void>((resolve) => {
+      unlock = resolve
+    })
+
+  const start = player.command({ type: 'toggle' })
+  assert.equal(player.playing, true)
+  assert.equal(audio.plays, 0)
+  await player.command({ type: 'toggle' })
+  assert.equal(player.playing, false)
+
+  unlock()
+  await start
+  assert.equal(audio.plays, 0)
+  assert.equal(audio.paused, true)
 })

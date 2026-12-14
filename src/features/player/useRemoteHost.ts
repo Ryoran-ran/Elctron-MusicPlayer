@@ -258,7 +258,7 @@ export function useRemoteHost(
   useEffect(() => {
     if (window.libraryApi?.publishRemotePlayback)
       void window.libraryApi.publishRemotePlayback(state()).catch(() => {})
-  }, [ready, busy])
+  }, [ready, busy, player.playing, player.waiting, player.selection])
 
   return { status }
 }

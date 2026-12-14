@@ -438,6 +438,19 @@ export default function App() {
       receivedProgress = true
       if (active) setImportProgress(progress)
     })
+    const unsubscribePortableAlbum =
+      window.libraryApi.onPortableAlbumImported?.((snapshot) => {
+        if (!active) return
+        setLibrary((current) =>
+          current?.token === snapshot.token ? snapshot : current,
+        )
+        const result = snapshot.importSummary
+        if (result)
+          toasts.push(
+            result.imported ? 'success' : 'info',
+            `スマホから${result.imported}曲を取り込みました。${result.skipped}曲は取り込み済みです。`,
+          )
+      })
     let receivedBackup = false
     const unsubscribeBackup = window.libraryApi.onBackupProgress((progress) => {
       receivedBackup = true
@@ -513,6 +526,7 @@ export default function App() {
     return () => {
       active = false
       unsubscribeImport()
+      unsubscribePortableAlbum?.()
       unsubscribeBackup()
     }
   }, [restore, toasts])

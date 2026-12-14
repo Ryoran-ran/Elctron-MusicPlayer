@@ -294,6 +294,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [initialized, setInitialized] = useState(false)
   const [download, setDownload] = useState<string | null>(null)
+  const [sendingAlbum, setSendingAlbum] = useState(false)
   const transfer = useRef<AbortController | null>(null)
   const [offlineReady, setOfflineReady] = useState(false)
   const [updateRegistration, setUpdateRegistration] =
@@ -384,6 +385,12 @@ function App() {
         action: open('add'),
         disabled,
       },
+      {
+        label: 'PCへ送る',
+        icon: <Upload size={18} />,
+        disabled: disabled || !state.connected || !selected.album.tracks.length,
+        action: () => sendDeviceAlbum(albumId),
+      },
     ]
     if (selected.album.tracks.length > 1)
       primary.push({
@@ -393,6 +400,22 @@ function App() {
         disabled,
       })
     const other: RemoteLibraryAction[] = [
+      {
+        label: 'PC取り込み用ZIPを書き出す',
+        icon: <Download size={18} />,
+        disabled: disabled || !selected.album.tracks.length,
+        action: () =>
+          void action(async () => {
+            const tracks = selected.album.tracks.map((track) =>
+              client.deviceTrack(track.id),
+            )
+            if (!tracks.every((track) => track !== undefined))
+              throw new Error('端末で取り込んだ曲が見つかりません。')
+            const { exportPortableAlbum } = await import('./album-transfer')
+            await exportPortableAlbum(selected.key, selected.album, tracks)
+            notify('PC取り込み用ZIPを書き出しました。')
+          }),
+      },
       {
         label: selected.album.coverUrl ? '画像を変更・削除' : '画像を登録',
         icon: <ImagePlus size={18} />,
@@ -700,6 +723,7 @@ function App() {
     void navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`, {
         scope: import.meta.env.BASE_URL,
+        updateViaCache: 'none',
       })
       .then(async (registration) => {
         if (!active) return
@@ -825,6 +849,54 @@ function App() {
     if (playing || (mode === 'remote' && state.session?.controlId))
       setSwitchTo(next)
     else void finishSwitch(next, true)
+  }
+  function sendDeviceAlbum(albumId: number) {
+    if (transfer.current || gate.current) return
+    const selected = client.deviceAlbum(albumId)
+    const host = remote.pair?.hostId
+    if (!selected || !host || !remote.snapshot().connected) return
+    const tracks = selected.album.tracks.map((track) =>
+      client.deviceTrack(track.id),
+    )
+    if (!tracks.every((track) => track !== undefined)) {
+      reportError('端末で取り込んだ曲が見つかりません。')
+      return
+    }
+    const controller = new AbortController()
+    transfer.current = controller
+    setSendingAlbum(true)
+    setDownload('送るアルバムを準備しています…')
+    void (async () => {
+      const { buildPortableAlbum } = await import('./album-transfer')
+      const zip = await buildPortableAlbum(
+        selected.key,
+        selected.album,
+        tracks,
+        controller.signal,
+      )
+      if (remote.pair?.hostId !== host)
+        throw new Error('接続先のPCが変わりました。')
+      const result = await remote.sendAlbum(
+        zip,
+        selected.album.title,
+        tracks.length,
+        controller.signal,
+        setDownload,
+      )
+      notify(
+        `PCに${result.imported}曲を取り込みました。${result.skipped}曲は取り込み済みです。`,
+        result.imported ? 'success' : 'info',
+      )
+    })()
+      .catch((error) => {
+        if (controller.signal.aborted) notify('PCへの転送を中止しました。')
+        else reportError(message(error))
+      })
+      .finally(() => {
+        transfer.current = null
+        setDownload(null)
+        setSendingAlbum(false)
+      })
   }
   function downloadTrack(id: number) {
     if (transfer.current || gate.current || client.savedTrackIds.has(id)) return
@@ -1219,7 +1291,7 @@ function App() {
         <aside className="portable-download" role="status">
           <span>{download}</span>
           <button onClick={() => transfer.current?.abort()}>
-            ダウンロードを中止
+            {sendingAlbum ? '転送を中止' : 'ダウンロードを中止'}
           </button>
         </aside>
       )}
@@ -1828,24 +1900,6 @@ function App() {
                       <Activity size={18} />
                       再生の診断
                       <ChevronRight className="portable-menu-arrow" size={17} />
-                    </button>
-                    <button
-                      className={
-                        updateAvailable ? 'portable-update-button' : undefined
-                      }
-                      disabled={updateDisabled}
-                      onClick={updateApp}
-                    >
-                      {updatingApp ? (
-                        <LoaderCircle
-                          className="portable-spin"
-                          size={18}
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <CloudDownload size={18} aria-hidden="true" />
-                      )}
-                      {updatingApp ? 'アプリを更新中…' : 'アプリを更新'}
                     </button>
                     <button onClick={() => window.location.reload()}>
                       <RotateCw size={18} />

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BackupProgress } from '../../shared/backup'
 import type { ImportProgress } from '../../shared/import'
-import type { LibraryApi } from '../../shared/types'
+import type { LibraryApi, LibrarySnapshot } from '../../shared/types'
 import type { RemoteStatus, RemoteRequest } from '../../shared/remote'
 
 const api: LibraryApi = {
@@ -50,6 +50,15 @@ const api: LibraryApi = {
     }
   },
   initialize: () => ipcRenderer.invoke('library:initialize'),
+  onPortableAlbumImported: (listener) => {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      snapshot: LibrarySnapshot,
+    ) => listener(snapshot)
+    ipcRenderer.on('library:portable-album-imported', receive)
+    return () =>
+      ipcRenderer.removeListener('library:portable-album-imported', receive)
+  },
   importAudio: () => ipcRenderer.invoke('library:import-audio'),
   chooseAudioImport: () => ipcRenderer.invoke('library:choose-audio-import'),
   prepareDroppedAudio: (files, albumId) => {

@@ -53,7 +53,25 @@ export function AudioImportDialog({
             <X size={20} />
           </button>
         </div>
-        <p className="editor-description">アルバム名を確認して取り込みます。</p>
+        <p className="editor-description">
+          {draft.portableAlbumMatches
+            ? 'Portable版から音源と曲情報を取り込みます。同じ名前で全曲が一致するアルバムは取り込み済みとして扱います。'
+            : 'アルバム名を確認して取り込みます。'}
+        </p>
+        {!!draft.portableAlbumMatches?.length && (
+          <div className="notice">
+            同じ音源を含むアルバム
+            <ul>
+              {draft.portableAlbumMatches.slice(0, 5).map((album, index) => (
+                <li key={index}>
+                  {album.title}（{album.matched}曲が一致）
+                </li>
+              ))}
+            </ul>
+            {draft.portableAlbumMatches.length > 5 &&
+              `ほか${draft.portableAlbumMatches.length - 5}枚`}
+          </div>
+        )}
         {error && (
           <div className="notice" role="alert">
             {error}

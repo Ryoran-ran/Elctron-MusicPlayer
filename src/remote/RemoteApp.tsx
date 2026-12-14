@@ -373,24 +373,43 @@ export function RemoteApp({
     }
   }
   async function command(command: RemoteCommand, leadIn?: boolean) {
+    const localTransport =
+      local &&
+      (command.type === 'toggle' ||
+        command.type === 'startNow' ||
+        command.type === 'stop')
     if (
-      pendingRef.current ||
+      (pendingRef.current && !localTransport) ||
       phase !== 'connected' ||
       !player?.ready ||
       !session?.enabled ||
       !session.controlId
     )
       return false
-    const localSelection =
-      local &&
-      (command.type === 'selectTrack' ||
-        command.type === 'playTrack' ||
-        command.type === 'selectPlaylist' ||
-        command.type === 'playPlaylist')
-    if (!localSelection) {
+    const selectingTrack =
+      command.type === 'selectTrack' ||
+      command.type === 'playTrack' ||
+      command.type === 'selectPlaylist' ||
+      command.type === 'playPlaylist'
+    const lock = !(local && selectingTrack) && !localTransport
+    if (lock) {
       pendingRef.current = true
       setPending(true)
     }
+    if (
+      selectingTrack ||
+      command.type === 'stop' ||
+      command.type === 'step' ||
+      command.type === 'seekBy'
+    )
+      seekDisplay.clear()
+    if (command.type === 'muted') volumeDisplay.clear()
+    const settle =
+      command.type === 'seek'
+        ? seekDisplay.begin(command.seconds)
+        : command.type === 'volume'
+          ? volumeDisplay.begin(command.value)
+          : undefined
     setError(null)
     try {
       if (
@@ -412,8 +431,10 @@ export function RemoteApp({
               }
             : current,
         )
+      settle?.(true)
       return true
     } catch (failure) {
+      settle?.(false)
       if (failure instanceof ApiError && failure.status === 401)
         setPhase('revoked')
       if (failure instanceof ApiError && failure.status === 409)
@@ -423,7 +444,7 @@ export function RemoteApp({
       )
       return false
     } finally {
-      if (!localSelection) {
+      if (lock) {
         pendingRef.current = false
         setPending(false)
       }
@@ -439,10 +460,30 @@ export function RemoteApp({
     !player?.ready ||
     !session?.enabled ||
     !session.controlId
-  const allTracks =
-    library?.albums.flatMap((album) =>
-      album.tracks.map((track) => ({ album, track })),
-    ) ?? []
+  const controlKey = disabled ? null : `${client.target}:${session?.controlId}`
+  const seekKey =
+    controlKey && player?.trackId && !loadingTrack && player.waiting === null
+      ? `${controlKey}:${player.trackId}:${player.queueEntryId ?? ''}`
+      : null
+  const seekDisplay = useRangeAcknowledgement(
+    player?.position ?? 0,
+    seekKey,
+    player?.playing ? 0.6 : 0.05,
+  )
+  const volumeDisplay = useRangeAcknowledgement(
+    player?.volume ?? 0,
+    controlKey,
+    0.005,
+  )
+  const displayedVolume =
+    player?.muted && !volumeDisplay.pending ? 0 : volumeDisplay.value
+  const allTracks = useMemo(
+    () =>
+      library?.albums.flatMap((album) =>
+        album.tracks.map((track) => ({ album, track })),
+      ) ?? [],
+    [library],
+  )
   const current = allTracks.find(({ track }) => track.id === player?.trackId)
   const currentTitle = current?.track.title ?? '曲を選択してください'
   const playerTagPriority = sharedLibrary && tagPriority && !!current
@@ -1176,19 +1217,15 @@ export function RemoteApp({
   )
   const seekControl = (label = '再生位置') => (
     <div className="remote-seek">
-      <span>{time(player?.position ?? 0)}</span>
+      <span>{time(seekDisplay.value)}</span>
       <CommitRange
+        key={seekKey}
         label={label}
-        value={player?.position ?? 0}
+        value={seekDisplay.value}
         max={player?.duration || 1}
         step={0.1}
-        disabled={
-          disabled ||
-          loadingTrack ||
-          !player?.trackId ||
-          player.waiting !== null
-        }
-        onCommit={(seconds) => command({ type: 'seek', seconds })}
+        disabled={!seekKey}
+        onCommit={(seconds) => void command({ type: 'seek', seconds })}
       />
       <span>{time(player?.duration ?? 0)}</span>
     </div>
@@ -1257,16 +1294,15 @@ export function RemoteApp({
           {player?.muted ? <VolumeX size={19} /> : <Volume2 size={19} />}
         </button>
         <CommitRange
+          key={controlKey}
           label="音量"
-          value={player?.muted ? 0 : (player?.volume ?? 0)}
+          value={displayedVolume}
           max={1}
           step={0.01}
           disabled={disabled}
-          onCommit={(value) => command({ type: 'volume', value })}
+          onCommit={(value) => void command({ type: 'volume', value })}
         />
-        <span>
-          {Math.round((player?.muted ? 0 : (player?.volume ?? 0)) * 100)}%
-        </span>
+        <span>{Math.round(displayedVolume * 100)}%</span>
       </div>
     </div>
   )
@@ -1991,7 +2027,7 @@ export function RemoteApp({
               className={`remote-player ${compactPlayer ? 'remote-compact-player' : ''} ${modalPlayerOpen ? 'remote-obscured' : ''}`}
               role="contentinfo"
               aria-label="再生操作"
-              aria-disabled={(!compactPlayer && pending) || undefined}
+              aria-disabled={(!local && !compactPlayer && pending) || undefined}
             >
               {!modalPlayerOpen && playbackNotice}
               {compactPlayer ? (
@@ -2095,7 +2131,7 @@ export function RemoteApp({
                     <div
                       className="remote-compact-buttons"
                       data-playback-shortcut
-                      aria-disabled={pending || undefined}
+                      aria-disabled={(!local && pending) || undefined}
                     >
                       <button
                         className={`remote-icon${compactCountdown != null ? ' portable-compact-start' : ''}`}
@@ -2330,7 +2366,7 @@ export function RemoteApp({
                 {dockedPlayer ? (
                   <div
                     className="portable-info-controls"
-                    aria-disabled={pending || undefined}
+                    aria-disabled={(!local && pending) || undefined}
                   >
                     {playbackNotice}
                     {transportControls(true)}
@@ -2343,7 +2379,7 @@ export function RemoteApp({
                     className="remote-player-detail-controls"
                     role="contentinfo"
                     aria-label="再生操作"
-                    aria-disabled={pending || undefined}
+                    aria-disabled={(!local && pending) || undefined}
                   >
                     {playbackNotice}
                     {playbackControls}
@@ -2660,6 +2696,61 @@ function OwnershipConfirmation({
   )
 }
 
+function useRangeAcknowledgement(
+  value: number,
+  context: string | null,
+  tolerance: number,
+) {
+  const [request, setRequest] = useState<{
+    value: number
+    previousValue: number
+    context: string | null
+    accepted: boolean
+  } | null>(null)
+  const active = !!context && request?.context === context
+  const confirmed =
+    active &&
+    request.accepted &&
+    (value !== request.previousValue || value === request.value) &&
+    Math.abs(value - request.value) <= tolerance
+
+  useLayoutEffect(() => {
+    if (!request) return
+    const clear = () =>
+      setRequest((current) => (current === request ? null : current))
+    if (!active || confirmed) {
+      clear()
+      return
+    }
+    // The PC can acknowledge a command before publishing the updated value.
+    if (request.accepted) {
+      const timeout = setTimeout(clear, 1500)
+      return () => clearTimeout(timeout)
+    }
+  }, [request, active, confirmed])
+
+  const pending = active && !confirmed
+  return {
+    value: pending ? request.value : value,
+    pending,
+    clear: () => setRequest(null),
+    begin(requestedValue: number) {
+      const update = {
+        value: requestedValue,
+        previousValue: value,
+        context,
+        accepted: false,
+      }
+      setRequest(update)
+      return (accepted: boolean) =>
+        setRequest((current) => {
+          if (current !== update) return current
+          return accepted ? { ...update, accepted: true } : null
+        })
+    },
+  }
+}
+
 function CommitRange({
   label,
   value,
@@ -2673,15 +2764,12 @@ function CommitRange({
   max: number
   step: number
   disabled: boolean
-  onCommit: (value: number) => Promise<unknown>
+  onCommit: (value: number) => void
 }) {
   const [draft, setDraft] = useState<number | null>(null)
-  async function commit(value: number) {
-    try {
-      await onCommit(value)
-    } finally {
-      setDraft(null)
-    }
+  function commit(value: number) {
+    onCommit(value)
+    setDraft(null)
   }
   return (
     <input
@@ -2693,7 +2781,7 @@ function CommitRange({
       value={draft ?? Math.min(value, max)}
       disabled={disabled}
       onChange={(event) => setDraft(Number(event.target.value))}
-      onPointerUp={(event) => void commit(Number(event.currentTarget.value))}
+      onPointerUp={(event) => commit(Number(event.currentTarget.value))}
       onPointerCancel={() => setDraft(null)}
       onBlur={() => setDraft(null)}
       onKeyUp={(event) => {
@@ -2707,7 +2795,7 @@ function CommitRange({
             'End',
           ].includes(event.key)
         )
-          void commit(Number(event.currentTarget.value))
+          commit(Number(event.currentTarget.value))
       }}
     />
   )

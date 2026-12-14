@@ -125,6 +125,9 @@ export interface LibraryApi {
   onRemoteCommand(listener: (request: RemoteRequest) => void): () => void
   completeRemoteCommand(result: RemoteResult): Promise<void>
   initialize(): Promise<AppState>
+  onPortableAlbumImported(
+    listener: (library: LibrarySnapshot) => void,
+  ): () => void
   importAudio(): Promise<LibrarySnapshot | null>
   chooseAudioImport(): Promise<AudioImportDraft | null>
   prepareDroppedAudio(

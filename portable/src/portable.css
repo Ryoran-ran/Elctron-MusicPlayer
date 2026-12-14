@@ -443,10 +443,6 @@
     var(--portable-drawer-width) - var(--toast-left) - var(--toast-right)
   );
 }
-button.portable-update-button {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 11%, transparent);
-}
 .portable-update-notice {
   display: flex;
   align-items: center;
@@ -1932,14 +1928,17 @@ button.portable-update-button {
 
 .album-editor .deleted-tracks li,
 .portable-track-order li {
-  display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
   gap: 8px;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+
+.album-editor .deleted-tracks li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
 
 .album-editor .deleted-tracks li > div:first-child {
@@ -1955,7 +1954,8 @@ button.portable-update-button {
 }
 
 .portable-track-order li {
-  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
 }
 
 .portable-track-order .reorder-handle {

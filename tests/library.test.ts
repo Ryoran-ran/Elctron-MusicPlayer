@@ -1,5 +1,11 @@
 import { test } from 'node:test'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  BlobWriter,
+  TextReader,
+  Uint8ArrayReader,
+  ZipWriter,
+} from '@zip.js/zip.js/lib/zip-core-native.js'
 import assert from 'node:assert/strict'
 import {
   mkdtemp,
@@ -40,6 +46,7 @@ import {
 } from '../electron/main/services/importer'
 import { ImportTask } from '../electron/main/services/import-task'
 import type { ImportProgress, ImportPhase } from '../shared/import'
+import { PORTABLE_ALBUM_MANIFEST } from '../shared/portable-album-transfer'
 import { LibraryRepository } from '../electron/main/repositories/library'
 import { DATABASE_VERSION, openDatabase } from '../electron/main/database'
 import { nextTrackAfterEnd, PLAYBACK_MODES } from '../shared/playback'
@@ -335,6 +342,79 @@ test('named import previews filenames without copying, persists names, separates
     assert.equal(saved.albums.length, 2)
     assert.deepEqual(await readFile(first), tone())
     assert.deepEqual(await readFile(second), tone())
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('Portable album import checks file hashes and skips the same album already imported on the PC', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-portable-import-'))
+  const service = new LibraryService()
+  try {
+    await mkdir(path.join(workspace, 'Library'))
+    const source = path.join(workspace, 'Practice')
+    await mkdir(source)
+    const bytes = tone()
+    await writeFile(path.join(source, 'Original.wav'), bytes)
+    await service.open(path.join(workspace, 'Library'))
+    const original = (await service.importAudio([source])).albums[0]
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    const name = `track-${hash}.wav`
+    const manifest = {
+      format: 'dance-music-portable-album',
+      version: 1,
+      albumId: randomUUID(),
+      album: { title: 'Practice', artist: '', memo: '' },
+      cover: null,
+      tracks: [
+        {
+          name,
+          hash,
+          bytes: bytes.length,
+          details: {
+            title: 'Phone edit',
+            artist: '',
+            memo: '',
+            trackNumber: 1,
+          },
+        },
+      ],
+    }
+    const zip = path.join(workspace, 'album.zip')
+    const writePackage = async (audio: Buffer) => {
+      const writer = new ZipWriter(new BlobWriter(), {
+        level: 0,
+        useWebWorkers: false,
+      })
+      await writer.add(
+        PORTABLE_ALBUM_MANIFEST,
+        new TextReader(JSON.stringify(manifest)),
+      )
+      await writer.add(name, new Uint8ArrayReader(audio))
+      await writeFile(
+        zip,
+        Buffer.from(await (await writer.close()).arrayBuffer()),
+      )
+    }
+    await writePackage(bytes)
+    const draft = (await service.prepareAudioImportDraft([zip]))!
+    assert.deepEqual(draft.portableAlbumMatches, [
+      { title: 'Practice', matched: 1 },
+    ])
+    const imported = await service.confirmAudioImport(draft.id, ['Practice'])
+    assert.deepEqual(imported.importSummary, { imported: 0, skipped: 1 })
+    assert.deepEqual(imported.albums, [original])
+
+    const corrupted = Buffer.from(bytes)
+    corrupted[corrupted.length - 1] ^= 1
+    await writePackage(corrupted)
+    const brokenDraft = (await service.prepareAudioImportDraft([zip]))!
+    await assert.rejects(
+      service.confirmAudioImport(brokenDraft.id, ['別のアルバム']),
+      /破損/,
+    )
+    assert.deepEqual(service.snapshot().albums, [original])
   } finally {
     service.close()
     await rm(workspace, { recursive: true, force: true })

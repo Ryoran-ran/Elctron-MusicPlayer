@@ -23,4 +23,5 @@ export interface AudioImportDraft {
   id: string
   albumId?: number
   albums: { title: string; source: string; fileCount: number }[]
+  portableAlbumMatches?: { title: string; matched: number }[]
 }

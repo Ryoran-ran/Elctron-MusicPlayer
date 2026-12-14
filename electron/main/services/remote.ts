@@ -36,6 +36,15 @@ import { PORTABLE_ORIGINS, portableLaunchUrl } from '../../../shared/portable'
 import { CD_CATALOG_API_PATH } from '../../../shared/cd-catalog'
 import { portableAudio } from './portable-audio'
 import {
+  PORTABLE_ALBUM_TRANSFER_PATH,
+  portableAlbumOfferSchema,
+} from '../../../shared/portable-album-transfer'
+import {
+  PortableAlbumInbox,
+  PortableAlbumReceiveError,
+  type PortableAlbumInboxOptions,
+} from './portable-album-inbox'
+import {
   cdCatalogRequest,
   fetchCdCatalog,
   fetchCdCatalogCover,
@@ -119,6 +128,7 @@ export class RemoteServer {
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private readonly store: RemoteDeviceStore
   private covers = new Map<string, Promise<Buffer>>()
+  private readonly albumInbox?: PortableAlbumInbox
 
   constructor(
     private readonly options: {
@@ -134,9 +144,12 @@ export class RemoteServer {
       audioPath?: (id: number, token: string) => Promise<string>
       tls?: { cert: Buffer; key: Buffer }
       previewOrigin?: () => string | null
+      portableAlbum?: PortableAlbumInboxOptions
     },
   ) {
     this.store = new RemoteDeviceStore(options.storagePath)
+    if (options.portableAlbum)
+      this.albumInbox = new PortableAlbumInbox(options.portableAlbum)
   }
 
   async initialize() {
@@ -188,6 +201,7 @@ export class RemoteServer {
     await this.store.setPortablePermission(enabled)
     this.portableEnabled = enabled && this.enabled
     if (!enabled) {
+      this.albumInbox?.cancel()
       if (this.controller) this.disconnect()
       this.closeStreams()
     }
@@ -364,15 +378,16 @@ export class RemoteServer {
     if (!this.server) {
       const listener = (request: IncomingMessage, response: ServerResponse) => {
         void this.handle(request, response).catch((error: unknown) => {
+          if (response.destroyed) return
           if (response.headersSent) {
             response.destroy()
             return
           }
-          json(response, error instanceof HttpError ? error.status : 500, {
-            error:
-              error instanceof HttpError
-                ? error.message
-                : 'PCで処理を完了できませんでした。',
+          const known =
+            error instanceof HttpError ||
+            error instanceof PortableAlbumReceiveError
+          json(response, known ? error.status : 500, {
+            error: known ? error.message : 'PCで処理を完了できませんでした。',
           })
         })
       }
@@ -426,6 +441,7 @@ export class RemoteServer {
     this.controller = null
     this.portableConnections = []
     this.cancelPending()
+    this.albumInbox?.cancel()
     this.notify()
     return this.status()
   }
@@ -459,6 +475,7 @@ export class RemoteServer {
     await this.store.update((values) => {
       values.devices = values.devices.filter((item) => item.id !== deviceId)
     })
+    this.albumInbox?.cancel(deviceId)
     for (const [stream, id] of this.streams) {
       if (id !== deviceId) continue
       this.send(stream, 'revoked', {})
@@ -575,6 +592,8 @@ export class RemoteServer {
         'Content-Length, Content-Type',
       )
       if (request.method === 'OPTIONS') {
+        if (url.pathname === '/api/command')
+          response.setHeader('Access-Control-Max-Age', '60')
         response.writeHead(204)
         response.end()
         return
@@ -675,6 +694,83 @@ export class RemoteServer {
     }
     if (url.pathname.startsWith('/api/')) {
       const device = this.authorized(request)
+      if (
+        request.method === 'POST' &&
+        (url.pathname === PORTABLE_ALBUM_TRANSFER_PATH ||
+          url.pathname.startsWith(`${PORTABLE_ALBUM_TRANSFER_PATH}/`))
+      ) {
+        const inbox = this.albumInbox
+        if (!inbox)
+          throw new HttpError(
+            404,
+            'PC版を更新してからアルバムを送ってください。',
+          )
+        if (
+          !this.player?.ready &&
+          url.pathname === PORTABLE_ALBUM_TRANSFER_PATH
+        )
+          throw new HttpError(409, 'PCの処理が終わってからお試しください。')
+        const sender = {
+          id: device.id,
+          name: device.name,
+          origin: origin!,
+          libraryToken: inbox.libraryToken(),
+        }
+        if (url.pathname === PORTABLE_ALBUM_TRANSFER_PATH) {
+          const generation = this.generation
+          const offer = portableAlbumOfferSchema.safeParse(await body(request))
+          if (!offer.success)
+            throw new HttpError(
+              400,
+              '転送するアルバムの情報が正しくありません。',
+            )
+          this.authorized(request)
+          if (
+            generation !== this.generation ||
+            !this.player?.ready ||
+            sender.libraryToken !== inbox.libraryToken()
+          )
+            throw new HttpError(
+              409,
+              'PCとの接続状態が変わりました。送り直してください。',
+            )
+          json(response, 200, {
+            id: await inbox.request(sender, offer.data, response),
+          })
+          return
+        }
+        const [id, operation, rawOffset, ...rest] = url.pathname
+          .slice(PORTABLE_ALBUM_TRANSFER_PATH.length + 1)
+          .split('/')
+        if (!z.uuid().safeParse(id).success || rest.length)
+          throw new HttpError(404, '転送先が見つかりません。')
+        if (
+          operation === 'chunk' &&
+          rawOffset &&
+          /^\d{1,10}$/.test(rawOffset)
+        ) {
+          json(response, 200, {
+            received: await inbox.append(
+              sender,
+              id,
+              Number(rawOffset),
+              request,
+              response,
+            ),
+          })
+          return
+        }
+        if (operation === 'complete' && rawOffset === undefined) {
+          json(response, 200, await inbox.complete(sender, id, response))
+          return
+        }
+        if (operation === 'cancel' && rawOffset === undefined) {
+          inbox.cancelRequest(sender, id)
+          json(response, 200, { ok: true })
+          return
+        }
+        throw new HttpError(404, '転送先が見つかりません。')
+      }
       if (url.pathname === CD_CATALOG_API_PATH && request.method === 'GET') {
         const query = cdCatalogRequest(url.searchParams)
         if (!query)
