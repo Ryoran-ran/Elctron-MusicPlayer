@@ -66,6 +66,7 @@ async function padWave(blob: Blob): Promise<PlaybackLeadIn | null> {
 export async function preparePlaybackLeadIn(
   blob: Blob,
   signal: AbortSignal,
+  savedDuration?: number | null,
 ): Promise<PlaybackLeadIn | null> {
   try {
     if (blob.type === 'audio/wav') {
@@ -78,7 +79,12 @@ export async function preparePlaybackLeadIn(
       blob.size > MAX_COMPRESSED_BYTES
     )
       return null
-    const duration = await readAudioDuration(blob, signal)
+    const duration =
+      typeof savedDuration === 'number' &&
+      Number.isFinite(savedDuration) &&
+      savedDuration > 0
+        ? savedDuration
+        : await readAudioDuration(blob, signal)
     if (duration === null || duration > MAX_DECODE_SECONDS) return null
     const decoder = new OfflineAudioContext(1, 1, DECODE_RATE)
     const bytes = await blob.arrayBuffer()

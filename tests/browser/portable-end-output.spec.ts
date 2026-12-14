@@ -15,6 +15,8 @@ declare global {
       error: string | null
       onsetSeconds?: number
       releaseLeadInRead?: () => void
+      releaseOutput?: () => void
+      leadInReadStarted?: boolean
     }
   }
 }
@@ -225,6 +227,46 @@ test('WebKit can skip and restore lead-in preparation on the next track load', a
     await expect.poll(playback).toMatchObject({
       audio: { paused: false, leadInSeconds: 0.1, leadInEnabled: true },
     })
+  } finally {
+    await browser.close()
+  }
+})
+
+test('WebKit prepares the local track while audio output is still starting', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 2)
+    await page.evaluate(() => {
+      const { player } = window.endOutput
+      const prepare = player.prepareOutput.bind(player)
+      player.prepareOutput = () =>
+        Promise.all([
+          prepare(),
+          new Promise<void>((resolve) => {
+            window.endOutput.releaseOutput = resolve
+          }),
+        ]).then(() => {})
+      const read = Blob.prototype.arrayBuffer
+      Blob.prototype.arrayBuffer = function () {
+        Blob.prototype.arrayBuffer = read
+        window.endOutput.leadInReadStarted = true
+        return read.call(this)
+      }
+    })
+    await page.locator('#A').click()
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.leadInReadStarted))
+      .toBe(true)
+    expect(
+      await page.evaluate(() => window.endOutput.player.audio.paused),
+    ).toBe(true)
+    await page.evaluate(() => window.endOutput.releaseOutput!())
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.endOutput.player.diagnosticSnapshot()),
+      )
+      .toMatchObject({ audio: { paused: false, leadInSeconds: 0.1 } })
   } finally {
     await browser.close()
   }

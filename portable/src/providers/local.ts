@@ -551,7 +551,10 @@ export class LocalPlayback {
       if (finished || this.audio.readyState < 1) return
       try {
         this.audio.playbackRate = this.audio.defaultPlaybackRate
-        this.audio.currentTime = sourceTime
+        // Reloading already resets the media clock. Seeking to zero again can
+        // enqueue another decoder operation before play on WebKit.
+        if (sourceTime !== 0 || this.audio.currentTime !== 0)
+          this.audio.currentTime = sourceTime
         if (!this.audio.seeking) seeked()
       } catch {
         this.error =
@@ -949,7 +952,7 @@ export class LocalPlayback {
   }
   private async prepareSource(
     blob: Blob,
-    hash: string,
+    track: SavedTrack,
     owner: AbortSignal,
     purpose: 'selection' | 'next',
   ) {
@@ -960,7 +963,7 @@ export class LocalPlayback {
       owner.aborted
     )
       return null
-    if (this.leadIn?.hash === hash) return this.leadIn
+    if (this.leadIn?.hash === track.hash) return this.leadIn
     const controller = new AbortController()
     const abort = () => controller.abort()
     owner.addEventListener('abort', abort, { once: true })
@@ -971,7 +974,11 @@ export class LocalPlayback {
         await this.leadInPreparation[purpose]
         controller.signal.throwIfAborted()
       }
-      const operation = preparePlaybackLeadIn(blob, controller.signal)
+      const operation = preparePlaybackLeadIn(
+        blob,
+        controller.signal,
+        track.metadata?.track.duration ?? track.duration,
+      )
       this.leadInPreparation[purpose] = operation
       try {
         return await operation
@@ -987,7 +994,7 @@ export class LocalPlayback {
         2500,
         controller.signal,
       )
-      return result ? { ...result, hash } : null
+      return result ? { ...result, hash: track.hash } : null
     } catch {
       controller.abort()
       return null
@@ -1006,14 +1013,14 @@ export class LocalPlayback {
       typeof AudioContext === 'undefined'
     )
       return
-    const hash =
+    const track =
       this.settings.mode === 'continuous'
-        ? this.nextSelection()?.track.hash
+        ? this.nextSelection()?.track
         : undefined
-    if (this.nextSource?.hash !== hash) this.cancelNextSource()
+    if (this.nextSource?.hash !== track?.hash) this.cancelNextSource()
     if (
-      !hash ||
-      hash === this.selection?.track.hash ||
+      !track ||
+      track.hash === this.selection?.track.hash ||
       this.nextSource ||
       this.leadInPreparation.next ||
       this.disposed ||
@@ -1026,6 +1033,7 @@ export class LocalPlayback {
       (typeof document !== 'undefined' && document.visibilityState === 'hidden')
     )
       return
+    const { hash } = track
     const controller = new AbortController()
     const source = Promise.resolve()
       .then(() => (controller.signal.aborted ? null : this.readMedia(hash)))
@@ -1033,7 +1041,7 @@ export class LocalPlayback {
         if (!blob || controller.signal.aborted) return null
         const leadIn = await this.prepareSource(
           blob,
-          hash,
+          track,
           controller.signal,
           'next',
         )
@@ -1061,39 +1069,42 @@ export class LocalPlayback {
       revision,
     })
     this.notify()
-    let blob: Blob
-    let leadIn: PreparedLeadIn | null
-    let prefetched: boolean
-    let mediaReadMs: number | null
-    let leadInMs: number | null
+    const prepareMedia = async () => {
+      const prepared = await nextSource?.source
+      if (controller.signal.aborted) return null
+      const readStarted = performance.now()
+      const blob =
+        prepared?.blob ?? (await this.readMedia(selection.track.hash))
+      const mediaReadMs = prepared
+        ? null
+        : Math.round(performance.now() - readStarted)
+      const preparationStarted = performance.now()
+      const leadIn = prepared
+        ? prepared.leadIn
+        : await this.prepareSource(
+            blob,
+            selection.track,
+            controller.signal,
+            'selection',
+          )
+      return {
+        blob,
+        leadIn,
+        prefetched: !!prepared,
+        mediaReadMs,
+        leadInMs: prepared
+          ? null
+          : Math.round(performance.now() - preparationStarted),
+      }
+    }
+    let loaded: Awaited<ReturnType<typeof prepareMedia>>
     try {
       const output = autoplay ? this.prepareOutput() : Promise.resolve()
-      const hash = selection.track.hash
-      const media = async () => {
-        const prepared = await nextSource?.source
-        if (revision !== this.revision) return null
-        const started = performance.now()
-        const blob = prepared?.blob ?? (await this.readMedia(hash))
-        return {
-          blob,
-          prepared,
-          readMs: prepared ? null : Math.round(performance.now() - started),
-        }
-      }
-      const [loaded] = await Promise.all([media(), output])
-      if (loaded === null || revision !== this.revision) return
-      blob = loaded.blob
-      prefetched = !!loaded.prepared
-      mediaReadMs = loaded.readMs
-      const preparationStarted = performance.now()
-      leadIn = loaded.prepared
-        ? loaded.prepared.leadIn
-        : await this.prepareSource(blob, hash, controller.signal, 'selection')
-      leadInMs = prefetched
-        ? null
-        : Math.round(performance.now() - preparationStarted)
+      const [media] = await Promise.all([prepareMedia(), output])
+      loaded = media
     } catch (error) {
       if (revision !== this.revision) return
+      controller.abort()
       nextSource?.controller.abort()
       this.pendingLoad = null
       this.diagnostic('load-failed', {
@@ -1105,10 +1116,11 @@ export class LocalPlayback {
       this.notify()
       throw error
     }
-    if (revision !== this.revision) {
+    if (!loaded || revision !== this.revision) {
       this.diagnostic('load-stale', { revision })
       return
     }
+    const { blob, leadIn, prefetched, mediaReadMs, leadInMs } = loaded
     if (this.url) URL.revokeObjectURL(this.url)
     this.leadIn = leadIn
     this.url = URL.createObjectURL(leadIn?.blob ?? blob)
