@@ -3,6 +3,8 @@ import { link, lstat, mkdir, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   LibraryRepository,
+  PendingAlbumPurge,
+  PendingPurge,
   PendingTrackPurge,
 } from '../repositories/library'
 import { safePath } from './paths'
@@ -29,8 +31,14 @@ async function regularFile(
   }
 }
 
-function stagePath(pending: PendingTrackPurge) {
-  return `.dance-imports/purge-${pending.id}`
+function stagedFiles(pending: PendingPurge) {
+  const name = `.dance-imports/purge-${pending.id}`
+  return 'filePaths' in pending
+    ? pending.filePaths.map((filePath, index) => ({
+        filePath,
+        stage: `${name}-${index}`,
+      }))
+    : [{ filePath: pending.filePath, stage: name }]
 }
 
 function checkAudioPath(filePath: string) {
@@ -38,23 +46,28 @@ function checkAudioPath(filePath: string) {
     throw new Error('登録された音源のパスを確認できませんでした。')
 }
 
-export async function recoverTrackPurge(
+function checkCoverPath(filePath: string) {
+  if (!/\.(?:jpe?g|png|webp)$/i.test(filePath))
+    throw new Error('ジャケット画像のパスを確認できませんでした。')
+}
+
+export async function recoverMediaPurge(
   root: string,
   repository: LibraryRepository,
 ): Promise<void> {
-  const pending = repository.pendingTrackPurge()
+  const pending = repository.pendingPurge()
   if (!pending) return
-  const staged = await regularFile(root, stagePath(pending))
-  if (staged) {
+  for (const { filePath, stage } of stagedFiles(pending)) {
+    const staged = await regularFile(root, stage)
+    if (!staged) continue
     if (!pending.committed) {
-      checkAudioPath(pending.filePath)
+      if (!('filePaths' in pending)) checkAudioPath(filePath)
+      else if (!audioExtensions.has(path.posix.extname(filePath).toLowerCase()))
+        checkCoverPath(filePath)
       // Validate the full path before rebuilding the destination, even when the file is missing.
-      await regularFile(root, pending.filePath)
-      const folder = await safePath(root, path.posix.dirname(pending.filePath))
-      const destination = path.join(
-        folder,
-        path.posix.basename(pending.filePath),
-      )
+      await regularFile(root, filePath)
+      const folder = await safePath(root, path.posix.dirname(filePath))
+      const destination = path.join(folder, path.posix.basename(filePath))
       try {
         await link(staged, destination)
       } catch (error) {
@@ -74,7 +87,7 @@ export async function recoverTrackPurge(
     }
     await unlink(staged)
   }
-  repository.setPendingTrackPurge(null)
+  repository.setPendingPurge(null)
 }
 
 export async function purgeTrackCopy(
@@ -82,7 +95,7 @@ export async function purgeTrackCopy(
   repository: LibraryRepository,
   id: number,
 ): Promise<void> {
-  await recoverTrackPurge(root, repository)
+  await recoverMediaPurge(root, repository)
   const track = repository.track(id)
   if (!track?.deletedAt) throw new Error('完全に削除する曲が見つかりません。')
   const { filePath } = track
@@ -93,16 +106,84 @@ export async function purgeTrackCopy(
     return
   }
 
+  const pending: PendingTrackPurge = {
+    id: randomUUID(),
+    filePath,
+    committed: false,
+  }
+  await stagePurge(root, repository, pending, [original], () =>
+    repository.purgeDeletedTrack(id, filePath, pending),
+  )
+}
+
+export async function purgeAlbumCopies(
+  root: string,
+  repository: LibraryRepository,
+  id: number,
+  trackIds: number[],
+) {
+  await recoverMediaPurge(root, repository)
+  const album = repository.list().find((item) => item.id === id)
+  if (!album) throw new Error('削除するアルバムが見つかりません。')
+  const tracks = [...album.tracks, ...album.deletedTracks]
+  const expected = new Set(trackIds)
+  if (
+    tracks.length !== expected.size ||
+    tracks.some((track) => !expected.has(track.id))
+  )
+    throw new Error('アルバムの曲が変わりました。対象を確認し直してください。')
+  const paths = tracks.map(({ filePath }) => {
+    checkAudioPath(filePath)
+    if (path.posix.dirname(filePath) !== album.folderPath)
+      throw new Error('アルバムの保存先にある曲を確認できませんでした。')
+    return filePath
+  })
+  for (const cover of repository.unsharedAlbumCovers(id)) {
+    checkCoverPath(cover)
+    paths.push(cover)
+  }
+  const filePaths: string[] = []
+  const originals: string[] = []
+  for (const filePath of paths) {
+    const original = await regularFile(root, filePath)
+    if (original) {
+      filePaths.push(filePath)
+      originals.push(original)
+    }
+  }
+  if (!filePaths.length) {
+    repository.purgeAlbum(id, null)
+    return
+  }
+  const pending: PendingAlbumPurge = {
+    id: randomUUID(),
+    filePaths,
+    committed: false,
+  }
+  await stagePurge(root, repository, pending, originals, () =>
+    repository.purgeAlbum(id, pending),
+  )
+}
+
+async function stagePurge(
+  root: string,
+  repository: LibraryRepository,
+  pending: PendingPurge,
+  originals: string[],
+  commit: () => void,
+) {
   await mkdir(path.join(root, '.dance-imports'), { recursive: true })
   const staging = await safePath(root, '.dance-imports')
-  const pending = { id: randomUUID(), filePath, committed: false }
-  const staged = path.join(staging, path.posix.basename(stagePath(pending)))
-  repository.setPendingTrackPurge(pending)
+  repository.setPendingPurge(pending)
   try {
-    await rename(original, staged)
-    repository.purgeDeletedTrack(id, filePath, pending)
+    for (const [index, { stage }] of stagedFiles(pending).entries())
+      await rename(
+        originals[index],
+        path.join(staging, path.posix.basename(stage)),
+      )
+    commit()
   } catch (error) {
-    await recoverTrackPurge(root, repository)
+    await recoverMediaPurge(root, repository)
     throw error
   }
 }

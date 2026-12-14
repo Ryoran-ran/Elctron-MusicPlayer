@@ -66,6 +66,8 @@ const remote = new RemoteServer({
   audioPath: (id, token) => library.mediaPath(token, 'track', id),
   coverPath: (id, expectedPath, token) =>
     library.mediaPath(token, 'cover', id, expectedPath),
+  findPortableAlbumLink: (request, signal) =>
+    library.findPortableAlbumLink(request, signal),
   portableAlbum: {
     libraryToken: () => library.libraryToken,
     approve: async (offer, sender, signal) => {

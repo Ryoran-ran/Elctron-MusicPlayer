@@ -2647,7 +2647,7 @@ test('reopening recovers an interrupted purge on either side of the database com
       const database = openDatabase(path.join(root, 'library.sqlite'))
       try {
         const repository = new LibraryRepository(database)
-        repository.setPendingTrackPurge(pending)
+        repository.setPendingPurge(pending)
         await rename(original, staged)
         if (committed) repository.purgeDeletedTrack(track.id, filePath, pending)
       } finally {
@@ -2665,6 +2665,154 @@ test('reopening recovers an interrupted purge on either side of the database com
           [track.id],
         )
         assert.deepEqual(await readFile(original), tone())
+      }
+    }
+  } finally {
+    service.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('deleting an album removes its managed files and list entries and retires its IDs', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-delete-album-'))
+  const root = path.join(workspace, 'Library')
+  const service = new LibraryService()
+  try {
+    const keepFolder = path.join(workspace, 'Keep')
+    const targetFolder = path.join(workspace, 'Target')
+    await mkdir(keepFolder)
+    await mkdir(targetFolder)
+    const sourceOne = path.join(targetFolder, '01.wav')
+    const sourceTwo = path.join(targetFolder, '02.wav')
+    await writeFile(path.join(keepFolder, '01.wav'), tone())
+    await writeFile(sourceOne, tone())
+    const second = tone()
+    second[44] = 1
+    await writeFile(sourceTwo, second)
+    await prepareManagedLibrary(root, null)
+    await service.open(root)
+    const keep = (await service.importAudio([keepFolder])).albums[0]
+    const imported = await service.importAudio([targetFolder])
+    const { token } = imported
+    const album = imported.albums.find(({ title }) => title === 'Target')!
+    const [first, last] = album.tracks
+    const ids = [first.id, last.id]
+    const cover = await sharp({
+      create: { width: 1, height: 1, channels: 3, background: '#fff' },
+    })
+      .png()
+      .toBuffer()
+    const covered = await service.importCover(album.id, cover, token)
+    const coverPath = covered.albums.find(
+      ({ id }) => id === album.id,
+    )!.coverPath!
+    const entries = [keep.tracks[0], first, last].map((track) => ({
+      id: randomUUID(),
+      trackId: track.id,
+    }))
+    await service.savePlaylist(null, { name: 'Lesson', entries })
+    await service.saveQueue(entries)
+    await service.saveGroup(null, {
+      name: 'Practice',
+      albumIds: [keep.id, album.id],
+    })
+    await service.deleteTrack(last.id)
+
+    await assert.rejects(
+      service.deleteAlbum(album.id, ids, randomUUID()),
+      /切り替わりました/,
+    )
+    await assert.rejects(
+      service.deleteAlbum(album.id, [first.id], token),
+      /曲が変わりました/,
+    )
+    const keptNote = path.join(root, album.folderPath, 'notes.txt')
+    await writeFile(keptNote, 'keep this')
+    const lastCopy = path.join(root, last.filePath)
+    await rename(lastCopy, `${lastCopy}.tmp`)
+    await symlink(sourceTwo, lastCopy)
+    await assert.rejects(
+      service.deleteAlbum(album.id, ids, token),
+      /シンボリックリンク/,
+    )
+    assert.equal((await lstat(path.join(root, first.filePath))).isFile(), true)
+    assert.equal(service.snapshot().albums.length, 2)
+    await rm(lastCopy)
+    await rename(`${lastCopy}.tmp`, lastCopy)
+
+    const removed = await service.deleteAlbum(album.id, ids, token)
+    assert.deepEqual(
+      removed.albums.map(({ id }) => id),
+      [keep.id],
+    )
+    assert.deepEqual(removed.groups[0].albumIds, [keep.id])
+    assert.deepEqual(removed.playlists[0].entries, [entries[0]])
+    assert.deepEqual(removed.queue, [entries[0]])
+    for (const file of [first.filePath, last.filePath, coverPath])
+      await assert.rejects(lstat(path.join(root, file)), { code: 'ENOENT' })
+    assert.deepEqual(await readFile(sourceOne), tone())
+    assert.deepEqual(await readFile(sourceTwo), second)
+    assert.equal(await readFile(keptNote, 'utf8'), 'keep this')
+    assert.equal(
+      (await lstat(path.join(root, keep.tracks[0].filePath))).isFile(),
+      true,
+    )
+
+    service.close()
+    assert.deepEqual(
+      (await service.open(root)).albums.map(({ id }) => id),
+      [keep.id],
+    )
+    const reimported = await service.importAudio([targetFolder])
+    const again = reimported.albums.find(({ title }) => title === 'Target')!
+    assert.ok(again.id > album.id)
+    assert.ok(again.tracks.every((track) => track.id > Math.max(...ids)))
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('reopening recovers a partially staged album and cleans up a committed album purge', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-album-purge-recovery-'))
+  const service = new LibraryService()
+  try {
+    const files = ['01.wav', '02.wav']
+    const staging = path.join(root, '.dance-imports')
+    await mkdir(staging)
+    for (const file of files) await writeFile(path.join(root, file), tone())
+    const opened = await service.open(root)
+    const [album] = opened.albums
+    for (const committed of [false, true]) {
+      service.close()
+      const pending = { id: randomUUID(), filePaths: files, committed: false }
+      const database = openDatabase(path.join(root, 'library.sqlite'))
+      try {
+        const repository = new LibraryRepository(database)
+        repository.setPendingPurge(pending)
+        for (const [index, file] of (committed
+          ? files
+          : files.slice(0, 1)
+        ).entries())
+          await rename(
+            path.join(root, file),
+            path.join(staging, `purge-${pending.id}-${index}`),
+          )
+        if (committed) repository.purgeAlbum(album.id, pending)
+      } finally {
+        database.close()
+      }
+      const recovered = await service.open(root)
+      assert.deepEqual(recovered.warnings, [])
+      assert.deepEqual(await readdir(staging), [])
+      if (committed) {
+        assert.deepEqual(recovered.albums, [])
+        for (const file of files)
+          await assert.rejects(lstat(path.join(root, file)), { code: 'ENOENT' })
+      } else {
+        assert.equal(recovered.albums[0].tracks.length, 2)
+        for (const file of files)
+          assert.deepEqual(await readFile(path.join(root, file)), tone())
       }
     }
   } finally {

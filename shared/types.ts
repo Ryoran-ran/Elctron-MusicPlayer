@@ -167,6 +167,11 @@ export interface LibraryApi {
     csv: string,
     revision: string,
   ): Promise<LibrarySnapshot>
+  deleteAlbum(
+    albumId: number,
+    trackIds: number[],
+    libraryToken: string,
+  ): Promise<LibrarySnapshot>
   deleteTrack(trackId: number): Promise<LibrarySnapshot>
   purgeTrack(trackId: number, libraryToken: string): Promise<LibrarySnapshot>
   purgeDeletedTracks(

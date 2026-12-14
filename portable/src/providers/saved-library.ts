@@ -1,9 +1,11 @@
 import type { RemoteLibrary } from '../../../shared/remote'
 import {
+  linkSavedDeviceAlbum,
   updateSavedAlbumArtwork,
   updateSavedMetadata,
   type SavedTrack,
 } from '../storage/library'
+import { portableAlbumTrackIdentity } from '../storage/album-edits'
 import type { LocalClient } from './local-client'
 import type { RemoteProvider } from './remote'
 
@@ -53,6 +55,61 @@ export class SavedLibrarySync {
       )
       .catch(() => {})
     void this.sync(library, records, host, controller.signal)
+    void this.linkTransferredAlbums(library, saved, host, controller.signal)
+  }
+  private async linkTransferredAlbums(
+    library: RemoteLibrary,
+    saved: RemoteLibrary,
+    host: string,
+    signal: AbortSignal,
+  ) {
+    let changed = false
+    for (const album of saved.albums) {
+      if (signal.aborted) break
+      const key = this.local.albumKey(album.id)
+      const edit = key && this.local.albumEdit(key)
+      if (
+        !key ||
+        !edit ||
+        !edit.transferId ||
+        edit.pcAlbumId ||
+        (edit.managedByPC && edit.managedByPC !== host)
+      )
+        continue
+      const tracks = album.tracks.flatMap(({ id }) => {
+        const record = this.local.savedTrack(id)
+        return record && !record.metadata && !record.deletedAt ? [record] : []
+      })
+      if (!tracks.length) continue
+      try {
+        const link = await this.remote.findAlbumLink(
+          {
+            transferId: edit.transferId,
+            title: album.title,
+            allowContentMatch: edit.managedByPC === host,
+            tracks: await Promise.all(tracks.map(portableAlbumTrackIdentity)),
+          },
+          signal,
+        )
+        const parent =
+          link && library.albums.find(({ id }) => id === link.albumId)
+        if (link && parent && link.total === parent.tracks.length)
+          changed =
+            (await linkSavedDeviceAlbum(
+              key,
+              edit.transferId,
+              host,
+              tracks,
+              link,
+              parent,
+              signal,
+            )) || changed
+      } catch {
+        // Older PCs and interrupted connections keep the existing saved tracks.
+        if (signal.aborted) break
+      }
+    }
+    if (changed && !this.disposed) await this.local.reconnect().catch(() => {})
   }
   private async sync(
     library: RemoteLibrary,

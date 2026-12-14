@@ -2509,7 +2509,15 @@ test('Portable groups album exports and transfers a device album to the PC witho
   }
 })
 
-test('Portable sends an album directly to the paired PC after the PC approves receipt', async () => {
+test('Portable unifies a newly transferred album with the paired PC after approval', async () => {
+  await verifyAlbumHandoff(false)
+})
+
+test('Portable unifies an album transferred before album linking was available', async () => {
+  await verifyAlbumHandoff(true)
+})
+
+async function verifyAlbumHandoff(previouslyTransferred: boolean) {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-send-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -2543,7 +2551,26 @@ test('Portable sends an album directly to the paired PC after the PC approves re
       buffer: song,
     })
     await closeMenu(page)
-    const album = '端末から取り込み'
+    if (!previouslyTransferred) {
+      await deviceLists(page, 'プレイリスト')
+      await page
+        .getByRole('button', { name: 'プレイリストを作成', exact: true })
+        .click()
+      const editor = page.getByRole('dialog', {
+        name: '端末のプレイリストを作成',
+        exact: true,
+      })
+      await editor
+        .getByLabel('プレイリスト名', { exact: true })
+        .fill('転送前のリスト')
+      await addEditorSong(editor, 'Direct')
+      await editor
+        .getByRole('button', { name: '保存する', exact: true })
+        .click()
+      await expect(editor).toBeHidden()
+      await page.getByRole('button', { name: 'アルバム', exact: true }).click()
+    }
+    let album = '端末から取り込み'
     await page
       .getByRole('button', { name: `${album} 1曲`, exact: true })
       .click()
@@ -2624,6 +2651,9 @@ test('Portable sends an album directly to the paired PC after the PC approves re
         )
       if (request.method() === 'POST' && chunk) chunks.push(Number(chunk[1]))
     })
+    const albumLinkPath = '**/api/portable/album-link'
+    if (previouslyTransferred)
+      await page.route(albumLinkPath, (route) => route.abort())
     await send()
     await expect(
       page.getByText(`「${album}」の管理をPCに引き継ぎました。`, {
@@ -2647,6 +2677,47 @@ test('Portable sends an album directly to the paired PC after the PC approves re
       ),
     ).toEqual(song)
     expect(await counts(page)).toEqual({ tracks: 1, media: 1 })
+
+    const back = page.getByRole('button', { name: 'アルバム一覧', exact: true })
+    const card = () =>
+      page.getByRole('button', { name: `${album} 1曲`, exact: true })
+    await back.click()
+    if (previouslyTransferred) {
+      await expect(card()).toHaveCount(2)
+      await card().filter({ hasText: 'PCのアルバム' }).click()
+      await page.evaluate(() => {
+        window.confirm = () => true
+      })
+      await downloadAlbum(page, album)
+      await expect.poll(() => counts(page)).toEqual({ tracks: 2, media: 1 })
+      await back.click()
+      await page.unroute(albumLinkPath)
+      await page.reload()
+      await expect(networkStatus(page)).toContainText('PC接続中')
+    }
+    await expect(card()).toHaveCount(1)
+    await expect(
+      page.getByText('1曲中1曲保存済み', { exact: true }),
+    ).toBeVisible()
+    const savedRecords = previouslyTransferred ? 2 : 1
+    expect(await counts(page)).toEqual({ tracks: savedRecords, media: 1 })
+    await card().click()
+
+    album = 'PCで名前を変えたアルバム'
+    await pc.evaluate(
+      async ({ albumId, title }) => {
+        await window.libraryApi.updateAlbum(albumId, {
+          title,
+          artist: '',
+          memo: '',
+          tags: [],
+        })
+      },
+      { albumId: library.albums[0].id, title: album },
+    )
+    await expect(
+      page.getByRole('heading', { name: album, exact: true }),
+    ).toBeVisible()
     const assertReadOnly = async () => {
       const albumActions = await albumMenu(page, album)
       await expect(
@@ -2677,6 +2748,20 @@ test('Portable sends an album directly to the paired PC after the PC approves re
     })
     await page.reload()
     await assertReadOnly()
+    const storageScreen = await storage(page)
+    await storageScreen
+      .getByRole('button', { name: new RegExp(`^${album} 1曲`) })
+      .click()
+    await expect(
+      storageScreen.getByRole('button', {
+        name: 'Directを端末から削除',
+        exact: true,
+      }),
+    ).toHaveCount(1)
+    await storageScreen
+      .getByRole('button', { name: '保存アルバム一覧に戻る', exact: true })
+      .click()
+    await closeMenu(page)
     const backup = path.join(root, 'managed-album.zip')
     await app.evaluate(({ session }, file) => {
       session
@@ -2700,14 +2785,22 @@ test('Portable sends an album directly to the paired PC after the PC approves re
       buffer: silence(),
     })
     await closeMenu(page)
-    expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
+    expect(await counts(page)).toEqual({ tracks: savedRecords + 1, media: 2 })
     await expect(trackTitle(page, 'New')).toHaveCount(0)
+    if (!previouslyTransferred) {
+      await deviceLists(page, 'プレイリスト')
+      await page
+        .getByRole('button', { name: '転送前のリスト', exact: false })
+        .first()
+        .click()
+      await expect(trackTitle(page, 'Direct')).toBeEnabled()
+    }
   } finally {
     await app.close()
     await stopServer(host)
     await rm(root, { recursive: true, force: true })
   }
-})
+}
 
 test('Portable imports folders and manages directly imported albums offline', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-edit-album-'))

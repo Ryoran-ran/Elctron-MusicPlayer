@@ -22,7 +22,10 @@ import {
 import { pairs, savePair, storeAudio, type SavedPair } from '../storage/library'
 import {
   PORTABLE_ALBUM_CHUNK_BYTES,
+  PORTABLE_ALBUM_LINK_PATH,
   PORTABLE_ALBUM_TRANSFER_PATH,
+  portableAlbumLinkSchema,
+  type PortableAlbumLinkRequest,
   type PortableAlbumReceipt,
 } from '../../../shared/portable-album-transfer'
 
@@ -462,6 +465,14 @@ export class RemoteProvider implements MusicClient {
     } finally {
       this.busy = false
     }
+  }
+  async findAlbumLink(request: PortableAlbumLinkRequest, signal: AbortSignal) {
+    const value = await this.json<unknown>(
+      PORTABLE_ALBUM_LINK_PATH,
+      request,
+      signal,
+    )
+    return portableAlbumLinkSchema.nullable().parse(value)
   }
   async sendAlbum(
     zip: Blob,

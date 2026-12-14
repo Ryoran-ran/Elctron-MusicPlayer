@@ -35,6 +35,12 @@ interface CoverSource {
   remoteSource?: string
 }
 
+function linkedAlbumKey(edit?: AlbumEdit) {
+  return edit?.managedByPC && edit.pcAlbumId
+    ? `${edit.managedByPC}:${edit.pcAlbumId}`
+    : undefined
+}
+
 export class LocalClient implements MusicClient {
   readonly target = 'local' as const
   private library: RemoteLibrary = {
@@ -45,7 +51,8 @@ export class LocalClient implements MusicClient {
   }
   private tracks = new Map<number, SavedTrack>()
   private albumKeys = new Map<number, string>()
-  private managedAlbums = new Set<string>()
+  private albumEdits = new Map<string, AlbumEdit>()
+  private albumOrigins = new Map<string, string[]>()
   inboxAlbumKey = DEFAULT_DEVICE_INBOX
   private ids = new Map<string, number>()
   private nextId = 1
@@ -75,7 +82,13 @@ export class LocalClient implements MusicClient {
     return this.albumKeys.get(id)
   }
   albumManagedByPC(key: string) {
-    return this.managedAlbums.has(key)
+    return !!this.albumEdits.get(key)?.managedByPC || this.albumOrigins.has(key)
+  }
+  albumEdit(key: string) {
+    return this.albumEdits.get(key)
+  }
+  originalAlbumKeys(key: string) {
+    return this.albumOrigins.get(key) ?? []
   }
   albumCoverSource(key: string) {
     return this.covers.get(key)?.remoteSource
@@ -207,6 +220,11 @@ export class LocalClient implements MusicClient {
     const albums = new Map<string, RemoteLibrary['albums'][number]>()
     const covers = new Map<string, CoverSource>()
     const tracks = new Map<number, SavedTrack>()
+    const pcRecords = new Map(
+      saved
+        .filter((track) => track.metadata)
+        .map((track) => [savedAlbumKey(track), track]),
+    )
     const coverUrl = (key: string, edit?: AlbumEdit, track?: SavedTrack) => {
       const cover = edit?.cover ?? track?.cover
       if (!cover) return null
@@ -234,22 +252,25 @@ export class LocalClient implements MusicClient {
         id = this.nextId++
         this.ids.set(track.key, id)
       }
-      const key = savedAlbumKey(track)
+      const original = savedAlbumKey(track)
+      const key =
+        (track.deletedAt && linkedAlbumKey(edits.get(original))) || original
       const edit = edits.get(key)
       let album = albums.get(key)
       if (!album) {
+        const first = pcRecords.get(key) ?? track
         album = {
           id: albums.size + 1,
-          title: track.album,
-          artist: track.metadata?.album.artist ?? '',
-          memo: track.metadata?.album.memo,
-          tags: track.metadata?.album.tags ?? [],
+          title: first.album,
+          artist: first.metadata?.album.artist ?? '',
+          memo: first.metadata?.album.memo,
+          tags: first.metadata?.album.tags ?? [],
           ...edit?.details,
           coverAdjustment:
             edit?.adjustment ??
-            track.metadata?.album.coverAdjustment ??
+            first.metadata?.album.coverAdjustment ??
             DEFAULT_COVER_ADJUSTMENT,
-          coverUrl: coverUrl(key, edit, track),
+          coverUrl: coverUrl(key, edit, first),
           tracks: [],
         }
         albums.set(key, album)
@@ -297,9 +318,15 @@ export class LocalClient implements MusicClient {
     this.covers = covers
     this.tracks = tracks
     this.inboxAlbumKey = inbox ?? DEFAULT_DEVICE_INBOX
-    this.managedAlbums = new Set(
-      [...edits].filter(([, edit]) => edit.managedByPC).map(([key]) => key),
-    )
+    this.albumEdits = edits
+    this.albumOrigins = new Map()
+    for (const [original, edit] of edits) {
+      const key = linkedAlbumKey(edit)
+      if (!key) continue
+      const origins = this.albumOrigins.get(key) ?? []
+      origins.push(original)
+      this.albumOrigins.set(key, origins)
+    }
     this.albumKeys = new Map([...albums].map(([key, album]) => [album.id, key]))
     this.library = {
       albums: [...albums.values()],

@@ -40,12 +40,24 @@ export interface ImportTarget {
 
 const pendingTrackPurgeKey = 'pending-track-purge'
 const lastPurgedTrackIdKey = 'last-purged-track-id'
+const lastPurgedAlbumIdKey = 'last-purged-album-id'
 const pendingTrackPurgeSchema = z.object({
   id: z.uuid(),
   filePath: z.string().min(1),
   committed: z.boolean(),
 })
 export type PendingTrackPurge = z.infer<typeof pendingTrackPurgeSchema>
+const pendingAlbumPurgeSchema = z.object({
+  id: z.uuid(),
+  filePaths: z.array(z.string().min(1)).nonempty(),
+  committed: z.boolean(),
+})
+export type PendingAlbumPurge = z.infer<typeof pendingAlbumPurgeSchema>
+const pendingPurgeSchema = z.union([
+  pendingTrackPurgeSchema,
+  pendingAlbumPurgeSchema,
+])
+export type PendingPurge = z.infer<typeof pendingPurgeSchema>
 
 interface AlbumRow {
   id: number
@@ -341,8 +353,11 @@ export class LibraryRepository {
 
   importScan(albums: ScannedAlbum[]): void {
     const insertAlbum = this.db
-      .prepare(`INSERT INTO albums (title, artist, folder_path, cover_path)
-      VALUES (@title, @artist, @folderPath, @coverPath) ON CONFLICT(folder_path) DO NOTHING`)
+      .prepare(`INSERT INTO albums (id, title, artist, folder_path, cover_path)
+      VALUES (MAX(
+        COALESCE((SELECT MAX(id) FROM albums), 0),
+        COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = '${lastPurgedAlbumIdKey}'), 0)
+      ) + 1, @title, @artist, @folderPath, @coverPath) ON CONFLICT(folder_path) DO NOTHING`)
     const getAlbum = this.db.prepare(
       'SELECT id FROM albums WHERE folder_path = ?',
     )
@@ -557,14 +572,14 @@ export class LibraryRepository {
     if (!result.changes) throw new Error('復元する曲が見つかりません。')
   }
 
-  pendingTrackPurge(): PendingTrackPurge | null {
+  pendingPurge(): PendingPurge | null {
     const row = this.db
       .prepare('SELECT value FROM settings WHERE key = ?')
       .get(pendingTrackPurgeKey) as { value: string } | undefined
-    return row ? pendingTrackPurgeSchema.parse(JSON.parse(row.value)) : null
+    return row ? pendingPurgeSchema.parse(JSON.parse(row.value)) : null
   }
 
-  setPendingTrackPurge(pending: PendingTrackPurge | null): void {
+  setPendingPurge(pending: PendingPurge | null): void {
     if (!pending) {
       this.db
         .prepare('DELETE FROM settings WHERE key = ?')
@@ -591,13 +606,59 @@ export class LibraryRepository {
       this.db
         .prepare('DELETE FROM imported_files WHERE file_path = ?')
         .run(filePath)
+      this.retireId(lastPurgedTrackIdKey, id)
+      if (pending) this.setPendingPurge({ ...pending, committed: true })
+    })()
+  }
+
+  private retireId(key: string, id: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = MAX(CAST(settings.value AS INTEGER), CAST(excluded.value AS INTEGER))`,
+      )
+      .run(key, String(id))
+  }
+
+  unsharedAlbumCovers(id: number): string[] {
+    const rows = this.db
+      .prepare(
+        `
+      WITH covers AS (
+        SELECT cover_path AS path FROM albums WHERE id = @id
+        UNION SELECT back_cover_path AS path FROM albums WHERE id = @id
+      )
+      SELECT path FROM covers WHERE path IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM albums WHERE id <> @id AND (cover_path = covers.path OR back_cover_path = covers.path)
+      )`,
+      )
+      .all({ id }) as { path: string }[]
+    return rows.map((row) => row.path)
+  }
+
+  purgeAlbum(id: number, pending: PendingAlbumPurge | null): void {
+    this.db.transaction(() => {
+      const album = this.importTarget(id)
+      if (!album) throw new Error('削除するアルバムが見つかりません。')
+      const { last } = this.db
+        .prepare('SELECT MAX(id) AS last FROM tracks WHERE album_id = ?')
+        .get(id) as { last: number | null }
+      if (last !== null) this.retireId(lastPurgedTrackIdKey, last)
+      this.retireId(lastPurgedAlbumIdKey, id)
       this.db
         .prepare(
-          `INSERT INTO settings (key, value) VALUES (?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = MAX(CAST(settings.value AS INTEGER), CAST(excluded.value AS INTEGER))`,
+          'DELETE FROM imported_files WHERE file_path IN (SELECT file_path FROM tracks WHERE album_id = ?)',
         )
-        .run(lastPurgedTrackIdKey, String(id))
-      if (pending) this.setPendingTrackPurge({ ...pending, committed: true })
+        .run(id)
+      this.db
+        .prepare(
+          `DELETE FROM import_sources WHERE folder_path = ? AND NOT EXISTS (
+        SELECT 1 FROM imported_files WHERE imported_files.source_key = import_sources.source_key
+      )`,
+        )
+        .run(album.folderPath)
+      this.db.prepare('DELETE FROM albums WHERE id = ?').run(id)
+      if (pending) this.setPendingPurge({ ...pending, committed: true })
     })()
   }
 
@@ -623,9 +684,10 @@ export class LibraryRepository {
     const albums = new Map<
       number,
       {
+        id: number
         title: string
         total: number
-        matched: { path: string; hash: string }[]
+        matched: { id: number; path: string; hash: string }[]
         used: Map<string, number>
       }
     >()
@@ -637,13 +699,15 @@ export class LibraryRepository {
         ), track_counts AS (
           SELECT album_id, COUNT(*) AS total FROM tracks WHERE deleted_at IS NULL GROUP BY album_id
         )
-        SELECT a.id, a.title, c.total, t.file_path AS path, f.hash
+        SELECT a.id, a.title, c.total, t.id AS trackId, t.file_path AS path, f.hash
         FROM matching_files f JOIN tracks t ON t.file_path = f.file_path
         JOIN albums a ON t.album_id = a.id JOIN track_counts c ON c.album_id = a.id
-        WHERE t.deleted_at IS NULL AND t.missing = 0`,
+        WHERE t.deleted_at IS NULL AND t.missing = 0
+        ORDER BY t.track_number, t.id`,
       )
       .iterate(...wanted.keys()) as Iterable<{
       id: number
+      trackId: number
       title: string
       path: string
       hash: string
@@ -653,6 +717,7 @@ export class LibraryRepository {
       let album = albums.get(row.id)
       if (!album) {
         album = {
+          id: row.id,
           title: row.title,
           total: row.total,
           matched: [],
@@ -662,7 +727,7 @@ export class LibraryRepository {
       }
       const used = album.used.get(row.hash) ?? 0
       if (used < (wanted.get(row.hash) ?? 0)) {
-        album.matched.push({ path: row.path, hash: row.hash })
+        album.matched.push({ id: row.trackId, path: row.path, hash: row.hash })
         album.used.set(row.hash, used + 1)
       }
     }

@@ -117,6 +117,8 @@ const api: LibraryApi = {
     ipcRenderer.invoke('album:csv-preview', id, csv),
   applyAlbumTrackCsv: (id, csv, revision) =>
     ipcRenderer.invoke('album:csv-apply', id, csv, revision),
+  deleteAlbum: (id, trackIds, token) =>
+    ipcRenderer.invoke('album:delete', id, trackIds, token),
   deleteTrack: (id) => ipcRenderer.invoke('track:delete', id),
   purgeTrack: (id, token) => ipcRenderer.invoke('track:purge', id, token),
   purgeDeletedTracks: (albumId, trackIds, token) =>

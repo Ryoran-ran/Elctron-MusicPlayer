@@ -367,12 +367,13 @@ function App() {
       action: () =>
         void action(async () => {
           const tracks = selected.album.tracks.map((track) =>
-            client.deviceTrack(track.id),
+            client.deviceTrack(track.id, selected.key),
           )
           if (!tracks.every((track) => track !== undefined))
             throw new Error('端末で取り込んだ曲が見つかりません。')
           const { exportPortableAlbum } = await import('./album-transfer')
           await exportPortableAlbum(selected.key, selected.album, tracks)
+          await local.reconnect()
           notify('PC取り込み用ZIPを書き出しました。')
         }),
     }
@@ -382,7 +383,7 @@ function App() {
       disabled: disabled || !selected.album.tracks.length,
       action: () => {
         const tracks = selected.album.tracks.map((track) =>
-          client.deviceTrack(track.id),
+          client.deviceTrack(track.id, selected.key),
         )
         if (!tracks.every((track) => track !== undefined)) {
           reportError('端末で取り込んだ曲が見つかりません。')
@@ -2034,7 +2035,7 @@ function App() {
           </p>
           <p className="editor-description">
             PCで受け取りが完了すると、曲の追加・並べ替えやアルバム情報の編集はPCで行います。
-            この端末には送信時点の音源と情報が残り、オフラインでも再生できます。
+            端末では同じアルバムとして表示され、保存済みの曲はオフラインでも再生できます。
           </p>
           <div className="editor-actions">
             <button type="button" onClick={() => setAlbumToSend(null)}>

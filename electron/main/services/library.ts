@@ -8,7 +8,11 @@ import { openDatabase } from '../database'
 import { LibraryRepository } from '../repositories/library'
 import { safePath, validateDatabaseFiles } from './paths'
 import { scanLibrary } from './scanner'
-import { purgeTrackCopy, recoverTrackPurge } from './track-purge'
+import {
+  purgeAlbumCopies,
+  purgeTrackCopy,
+  recoverMediaPurge,
+} from './track-purge'
 import type {
   LibrarySnapshot,
   PurgeDeletedTracksResult,
@@ -26,6 +30,8 @@ import {
   withPortableAlbum,
 } from './portable-album-transfer'
 import type {
+  PortableAlbumLink,
+  PortableAlbumLinkRequest,
   PortableAlbumOffer,
   PortableAlbumTransfer,
 } from '../../../shared/portable-album-transfer'
@@ -74,7 +80,7 @@ import {
 } from '../../../shared/album-track-csv'
 
 const pendingPurgeWarning =
-  '音源の完全削除処理が保留中です。保存先へのアクセスを確認し、再読み込みしてください。'
+  '完全削除の処理が保留中です。保存先へのアクセスを確認し、再読み込みしてください。'
 
 export class LibraryService {
   private db: Database.Database | null = null
@@ -158,7 +164,7 @@ export class LibraryService {
   }
   createBackup(parent: string): Promise<BackupInfo | null> {
     return this.backupOperation('backup', async (task) => {
-      await recoverTrackPurge(this.root, this.requireRepository())
+      await recoverMediaPurge(this.root, this.requireRepository())
       const saved = await createLibraryBackup(this.root, this.db!, parent, task)
       this.backupLocations.set(saved.id, saved.path)
       return saved
@@ -200,7 +206,7 @@ export class LibraryService {
         throw new Error('復元するバックアップを選び直してください。')
       const root = chosen.root
       const wasOpen = this.db !== null
-      if (this.repository) await recoverTrackPurge(this.root, this.repository)
+      if (this.repository) await recoverMediaPurge(this.root, this.repository)
       const oldToken = this.token
       const oldWarnings = this.warnings
       const prepared = await prepareBackupRestore(
@@ -309,7 +315,7 @@ export class LibraryService {
       const db = openDatabase(path.join(root, 'library.sqlite'))
       const repository = new LibraryRepository(db)
       try {
-        const purgeWarnings = await this.trackPurgeWarnings(root, repository)
+        const purgeWarnings = await this.purgeWarnings(root, repository)
         const paths = new Set(repository.allFilePaths())
         const result = await scanLibrary(root, paths)
         repository.importScan(result.albums)
@@ -329,7 +335,7 @@ export class LibraryService {
 
   private async scan(): Promise<LibrarySnapshot> {
     const repository = this.requireRepository()
-    const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
+    const purgeWarnings = await this.purgeWarnings(this.root, repository)
     const paths = new Set(repository.allFilePaths())
     const result = await scanLibrary(this.root, paths)
     repository.importScan(result.albums)
@@ -509,10 +515,31 @@ export class LibraryService {
     })
   }
 
+  deleteAlbum(
+    id: number,
+    trackIds: number[],
+    token: string,
+  ): Promise<LibrarySnapshot> {
+    return this.exclusive(async () => {
+      if (token !== this.token)
+        throw new Error(
+          'ライブラリが切り替わりました。アルバムを開き直してください。',
+        )
+      const repository = this.requireRepository()
+      await purgeAlbumCopies(
+        this.root,
+        repository,
+        idSchema.parse(id),
+        idSchema.array().parse(trackIds),
+      )
+      return this.snapshotAfterPurge(repository)
+    })
+  }
+
   restoreTrack(id: number): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       const repository = this.requireRepository()
-      await recoverTrackPurge(this.root, repository)
+      await recoverMediaPurge(this.root, repository)
       const track = repository.track(idSchema.parse(id))
       if (!track?.deletedAt) throw new Error('復元する曲が見つかりません。')
       let missing = false
@@ -542,7 +569,7 @@ export class LibraryService {
         )
       const repository = this.requireRepository()
       await purgeTrackCopy(this.root, repository, idSchema.parse(id))
-      return this.snapshotAfterTrackPurge(repository)
+      return this.snapshotAfterPurge(repository)
     })
   }
 
@@ -583,14 +610,14 @@ export class LibraryService {
         failure = `${ids.length}曲中${deleted}曲を削除し、処理を中断しました。${detail}`
       }
       return {
-        library: await this.snapshotAfterTrackPurge(repository),
+        library: await this.snapshotAfterPurge(repository),
         failure,
       }
     })
   }
 
-  private async snapshotAfterTrackPurge(repository: LibraryRepository) {
-    const purgeWarnings = await this.trackPurgeWarnings(this.root, repository)
+  private async snapshotAfterPurge(repository: LibraryRepository) {
+    const purgeWarnings = await this.purgeWarnings(this.root, repository)
     this.warnings = [
       ...purgeWarnings,
       ...this.warnings.filter((warning) => warning !== pendingPurgeWarning),
@@ -598,12 +625,12 @@ export class LibraryService {
     return this.snapshot()
   }
 
-  private async trackPurgeWarnings(
+  private async purgeWarnings(
     root: string,
     repository: LibraryRepository,
   ): Promise<string[]> {
     try {
-      await recoverTrackPurge(root, repository)
+      await recoverMediaPurge(root, repository)
       return []
     } catch {
       return [pendingPurgeWarning]
@@ -714,6 +741,63 @@ export class LibraryService {
 
   get libraryToken() {
     return this.token
+  }
+
+  async findPortableAlbumLink(
+    request: PortableAlbumLinkRequest,
+    signal: AbortSignal,
+  ): Promise<PortableAlbumLink | null> {
+    const repository = this.requireRepository()
+    const identity = sourceKey(`portable-album:${request.transferId}`)
+    const folder = repository.importFolder(identity)
+    if (folder) {
+      const album = repository
+        .list()
+        .find((album) => album.folderPath === folder)
+      if (!album) return null
+      const idsByPath = new Map(
+        [
+          ...album.tracks.filter((track) => !track.missing),
+          ...album.deletedTracks,
+        ].map((track) => [track.filePath, track.id]),
+      )
+      const trackIds = request.tracks.map(({ name, hash }) =>
+        idsByPath.get(repository.importedFile(identity, name, hash) ?? ''),
+      )
+      return trackIds.every((id) => id !== undefined) &&
+        new Set(trackIds).size === trackIds.length
+        ? { albumId: album.id, trackIds, total: album.tracks.length }
+        : null
+    }
+    if (!request.allowContentMatch) return null
+    const title = request.title.normalize('NFKC').toLowerCase()
+    const matches = repository
+      .portableAlbumMatches(request.tracks.map((track) => track.hash))
+      .filter(
+        (album) =>
+          album.title.normalize('NFKC').toLowerCase() === title &&
+          album.total === request.tracks.length &&
+          album.matched.length === album.total,
+      )
+    if (matches.length !== 1) return null
+    const [album] = matches
+    const idsByHash = new Map<string, number[]>()
+    for (const track of album.matched) {
+      signal.throwIfAborted()
+      if (
+        (await hashFile(await safePath(this.root, track.path), signal)) !==
+        track.hash
+      )
+        return null
+      const ids = idsByHash.get(track.hash) ?? []
+      ids.push(track.id)
+      idsByHash.set(track.hash, ids)
+    }
+    return {
+      albumId: album.id,
+      trackIds: request.tracks.map(({ hash }) => idsByHash.get(hash)!.shift()!),
+      total: album.total,
+    }
   }
 
   async receivePortableAlbum(
