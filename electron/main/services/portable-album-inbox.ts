@@ -41,11 +41,12 @@ export interface PortableAlbumInboxOptions {
   libraryToken: () => string
   recoveryPreflight?: (
     offer: PortableAlbumOffer,
-  ) => { stamp: string; complete: boolean } | undefined
+  ) => { stamp: string; complete: boolean; reimportTitle?: string } | undefined
   approve: (
     offer: PortableAlbumOffer,
     sender: string,
     signal: AbortSignal,
+    reimportTitle?: string,
   ) => Promise<boolean>
   import: (
     file: string,
@@ -161,7 +162,12 @@ export class PortableAlbumInbox {
     const { signal } = transfer.controller
     try {
       transfer.timer = setTimeout(() => this.cancel(), 90_000)
-      const approved = await this.options.approve(offer, sender.name, signal)
+      const approved = await this.options.approve(
+        offer,
+        sender.name,
+        signal,
+        recovery?.reimportTitle,
+      )
       if (!approved || signal.aborted)
         throw new PortableAlbumReceiveError(
           409,

@@ -230,6 +230,10 @@ export class PortableClient implements MusicClient {
         if (!previous || previous.savedAt <= record.savedAt)
           this.localIds.set(id, track.id)
         if (metadata) {
+          for (const { albumId } of record.previousPCRefs ?? []) {
+            const alias = `album:${metadata.hostId}:${albumId}`
+            this.albumAliases.set(alias, this.viewKeys.get(destination.id)!)
+          }
           if (metadata.hostId === host && record.coverSource && record.cover)
             this.savedCovers.set(record.coverSource, record.cover)
           albumSources.set(
@@ -686,6 +690,9 @@ export class PortableClient implements MusicClient {
       const track = availableById.get(id)
       if (record?.transferredFrom && track)
         available.set(`track:${record.key}`, track)
+      if (record?.metadata && track)
+        for (const { trackId } of record.previousPCRefs ?? [])
+          available.set(`track:${record.metadata.hostId}:${trackId}`, track)
     }
     this.collectionView = {
       ready: this.collectionsReady,

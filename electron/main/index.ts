@@ -80,7 +80,7 @@ const remote = new RemoteServer({
         throw error
       }
     },
-    approve: async (offer, sender, signal) => {
+    approve: async (offer, sender, signal, reimportTitle) => {
       if (!window || window.isDestroyed() || quitting || signal.aborted)
         return false
       const { response } = await dialog.showMessageBox(window, {
@@ -91,7 +91,7 @@ const remote = new RemoteServer({
         message: offer.recovery
           ? `「${offer.title}」の曲を復旧しますか？`
           : `「${offer.title}」を受け取りますか？`,
-        detail: `送信元 ${sender}\n${offer.trackCount}曲・約${(offer.bytes / 1024 ** 2).toFixed(1)} MiB\n${offer.recovery ? '元の曲IDで復旧します。登録済みの曲はそのまま使います。' : '同じ名前で全曲が一致する場合は取り込み済みとして扱います。'}`,
+        detail: `送信元 ${sender}\n${offer.trackCount}曲・約${(offer.bytes / 1024 ** 2).toFixed(1)} MiB\n${reimportTitle ? `再取り込み済みの曲は「${reimportTitle}」の既存の登録に紐づけ、PCの曲情報を使用します。` : offer.recovery ? '元の曲IDで復旧します。登録済みの曲はそのまま使います。' : '同じ名前で全曲が一致する場合は取り込み済みとして扱います。'}`,
         buttons: [offer.recovery ? '復旧する' : '受け取る', 'キャンセル'],
         defaultId: 1,
         cancelId: 1,
@@ -126,6 +126,7 @@ const remote = new RemoteServer({
       const result = snapshot.importSummary
       if (!result || result.cancelled)
         throw new PortableAlbumReceiveError(409, 'PCで取り込みを中止しました。')
+      remote.libraryChanged()
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
         window.webContents.send('library:portable-album-imported', snapshot)
       return { imported: result.imported, skipped: result.skipped }

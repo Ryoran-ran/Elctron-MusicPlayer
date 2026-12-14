@@ -5,10 +5,12 @@ import type {
   PortableAlbumRecovery,
   PortableAlbumTransfer,
 } from '../../../shared/portable-album-transfer'
-import type {
-  LibraryRepository,
-  PendingPortableRecovery,
+import {
+  portableTitleKey,
+  type LibraryRepository,
+  type PendingPortableRecovery,
 } from '../repositories/library'
+import type { Album, PortableTrackLink } from '../../../shared/types'
 import { exists, hashFile } from './importer'
 import { relativePath, safePath } from './paths'
 import { extractPortableAlbum } from './portable-album-transfer'
@@ -19,8 +21,10 @@ export class PortableRecoveryError extends Error {}
 export function portableRecoveryState(
   repository: LibraryRepository,
   recovery: PortableAlbumRecovery,
+  title: string,
 ) {
-  const album = repository.list().find(({ id }) => id === recovery.albumId)
+  const albums = repository.list()
+  const album = albums.find(({ id }) => id === recovery.albumId)
   if (!album && !repository.portableDeletedAlbum(recovery.albumId))
     throw new PortableRecoveryError(
       'このPCで復旧できるアルバムIDが見つかりません。',
@@ -31,9 +35,13 @@ export function portableRecoveryState(
       track,
     ]),
   )
+  const persistedLinks = new Map(
+    repository.portableTrackLinks().map((link) => [link.fromTrackId, link]),
+  )
   const tracks = recovery.tracks.map(({ id, hash }) => {
     const previous = existing.get(id)
     const deleted = repository.portableDeletedTrack(id)
+    const link = persistedLinks.get(id)
     if (
       !previous &&
       (deleted?.albumId !== recovery.albumId || deleted.hash !== hash)
@@ -41,9 +49,21 @@ export function portableRecoveryState(
       throw new PortableRecoveryError(
         'このPCで復旧できる曲IDと保存済み音源が一致しません。',
       )
+    if (
+      link &&
+      (link.hash !== hash ||
+        !albums
+          .find(({ id }) => id === link.albumId)
+          ?.tracks.some(({ id }) => id === link.trackId))
+    )
+      throw new PortableRecoveryError(
+        '曲の紐づけが変わりました。Portable版をPCに再接続してからお試しください。',
+      )
     return {
       previous,
+      linked: !!link,
       stamp: [
+        link,
         deleted?.revision,
         previous?.filePath,
         previous?.deletedAt,
@@ -51,15 +71,124 @@ export function portableRecoveryState(
       ],
     }
   })
+  const unlinked = recovery.tracks.filter(
+    (_, index) => !tracks[index].previous && !tracks[index].linked,
+  )
+  const reimport = unlinked.length
+    ? findReimport(repository, recovery.albumId, title, album, unlinked)
+    : undefined
   return {
     album,
     tracks,
-    complete: tracks.every(({ previous }) => previous && !previous.deletedAt),
+    reimport,
+    complete: tracks.every(
+      ({ previous, linked }) => linked || (previous && !previous.deletedAt),
+    ),
     stamp: JSON.stringify([
       album?.folderPath,
       tracks.map(({ stamp }) => stamp),
+      reimport,
     ]),
   }
+}
+
+function findReimport(
+  repository: LibraryRepository,
+  albumId: number,
+  title: string,
+  album: Album | undefined,
+  requested: PortableAlbumRecovery['tracks'],
+) {
+  const originals = repository.portableDeletedTracks(albumId)
+  const hashes = (album ? requested : originals).flatMap(({ hash }) =>
+    hash ? [hash] : [],
+  )
+  const candidates = repository.portableAlbumMatches(hashes, true)
+  if (!album) {
+    const lastAlbumId = Math.max(
+      0,
+      ...originals.map((track) => track.lastAlbumId ?? 0),
+    )
+    const sameTitle = candidates.filter(
+      (candidate) =>
+        candidate.id > lastAlbumId &&
+        portableTitleKey(candidate.title) === portableTitleKey(title),
+    )
+    if (!sameTitle.length) return
+    const matches = sameTitle.filter(({ total, matched }) =>
+      originalHashesMatch(originals, total, matched),
+    )
+    if (matches.length !== 1 || sameTitle.length !== 1)
+      throw new PortableRecoveryError(
+        '同じ名前と音源のアルバムがすでにあります。重複を避けるため、PCの登録を確認してください。',
+      )
+    return {
+      title: matches[0].title,
+      links: originals.map(({ id, hash }) => {
+        const target = matches[0].matched.find((track) => track.hash === hash)!
+        return {
+          fromAlbumId: albumId,
+          fromTrackId: id,
+          albumId: matches[0].id,
+          trackId: target.id,
+          hash: target.hash,
+          path: target.path,
+        }
+      }),
+    }
+  }
+  const candidate = candidates.find(({ id }) => id === albumId)
+  if (!candidate) return
+  const links = requested.flatMap(({ id, hash }) => {
+    const original = originals.find((track) => track.id === id)
+    const sameAudio = candidate.matched.filter(
+      (track) => track.hash === hash && track.id > (original?.lastTrackId ?? 0),
+    )
+    if (!sameAudio.length) return []
+    const matches = sameAudio.filter((file) =>
+      album.tracks.some(
+        (track) =>
+          track.id === file.id &&
+          portableTitleKey(track.title) === original?.titleKey,
+      ),
+    )
+    if (matches.length !== 1)
+      throw new PortableRecoveryError(
+        'アルバム内に同じ音源があります。紐づける曲をPCで確認してください。',
+      )
+    const target = matches[0]
+    return [
+      {
+        fromAlbumId: albumId,
+        fromTrackId: id,
+        albumId,
+        trackId: target.id,
+        hash,
+        path: target.path,
+      },
+    ]
+  })
+  if (new Set(links.map(({ trackId }) => trackId)).size !== links.length)
+    throw new PortableRecoveryError(
+      '同じ音源の曲を区別できません。紐づける曲をPCで確認してください。',
+    )
+  return links.length ? { title: album.title, links } : undefined
+}
+
+function originalHashesMatch(
+  originals: ReturnType<LibraryRepository['portableDeletedTracks']>,
+  total: number,
+  matched: readonly { hash: string }[],
+) {
+  const hashes = new Set(originals.map(({ hash }) => hash))
+  return (
+    total === originals.length &&
+    matched.length === total &&
+    hashes.size === total &&
+    !hashes.has(null) &&
+    new Set(matched.map(({ hash }) => hash)).size === total &&
+    matched.every(({ hash }) => hashes.has(hash))
+  )
 }
 
 function recoveryWork(id: string) {
@@ -99,7 +228,11 @@ export async function restorePortableAlbum(
   signal: AbortSignal,
 ) {
   await recoverInterruptedPortableRecovery(root, repository)
-  const state = portableRecoveryState(repository, recovery)
+  const state = portableRecoveryState(
+    repository,
+    recovery,
+    manifest.album.title,
+  )
   if (state.stamp !== stamp)
     throw new PortableRecoveryError(
       'PCで曲の状態が変わりました。確認してから送り直してください。',
@@ -114,6 +247,17 @@ export async function restorePortableAlbum(
   let committed = false
   try {
     await extractPortableAlbum(file, manifest, staging, signal)
+    const links: PortableTrackLink[] = []
+    for (const { path: filePath, ...link } of state.reimport?.links ?? []) {
+      if (
+        (await hashFile(await safePath(root, filePath), signal)) !== link.hash
+      )
+        throw new PortableRecoveryError(
+          'PCに取り込み済みの音源が変わりました。確認してから送り直してください。',
+        )
+      links.push(link)
+    }
+    const linking = new Set(links.map(({ fromTrackId }) => fromTrackId))
     const { albums } = await scanLibrary(staging, undefined, {
       signal,
       onMetadata: () => {},
@@ -133,7 +277,12 @@ export async function restorePortableAlbum(
     for (const [index, identity] of recovery.tracks.entries()) {
       signal.throwIfAborted()
       const previous = state.tracks[index].previous
-      if (previous && !previous.deletedAt) continue
+      if (
+        state.tracks[index].linked ||
+        linking.has(identity.id) ||
+        (previous && !previous.deletedAt)
+      )
+        continue
       const item = manifest.tracks[index]
       let filePath: string | undefined
       if (previous && (await exists(path.join(root, previous.filePath)))) {
@@ -166,7 +315,11 @@ export async function restorePortableAlbum(
         duration: durations.get(item.name) ?? null,
       })
     }
-    if (!tracks.length) return { imported: 0, skipped: recovery.tracks.length }
+    if (!tracks.length) {
+      signal.throwIfAborted()
+      repository.linkPortableReimport(links)
+      return { imported: 0, skipped: recovery.tracks.length }
+    }
     const cover = !state.album ? manifest.cover : null
     const coverPath = cover && path.posix.join(folderPath, cover.name)
     if (cover && coverPath)
@@ -203,6 +356,7 @@ export async function restorePortableAlbum(
       },
       tracks,
       pending,
+      links,
     )
     committed = true
     return {

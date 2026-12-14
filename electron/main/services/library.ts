@@ -810,11 +810,12 @@ export class LibraryService {
 
   portableRecoveryPreflight(offer: PortableAlbumOffer) {
     if (!offer.recovery) return
-    const { stamp, complete } = portableRecoveryState(
+    const { stamp, complete, reimport } = portableRecoveryState(
       this.requireRepository(),
       offer.recovery,
+      offer.title,
     )
-    return { stamp, complete }
+    return { stamp, complete, reimportTitle: reimport?.title }
   }
 
   async receivePortableAlbum(
@@ -1148,7 +1149,9 @@ export class LibraryService {
   }
 
   snapshot(): LibrarySnapshot {
-    const albums = this.requireRepository().list()
+    const repository = this.requireRepository()
+    const albums = repository.list()
+    const links = repository.portableTrackLinks()
     const missing = albums
       .flatMap((a) => a.tracks)
       .filter((t) => t.missing).length
@@ -1159,6 +1162,7 @@ export class LibraryService {
       queue: this.requireRepository().queue(),
       playlists: this.requireRepository().playlists(),
       groups: this.requireRepository().groups(),
+      ...(links.length ? { portableTrackLinks: links } : {}),
       warnings: [
         ...this.warnings,
         ...(missing

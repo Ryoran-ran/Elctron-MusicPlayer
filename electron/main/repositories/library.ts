@@ -5,6 +5,7 @@ import type {
   AlbumDetails,
   Track,
   TrackDetails,
+  PortableTrackLink,
 } from '../../../shared/types'
 import type { ScannedAlbum } from '../services/scanner'
 import { tagKey } from '../../../shared/tags'
@@ -17,7 +18,7 @@ import type {
   PlaylistQueueMode,
 } from '../../../shared/playlists'
 import { normalizePlaylistName } from '../../../shared/playlists'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { AlbumGroup, AlbumGroupDetails } from '../../../shared/groups'
 import { normalizeGroupName } from '../../../shared/groups'
 
@@ -43,6 +44,20 @@ const lastPurgedTrackIdKey = 'last-purged-track-id'
 const lastPurgedAlbumIdKey = 'last-purged-album-id'
 const portableDeletedTrackKey = (id: number) => `portable-deleted-track:${id}`
 const portableDeletedAlbumKey = (id: number) => `portable-deleted-album:${id}`
+const portableLinkKey = (id: number) => `portable-track-link:${id}`
+const portableLinkSchema = z.object({
+  fromAlbumId: z.number().int().positive(),
+  fromTrackId: z.number().int().positive(),
+  albumId: z.number().int().positive(),
+  trackId: z.number().int().positive(),
+  hash: z.string().regex(/^[a-f0-9]{64}$/),
+})
+const importIdentity = (key: string, name: string) =>
+  createHash('sha256').update(`${key}\0${name}`).digest('hex')
+export const portableTitleKey = (title: string) =>
+  createHash('sha256')
+    .update(title.normalize('NFKC').trim().toLowerCase())
+    .digest('hex')
 const portableRecoveryKey = 'pending-portable-recovery'
 const deletedTrackSchema = z.object({
   albumId: z.number().int().positive(),
@@ -51,6 +66,10 @@ const deletedTrackSchema = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .nullable(),
   revision: z.uuid(),
+  sources: z.array(z.string()).optional(),
+  titleKey: z.string().optional(),
+  lastTrackId: z.number().int().nonnegative().optional(),
+  lastAlbumId: z.number().int().nonnegative().optional(),
 })
 const pendingPortableRecoverySchema = z.object({
   id: z.uuid(),
@@ -656,9 +675,33 @@ export class LibraryRepository {
 
   private recordPortableDeletion(id: number, hash: string | null) {
     const track = this.db
-      .prepare('SELECT album_id AS albumId FROM tracks WHERE id = ?')
-      .get(id) as { albumId: number } | undefined
-    if (track)
+      .prepare(
+        'SELECT album_id AS albumId, file_path AS filePath, title FROM tracks WHERE id = ?',
+      )
+      .get(id) as
+      { albumId: number; filePath: string; title: string } | undefined
+    if (track) {
+      const sources = hash
+        ? (
+            this.db
+              .prepare(
+                'SELECT source_key AS key, source_name AS name FROM imported_files WHERE file_path = ? AND content_hash = ?',
+              )
+              .all(track.filePath, hash) as { key: string; name: string }[]
+          ).map(({ key, name }) => importIdentity(key, name))
+        : []
+      const lastIds = hash
+        ? (this.db
+            .prepare(
+              `SELECT
+            MAX(COALESCE((SELECT MAX(id) FROM tracks), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?), 0)) AS lastTrackId,
+            MAX(COALESCE((SELECT MAX(id) FROM albums), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?), 0)) AS lastAlbumId`,
+            )
+            .get(lastPurgedTrackIdKey, lastPurgedAlbumIdKey) as {
+            lastTrackId: number
+            lastAlbumId: number
+          })
+        : undefined
       this.db
         .prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
         .run(
@@ -667,8 +710,12 @@ export class LibraryRepository {
             albumId: track.albumId,
             hash,
             revision: randomUUID(),
+            titleKey: portableTitleKey(track.title),
+            ...lastIds,
+            ...(sources.length ? { sources } : {}),
           }),
         )
+    }
   }
 
   portableDeletedTrack(id: number) {
@@ -682,6 +729,60 @@ export class LibraryRepository {
     return !!this.db
       .prepare('SELECT 1 FROM settings WHERE key = ?')
       .get(portableDeletedAlbumKey(id))
+  }
+
+  portableDeletedTracks(albumId?: number) {
+    const rows = this.db
+      .prepare(
+        `SELECT substr(key, ${'portable-deleted-track:'.length + 1}) AS id, value FROM settings WHERE key GLOB 'portable-deleted-track:*'`,
+      )
+      .all() as { id: string; value: string }[]
+    return rows
+      .map(({ id, value }) => ({
+        id: Number(id),
+        ...deletedTrackSchema.parse(JSON.parse(value)),
+      }))
+      .filter((track) => albumId === undefined || track.albumId === albumId)
+  }
+
+  portableTrackLinks(): PortableTrackLink[] {
+    const rows = this.db
+      .prepare(
+        "SELECT value FROM settings WHERE key GLOB 'portable-track-link:*'",
+      )
+      .all() as { value: string }[]
+    return rows.map(({ value }) => portableLinkSchema.parse(JSON.parse(value)))
+  }
+
+  linkPortableReimport(links: readonly PortableTrackLink[]) {
+    if (!links.length) return
+    this.db.transaction(() => {
+      const put = this.db.prepare(
+        'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+      )
+      const linked = this.portableTrackLinks()
+      for (const link of links) {
+        if (
+          this.portableDeletedTrack(link.fromTrackId)?.albumId !==
+          link.fromAlbumId
+        )
+          throw new Error('紐づける元の曲が見つかりません。')
+        put.run(portableLinkKey(link.fromTrackId), JSON.stringify(link))
+        for (const previous of linked.filter(
+          ({ albumId, trackId }) =>
+            albumId === link.fromAlbumId && trackId === link.fromTrackId,
+        )) {
+          put.run(
+            portableLinkKey(previous.fromTrackId),
+            JSON.stringify({
+              ...previous,
+              albumId: link.albumId,
+              trackId: link.trackId,
+            }),
+          )
+        }
+      }
+    })()
   }
 
   pendingPortableRecovery(): PendingPortableRecovery | null {
@@ -720,6 +821,7 @@ export class LibraryRepository {
       duration: number | null
     }[],
     pending: PendingPortableRecovery,
+    links: readonly PortableTrackLink[] = [],
   ) {
     this.db.transaction(() => {
       const clear = this.db.prepare('DELETE FROM settings WHERE key = ?')
@@ -767,6 +869,7 @@ export class LibraryRepository {
         }
         clear.run(portableDeletedTrackKey(id))
       }
+      this.linkPortableReimport(links)
       this.setPendingPortableRecovery({ ...pending, committed: true })
     })()
   }
@@ -855,7 +958,7 @@ export class LibraryRepository {
     return row?.file_path ?? null
   }
 
-  portableAlbumMatches(hashes: readonly string[]) {
+  portableAlbumMatches(hashes: readonly string[], allMatches = false) {
     const wanted = new Map<string, number>()
     for (const hash of hashes) wanted.set(hash, (wanted.get(hash) ?? 0) + 1)
     const albums = new Map<
@@ -903,12 +1006,98 @@ export class LibraryRepository {
         albums.set(row.id, album)
       }
       const used = album.used.get(row.hash) ?? 0
-      if (used < (wanted.get(row.hash) ?? 0)) {
+      if (allMatches || used < (wanted.get(row.hash) ?? 0)) {
         album.matched.push({ id: row.trackId, path: row.path, hash: row.hash })
         album.used.set(row.hash, used + 1)
       }
     }
     return [...albums.values()].filter((album) => album.matched.length > 0)
+  }
+
+  private reclaimImportedIds(albums: ScannedAlbum[], files: ImportedFile[]) {
+    const linked = new Set(
+      this.portableTrackLinks().map(({ fromTrackId }) => fromTrackId),
+    )
+    const bySource = new Map<string, { id: number; albumId: number }[]>()
+    for (const track of this.portableDeletedTracks()) {
+      if (!track.hash || linked.has(track.id)) continue
+      for (const source of track.sources ?? []) {
+        const key = `${source}:${track.hash}`
+        const matches = bySource.get(key) ?? []
+        matches.push(track)
+        bySource.set(key, matches)
+      }
+    }
+    if (!bySource.size) return
+    const existing = new Set(this.allFilePaths())
+    const byPath = new Map<string, { id: number; albumId: number }>()
+    const conflicts = new Set<string>()
+    for (const file of files) {
+      if (existing.has(file.filePath)) continue
+      const matches = bySource.get(
+        `${importIdentity(file.sourceKey, file.sourceName)}:${file.hash}`,
+      )
+      if (!matches) continue
+      const previous = byPath.get(file.filePath)
+      if (matches.length > 1 || (previous && previous.id !== matches[0].id))
+        conflicts.add(file.filePath)
+      else byPath.set(file.filePath, matches[0])
+    }
+    const findAlbum = this.db.prepare(
+      'SELECT id FROM albums WHERE folder_path = ?',
+    )
+    const insertAlbum = this.db.prepare(
+      'INSERT INTO albums (id, title, artist, folder_path, cover_path) VALUES (?, ?, ?, ?, ?)',
+    )
+    const insertTrack = this.db.prepare(
+      'INSERT INTO tracks (id, album_id, title, artist, track_number, file_path, duration) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    const clear = this.db.prepare('DELETE FROM settings WHERE key = ?')
+    for (const album of albums) {
+      if (album.tracks.some(({ filePath }) => conflicts.has(filePath))) continue
+      const matches = album.tracks.flatMap((track) => {
+        const match = byPath.get(track.filePath)
+        return match ? [{ track, match }] : []
+      })
+      const original = matches[0]?.match.albumId
+      if (
+        !original ||
+        matches.some(({ match }) => match.albumId !== original) ||
+        new Set(matches.map(({ match }) => match.id)).size !== matches.length
+      )
+        continue
+      const current = findAlbum.get(album.folderPath) as
+        { id: number } | undefined
+      if (
+        current
+          ? current.id !== original
+          : !this.portableDeletedAlbum(original) || this.importTarget(original)
+      )
+        continue
+      if (matches.some(({ match }) => this.track(match.id))) continue
+      if (!current) {
+        insertAlbum.run(
+          original,
+          album.title,
+          album.artist,
+          album.folderPath,
+          album.coverPath,
+        )
+        clear.run(portableDeletedAlbumKey(original))
+      }
+      for (const { track, match } of matches) {
+        insertTrack.run(
+          match.id,
+          original,
+          track.title,
+          track.artist,
+          track.trackNumber,
+          track.filePath,
+          track.duration,
+        )
+        clear.run(portableDeletedTrackKey(match.id))
+      }
+    }
   }
 
   commitImport(
@@ -923,6 +1112,7 @@ export class LibraryRepository {
     },
   ): void {
     this.db.transaction(() => {
+      this.reclaimImportedIds(albums, files)
       this.importScan(albums)
       if (portable) {
         const album = this.db
