@@ -8,6 +8,7 @@ export interface AlbumEdit {
   cover?: Blob
   coverRevision?: string
   adjustment?: CoverAdjustment
+  transferId?: string
 }
 
 export async function listAlbumEdits() {

@@ -247,6 +247,7 @@ export async function prepareAudioImport(
   target?: ImportTarget,
   task?: ImportTask,
   albumNames?: Map<string, string>,
+  sourceIdentity?: string,
 ): Promise<PreparedImport> {
   task?.check()
   root = await realpath(root)
@@ -334,12 +335,13 @@ export async function prepareAudioImport(
     for (const group of groups.values()) {
       task?.check()
       const key = sourceKey(
-        target
-          ? `${group.folder}\0album:${target.id}`
-          : albumNames &&
-              albumNames.get(group.folder) !== path.basename(group.folder)
-            ? `${group.folder}\0name:${albumNames.get(group.folder)}`
-            : group.folder,
+        sourceIdentity ??
+          (target
+            ? `${group.folder}\0album:${target.id}`
+            : albumNames &&
+                albumNames.get(group.folder) !== path.basename(group.folder)
+              ? `${group.folder}\0name:${albumNames.get(group.folder)}`
+              : group.folder),
       )
       const title =
         target?.title ??
@@ -350,9 +352,10 @@ export async function prepareAudioImport(
           .slice(0, 50)
           .join('')
           .replace(/[\\/:\0]/g, '_') || 'Imported CD'
+      const previousFolder = repository.importFolder(key)
       const folderPath =
         target?.folderPath ??
-        repository.importFolder(key) ??
+        previousFolder ??
         `albums/${safeName} [${key.slice(0, 12)}]`
       // DB paths from a previous version are checked before creating anything.
       relativePath(root, path.resolve(root, folderPath))
@@ -437,7 +440,7 @@ export async function prepareAudioImport(
         imported++
         task?.update({ imported, processedFiles: imported + skipped })
       }
-      if (group.cover && !target) {
+      if (group.cover && !target && !(sourceIdentity && previousFolder)) {
         const relative = path.posix.join(folderPath, group.cover)
         if (
           !(await exists(path.join(root, relative))) &&

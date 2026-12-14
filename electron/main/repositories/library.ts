@@ -617,13 +617,89 @@ export class LibraryRepository {
     return row?.file_path ?? null
   }
 
+  portableAlbumMatches(hashes: readonly string[]) {
+    const wanted = new Map<string, number>()
+    for (const hash of hashes) wanted.set(hash, (wanted.get(hash) ?? 0) + 1)
+    const albums = new Map<
+      number,
+      {
+        title: string
+        total: number
+        matched: { path: string; hash: string }[]
+        used: Map<string, number>
+      }
+    >()
+    const rows = this.db
+      .prepare(
+        `WITH matching_files AS (
+          SELECT file_path, MIN(content_hash) AS hash FROM imported_files
+          WHERE content_hash IN (${[...wanted].map(() => '?').join(', ')}) GROUP BY file_path
+        ), track_counts AS (
+          SELECT album_id, COUNT(*) AS total FROM tracks WHERE deleted_at IS NULL GROUP BY album_id
+        )
+        SELECT a.id, a.title, c.total, t.file_path AS path, f.hash
+        FROM matching_files f JOIN tracks t ON t.file_path = f.file_path
+        JOIN albums a ON t.album_id = a.id JOIN track_counts c ON c.album_id = a.id
+        WHERE t.deleted_at IS NULL AND t.missing = 0`,
+      )
+      .iterate(...wanted.keys()) as Iterable<{
+      id: number
+      title: string
+      path: string
+      hash: string
+      total: number
+    }>
+    for (const row of rows) {
+      let album = albums.get(row.id)
+      if (!album) {
+        album = {
+          title: row.title,
+          total: row.total,
+          matched: [],
+          used: new Map(),
+        }
+        albums.set(row.id, album)
+      }
+      const used = album.used.get(row.hash) ?? 0
+      if (used < (wanted.get(row.hash) ?? 0)) {
+        album.matched.push({ path: row.path, hash: row.hash })
+        album.used.set(row.hash, used + 1)
+      }
+    }
+    return [...albums.values()].filter((album) => album.matched.length > 0)
+  }
+
   commitImport(
     albums: ScannedAlbum[],
     sources: ImportSource[],
     files: ImportedFile[],
+    portable?: {
+      folderPath: string
+      album?: AlbumDetails
+      adjustment?: CoverAdjustment
+      tracks: ReadonlyMap<string, TrackDetails>
+    },
   ): void {
     this.db.transaction(() => {
       this.importScan(albums)
+      if (portable) {
+        const album = this.db
+          .prepare('SELECT id, cover_path FROM albums WHERE folder_path = ?')
+          .get(portable.folderPath) as
+          { id: number; cover_path: string | null } | undefined
+        if (!album) throw new Error('取り込んだアルバムが見つかりません。')
+        if (portable.album) this.updateAlbum(album.id, portable.album)
+        if (portable.adjustment && album.cover_path)
+          this.adjustCover(album.id, portable.adjustment, album.cover_path)
+        const trackId = this.db.prepare(
+          'SELECT id FROM tracks WHERE file_path = ?',
+        )
+        for (const [filePath, details] of portable.tracks) {
+          const track = trackId.get(filePath) as { id: number } | undefined
+          if (!track) throw new Error('取り込んだ曲が見つかりません。')
+          this.updateTrack(track.id, details)
+        }
+      }
       const insertSource = this.db.prepare(
         'INSERT INTO import_sources (source_key, folder_path) VALUES (?, ?) ON CONFLICT(source_key) DO NOTHING',
       )

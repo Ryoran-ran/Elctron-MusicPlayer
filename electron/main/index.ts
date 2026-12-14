@@ -1,4 +1,11 @@
-import { app, BrowserWindow, nativeImage, protocol, session } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeImage,
+  protocol,
+  session,
+} from 'electron'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
@@ -11,6 +18,7 @@ import { RemoteCertificateService } from './services/remote-certificate'
 import { HistoryStore } from './services/history'
 import { PC_ACTOR } from '../../shared/history'
 import { PortablePreview } from './services/portable-preview'
+import { PortableAlbumReceiveError } from './services/portable-album-inbox'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const certificateDirectory = path.resolve(directory, '../../.remote-https')
@@ -58,6 +66,52 @@ const remote = new RemoteServer({
   audioPath: (id, token) => library.mediaPath(token, 'track', id),
   coverPath: (id, expectedPath, token) =>
     library.mediaPath(token, 'cover', id, expectedPath),
+  portableAlbum: {
+    libraryToken: () => library.libraryToken,
+    approve: async (offer, sender, signal) => {
+      if (!window || window.isDestroyed() || quitting || signal.aborted)
+        return false
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'question',
+        title: 'Portable版からアルバムを受け取る',
+        message: `「${offer.title}」を受け取りますか？`,
+        detail: `送信元 ${sender}\n${offer.trackCount}曲・約${(offer.bytes / 1024 ** 2).toFixed(1)} MiB\n同じ名前で全曲が一致する場合は取り込み済みとして扱います。`,
+        buttons: ['受け取る', 'キャンセル'],
+        defaultId: 1,
+        cancelId: 1,
+        signal,
+      })
+      return response === 0
+    },
+    import: async (file, offer, token, signal) => {
+      if (!window || window.isDestroyed() || quitting)
+        throw new PortableAlbumReceiveError(
+          409,
+          'PC版の画面を開いてから送り直してください。',
+        )
+      let snapshot
+      try {
+        snapshot = await library.receivePortableAlbum(
+          file,
+          offer,
+          token,
+          signal,
+        )
+      } catch (error) {
+        console.error('[portable-album:import]', error)
+        throw new PortableAlbumReceiveError(
+          409,
+          'PCでアルバムを取り込めませんでした。空き容量やPC側の操作状況を確認してください。',
+        )
+      }
+      const result = snapshot.importSummary
+      if (!result || result.cancelled)
+        throw new PortableAlbumReceiveError(409, 'PCで取り込みを中止しました。')
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+        window.webContents.send('library:portable-album-imported', snapshot)
+      return { imported: result.imported, skipped: result.skipped }
+    },
+  },
   command: (request) => {
     if (!window || window.isDestroyed() || window.webContents.isDestroyed())
       throw new Error('操作画面が開いていません。')

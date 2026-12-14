@@ -2307,7 +2307,7 @@ test('Portable previews a ZIP as one album and plays its saved songs offline', a
   }
 })
 
-test('Portable keeps primary album actions visible and groups CSV in the same menu', async () => {
+test('Portable groups album exports and transfers a device album to the PC without overwriting edits', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-album-csv-'))
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
@@ -2331,6 +2331,7 @@ test('Portable keeps primary album actions visible and groups CSV in the same me
       'アルバム情報を編集',
       'まとめて編集',
       '曲を追加',
+      'PCへ送る',
       '曲を並べ替え',
       'その他の操作',
     ])
@@ -2339,6 +2340,7 @@ test('Portable keeps primary album actions visible and groups CSV in the same me
     await expect(back).toBeFocused()
     await expect(menu.getByRole('button')).toHaveText([
       '戻る',
+      'PC取り込み用ZIPを書き出す',
       '画像を登録',
       'CSVを書き出す',
       'CSVから一括更新',
@@ -2403,6 +2405,221 @@ test('Portable keeps primary album actions visible and groups CSV in the same me
     await expect(
       trackEditor.getByRole('button', { name: 'ジルバ', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
+    await trackEditor
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
+    const title = '端末から取り込み'
+    await (
+      await otherAlbumMenu(page, title)
+    )
+      .getByRole('button', { name: '画像を登録' })
+      .click()
+    const cover = await sharp({
+      create: { width: 32, height: 48, channels: 3, background: '#6d5bd0' },
+    })
+      .png()
+      .toBuffer()
+    await page.getByLabel('画像ファイルを選択').setInputFiles({
+      name: 'cover.png',
+      mimeType: 'image/png',
+      buffer: cover,
+    })
+    await expect(page.locator('.remote-album-heading img')).toBeVisible()
+
+    const zip = path.join(root, 'album-Portable.zip')
+    await expect
+      .poll(() =>
+        page.evaluate(() => navigator.serviceWorker.controller?.state),
+      )
+      .toBe('activated')
+    await app.evaluate(({ session }, file) => {
+      const browser = session.fromPartition('persist:portable-proof')
+      browser.enableNetworkEmulation({ offline: true })
+      browser.once('will-download', (_event, item) => item.setSavePath(file))
+    }, zip)
+    await (
+      await otherAlbumMenu(page, title)
+    )
+      .getByRole('button', { name: 'PC取り込み用ZIPを書き出す' })
+      .click()
+    await expect
+      .poll(
+        async () => (await readFile(zip).catch(() => Buffer.alloc(0))).length,
+      )
+      .toBeGreaterThan(900_000)
+    const pc = await app.firstWindow()
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [file],
+      })
+    }, zip)
+    const pcPicker = pc.getByRole('button', { name: '音源を追加', exact: true })
+    const confirmation = pc.getByRole('dialog', {
+      name: '音源を取り込む',
+      exact: true,
+    })
+    const confirmImport = () =>
+      confirmation
+        .getByRole('button', { name: '取り込む', exact: true })
+        .click()
+    const pcLibrary = () =>
+      pc.evaluate(async () => (await window.libraryApi.initialize()).library!)
+    await pcPicker.click()
+    await expect(confirmation.getByLabel('アルバム名')).toHaveValue(title)
+    await confirmImport()
+    await expect.poll(async () => (await pcLibrary()).albums.length).toBe(1)
+    const saved = (await pcLibrary()).albums[0]
+    expect(saved.tracks.map(({ title }) => title)).toEqual(['Second', '練習曲'])
+    expect(saved.tracks[1]).toMatchObject({
+      bpm: 132,
+      tags: expect.arrayContaining(['ジルバ', 'デモ']),
+    })
+    expect(saved.coverPath).toBeTruthy()
+    await pc.evaluate(async (id) => {
+      const album = (await window.libraryApi.initialize()).library!.albums[0]
+      const track = album.tracks.find((track) => track.id === id)!
+      await window.libraryApi.updateTrack(id, {
+        title: 'PCで編集した曲',
+        artist: track.artist,
+        memo: track.memo,
+        trackNumber: track.trackNumber,
+        tags: track.tags,
+        bpm: track.bpm,
+      })
+    }, saved.tracks[1].id)
+    await pcPicker.click()
+    await expect(confirmation.getByText(`${title}（2曲が一致）`)).toBeVisible()
+    await confirmImport()
+    await expect(
+      pc.getByText(
+        '0曲をアプリに保存しました。2曲は取り込み済みのためスキップしました。',
+      ),
+    ).toBeVisible()
+    expect(
+      (await pcLibrary()).albums.map((album) =>
+        album.tracks.map((track) => track.title),
+      ),
+    ).toEqual([['Second', 'PCで編集した曲']])
+    expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Portable sends an album directly to the paired PC after the PC approves receipt', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-send-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const pc = await app.firstWindow()
+    await expect(
+      pc.getByRole('button', { name: '端末接続', exact: true }),
+    ).toBeEnabled()
+    const status = await pc.evaluate(async () => {
+      await window.libraryApi.startRemote()
+      return window.libraryApi.setPortableRemoteEnabled(true)
+    })
+    const link = pcInvitation(status.portableConnections[0].url)
+    link.hostname = '127.0.0.1'
+    const page = await portable(app)
+    await connectionPage(page)
+    await page.getByLabel('初回登録用URL・接続用URL').fill(link.href)
+    await page.getByLabel('端末名', { exact: true }).fill('転送テスト端末')
+    await page
+      .getByRole('button', { name: 'PCへ接続・登録', exact: true })
+      .click()
+    await expect(networkStatus(page)).toContainText('PC接続中')
+    await closeMenu(page)
+
+    const song = Buffer.concat([silence(), Buffer.alloc(4 * 1024 ** 2)])
+    song.writeUInt32LE(song.length - 8, 4)
+    song.writeUInt32LE(song.length - 44, 40)
+    await importAudioFiles(page, {
+      name: 'Direct.wav',
+      mimeType: 'audio/wav',
+      buffer: song,
+    })
+    await closeMenu(page)
+    const album = '端末から取り込み'
+    await page
+      .getByRole('button', { name: `${album} 1曲`, exact: true })
+      .click()
+    const choose = (accept: boolean) =>
+      app.evaluate(({ dialog }, accept) => {
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+          const options = args.at(-1) as { message: string; detail: string }
+          Reflect.set(globalThis, 'portableAlbumApproval', options)
+          return { response: accept ? 0 : 1, checkboxChecked: false }
+        }) as typeof dialog.showMessageBox
+      }, accept)
+    const send = async () =>
+      (await albumMenu(page, album))
+        .getByRole('button', { name: 'PCへ送る', exact: true })
+        .click()
+    await choose(false)
+    await send()
+    await expect(
+      page.getByText('PCでの受け取りが中止されました。', { exact: true }),
+    ).toBeVisible()
+    await expect(pc.locator('.album-card')).toHaveCount(0)
+
+    await choose(true)
+    await page.route(
+      '**/api/portable/album-transfer/*/chunk/4194304',
+      (route) => route.abort('failed'),
+      { times: 1 },
+    )
+    const cleared = page.waitForResponse(
+      (response) =>
+        /\/api\/portable\/album-transfer\/[^/]+\/cancel$/.test(
+          response.url(),
+        ) && response.ok(),
+    )
+    await send()
+    await cleared
+    await expect(pc.locator('.album-card')).toHaveCount(0)
+
+    const chunks: number[] = []
+    page.on('request', (request) => {
+      const chunk =
+        /\/api\/portable\/album-transfer\/[^/]+\/chunk\/(\d+)$/.exec(
+          request.url(),
+        )
+      if (request.method() === 'POST' && chunk) chunks.push(Number(chunk[1]))
+    })
+    await send()
+    await expect(
+      page.getByText('PCに1曲を取り込みました。0曲は取り込み済みです。', {
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    expect(chunks).toEqual([0, 4 * 1024 ** 2])
+    expect(
+      await app.evaluate(
+        () => Reflect.get(globalThis, 'portableAlbumApproval').detail,
+      ),
+    ).toContain('転送テスト端末')
+    const library = await pc.evaluate(
+      async () => (await window.libraryApi.initialize()).library!,
+    )
+    expect(library.albums[0].tracks[0].title).toBe('Direct')
+    expect(
+      await readFile(
+        path.join(library.root, library.albums[0].tracks[0].filePath),
+      ),
+    ).toEqual(song)
+    await send()
+    await expect(
+      page.getByText('PCに0曲を取り込みました。1曲は取り込み済みです。', {
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(pc.locator('.album-card')).toHaveCount(1)
+    expect(await counts(page)).toEqual({ tracks: 1, media: 1 })
   } finally {
     await app.close()
     await stopServer(host)

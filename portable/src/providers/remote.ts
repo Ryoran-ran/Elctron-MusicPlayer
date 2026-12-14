@@ -20,6 +20,11 @@ import {
   type MusicSnapshot,
 } from '../../../src/remote/client'
 import { pairs, savePair, storeAudio, type SavedPair } from '../storage/library'
+import {
+  PORTABLE_ALBUM_CHUNK_BYTES,
+  PORTABLE_ALBUM_TRANSFER_PATH,
+  type PortableAlbumReceipt,
+} from '../../../shared/portable-album-transfer'
 
 export interface RemoteSnapshot extends MusicSnapshot {
   connected: boolean
@@ -128,13 +133,14 @@ export class RemoteProvider implements MusicClient {
     path: string,
     data?: unknown,
     signal?: AbortSignal,
+    timeout = 12000,
   ): Promise<T> {
     if (!this.pair) throw new Error('PCを登録してください。')
     const controller = new AbortController()
     const abort = () => controller.abort()
     signal?.throwIfAborted()
     signal?.addEventListener('abort', abort, { once: true })
-    const timer = setTimeout(() => controller.abort(), 12000)
+    const timer = setTimeout(() => controller.abort(), timeout)
     try {
       const response = await fetch(
         `${this.pair.base}${path}`,
@@ -455,6 +461,75 @@ export class RemoteProvider implements MusicClient {
       await this.json('/api/command', command)
     } finally {
       this.busy = false
+    }
+  }
+  async sendAlbum(
+    zip: Blob,
+    title: string,
+    trackCount: number,
+    signal: AbortSignal,
+    progress: (message: string) => void,
+  ): Promise<PortableAlbumReceipt> {
+    const pair = this.pair
+    if (!pair || !this.state.connected)
+      throw new Error('PCへ接続してください。')
+    const samePC = () =>
+      this.pair?.base === pair.base && this.pair.token === pair.token
+    progress('PCで受け取りを確認してください…')
+    const { id } = await this.json<{ id: string }>(
+      PORTABLE_ALBUM_TRANSFER_PATH,
+      { title, trackCount, bytes: zip.size },
+      signal,
+      95_000,
+    ).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404)
+        throw new Error('PC版を更新してからアルバムを送ってください。')
+      throw error
+    })
+    if (!/^[a-f0-9-]{36}$/.test(id))
+      throw new Error('PCから受け取り情報を取得できませんでした。')
+    const transfer = `${PORTABLE_ALBUM_TRANSFER_PATH}/${id}`
+    try {
+      for (
+        let offset = 0;
+        offset < zip.size;
+        offset += PORTABLE_ALBUM_CHUNK_BYTES
+      ) {
+        signal.throwIfAborted()
+        if (!samePC()) throw new Error('接続先のPCが変わりました。')
+        progress(`PCへ送信中 · ${Math.floor((offset / zip.size) * 100)}%`)
+        const part = zip.slice(offset, offset + PORTABLE_ALBUM_CHUNK_BYTES)
+        const response = await fetch(
+          `${pair.base}${transfer}/chunk/${offset}`,
+          this.options(
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: part,
+            },
+            signal,
+          ),
+        )
+        const result = await response.json()
+        if (!response.ok)
+          throw new ApiError(
+            response.status,
+            result.error ?? 'PCへ転送できませんでした。',
+          )
+        if (result.received !== offset + part.size)
+          throw new Error('PC側の受信サイズが一致しません。')
+      }
+      if (!samePC()) throw new Error('接続先のPCが変わりました。')
+      progress('PCでアルバムを取り込み中…')
+      return await this.json<PortableAlbumReceipt>(
+        `${transfer}/complete`,
+        {},
+        signal,
+        5 * 60_000,
+      )
+    } catch (error) {
+      if (samePC()) void this.json(`${transfer}/cancel`, {}).catch(() => {})
+      throw error
     }
   }
   async download(

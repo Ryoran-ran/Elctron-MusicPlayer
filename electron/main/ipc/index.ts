@@ -405,9 +405,14 @@ export function registerIpc(
   handle('library:choose-audio-import', async () => {
     await initialState
     const result = await dialog.showOpenDialog(window, {
-      title: '音源ファイルまたはCDフォルダを取り込む',
+      title: '音源ファイル、CDフォルダ、またはPortable版のZIPを取り込む',
       properties: ['openFile', 'openDirectory', 'multiSelections'],
-      filters: [{ name: '音源', extensions: ['mp3', 'wav', 'm4a'] }],
+      filters: [
+        {
+          name: '音源・Portable版のZIP',
+          extensions: ['mp3', 'wav', 'm4a', 'zip'],
+        },
+      ],
       buttonLabel: '選択する',
     })
     if (result.canceled || !result.filePaths.length) return null
