@@ -700,6 +700,7 @@ function App() {
     void navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`, {
         scope: import.meta.env.BASE_URL,
+        updateViaCache: 'none',
       })
       .then(async (registration) => {
         if (!active) return

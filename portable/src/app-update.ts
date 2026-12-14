@@ -1,3 +1,8 @@
+const backgroundChecks = new WeakMap<
+  ServiceWorkerRegistration,
+  Promise<ServiceWorkerRegistration>
+>()
+
 export function watchAppUpdates(
   registration: ServiceWorkerRegistration,
   onAvailable: (available: boolean) => void,
@@ -5,7 +10,6 @@ export function watchAppUpdates(
   const workers = navigator.serviceWorker
   const listeners = new AbortController()
   const { signal } = listeners
-  let checking = false
   const report = () => {
     if (!signal.aborted)
       onAvailable(!!(workers.controller && registration.waiting))
@@ -18,7 +22,7 @@ export function watchAppUpdates(
     report()
     if (
       signal.aborted ||
-      checking ||
+      backgroundChecks.has(registration) ||
       !workers.controller ||
       registration.waiting ||
       registration.installing ||
@@ -26,13 +30,14 @@ export function watchAppUpdates(
       !navigator.onLine
     )
       return
-    checking = true
+    const update = registration.update()
+    backgroundChecks.set(registration, update)
     try {
-      await registration.update()
+      await update
     } catch {
       // A background check can fail while the device reconnects.
     } finally {
-      checking = false
+      backgroundChecks.delete(registration)
       if (!signal.aborted) watchInstallation()
     }
   }
@@ -75,20 +80,30 @@ function waitForUpdateEvent(
   })
 }
 
+function waitForInstallation(worker: ServiceWorker) {
+  return waitForUpdateEvent(worker, 'statechange', () =>
+    ['installed', 'activating', 'activated', 'redundant'].includes(
+      worker.state,
+    ),
+  )
+}
+
 export async function findAppUpdate(registration: ServiceWorkerRegistration) {
-  if (!registration.waiting && !registration.installing)
-    await registration.update()
+  const controller = navigator.serviceWorker.controller
+  // Finish any earlier check so this click requests the currently deployed build.
+  await backgroundChecks.get(registration)?.catch(() => {})
+  if (registration.installing)
+    await waitForInstallation(registration.installing)
+  await registration.update()
+
   const installing = registration.installing
-  if (!registration.waiting && installing) {
-    await waitForUpdateEvent(installing, 'statechange', () =>
-      ['installed', 'activating', 'activated', 'redundant'].includes(
-        installing.state,
-      ),
-    )
+  if (installing) {
+    await waitForInstallation(installing)
     if (installing.state === 'redundant')
       throw new Error('更新データを準備できませんでした。')
   }
-  return registration.waiting
+  const active = registration.active
+  return registration.waiting ?? (active !== controller ? active : null)
 }
 
 export async function activateAppUpdate(worker: ServiceWorker) {

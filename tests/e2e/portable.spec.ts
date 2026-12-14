@@ -1689,6 +1689,113 @@ test('Portable checks for updates when reopened and shows an update action at th
   }
 })
 
+test('one Portable update skips a waiting build and keeps saved audio and legacy settings', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-latest-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  const partition = 'persist:portable-latest'
+  try {
+    const [html, script] = await Promise.all([
+      readFile('out/portable/index.html', 'utf8'),
+      readFile('out/portable/sw.js', 'utf8'),
+    ])
+    await app.evaluate(
+      ({ session }, { html, script, partition }) => {
+        const browser = session.fromPartition(partition)
+        const release = { current: '0.0.22', activated: [] as string[] }
+        Reflect.set(globalThis, 'portableTestRelease', release)
+        browser.protocol.handle('http', (request) => {
+          const pathname = new URL(request.url).pathname
+          const version = release.current
+          if (pathname === '/sw.js') {
+            const worker = script.replace(
+              /^const CACHE = .+;$/m,
+              `const CACHE = PREFIX + '${version}';`,
+            )
+            return new Response(
+              `${worker}\nself.addEventListener('activate', event => event.waitUntil(fetch('/activated/${version}')));`,
+              { headers: { 'Content-Type': 'text/javascript' } },
+            )
+          }
+          if (pathname.startsWith('/activated/')) {
+            release.activated.push(pathname.split('/').pop()!)
+            return new Response(null, { status: 204 })
+          }
+          if (pathname === '/' || pathname === '/index.html')
+            return new Response(
+              html.replace('<html', `<html data-test-release="${version}"`),
+              { headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+            )
+          return browser.fetch(request, { bypassCustomProtocolHandlers: true })
+        })
+      },
+      { html, script, partition },
+    )
+    const publish = (version: string) =>
+      app.evaluate((_electron, version) => {
+        Reflect.get(globalThis, 'portableTestRelease').current = version
+      }, version)
+    const page = await portable(app, false, PORTABLE, partition)
+    const shell = page.locator('html')
+    await expect(shell).toHaveAttribute('data-test-release', '0.0.22')
+    await expect
+      .poll(() =>
+        page.evaluate(() => navigator.serviceWorker.controller?.state),
+      )
+      .toBe('activated')
+    await importAudioFiles(page, {
+      name: 'Kept.wav',
+      mimeType: 'audio/wav',
+      buffer: silence(),
+    })
+    await closeMenu(page)
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const request = indexedDB.open('dance-portable')
+          request.onerror = () => reject(request.error)
+          request.onsuccess = () => {
+            const db = request.result
+            const tx = db.transaction('settings', 'readwrite')
+            tx.onabort = () => reject(tx.error)
+            const settings = tx.objectStore('settings')
+            settings.delete('localPlayback')
+            settings.put({ key: 'speed', value: 115 })
+            tx.oncomplete = () => {
+              db.close()
+              resolve()
+            }
+          }
+        }),
+    )
+    await publish('0.1.0')
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+    const update = page.locator('.portable-update-notice').getByRole('button', {
+      name: 'アプリを更新',
+    })
+    await expect(update).toBeVisible()
+    await publish('0.1.1')
+    await update.click()
+    await expect(shell).toHaveAttribute('data-test-release', '0.1.1')
+    expect(
+      await app.evaluate(
+        () => Reflect.get(globalThis, 'portableTestRelease').activated,
+      ),
+    ).toEqual(['0.0.22', '0.1.1'])
+    await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
+    await page.getByRole('button', { name: '端末から取り込み 1曲' }).click()
+    await trackTitle(page, 'Kept').click()
+    await expect.poll(() => paused(page)).toBe(false)
+    expect(
+      await page.evaluate(() => document.querySelector('audio')?.playbackRate),
+    ).toBe(1.15)
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('Portable album cards keep Japanese title order after saving and reloading offline', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-album-order-'))
   const host = await server()
