@@ -62,10 +62,16 @@ PC版とPortable版は、変更がある製品のバージョンだけを上げ�
 
 現在の`dist:mac`とCIはDeveloper ID証明書を使わない**テスト配布用のアドホック署名**です。Appleの公証は行いません。ダウンロード先のMacではGatekeeperにより確認やブロックが発生するため、広く配布する正式版の準備が完了したという意味ではありません。
 
-一般配布に進むときはDeveloper ID Application証明書と公証設定を用意し、`-c.mac.identity=-`を外して署名・公証を必須にするCIへ切り替えます。秘密情報はCI Secretsで管理し、リポジトリやアプリへ含めません。将来アプリ内自動更新を採用する場合は、署名済み版を基準に更新経路を整えます。
+一般配布に進むときはDeveloper ID Application証明書と公証設定を用意し、`-c.mac.identity=-`を外して署名・公証を必須にするCIへ切り替えます。秘密情報はCI Secretsで管理し、リポジトリやアプリへ含めません。
 
 - [electron-builder: macOSの署名](https://www.electron.build/v26/docs/features/code-signing/code-signing-mac/)
 - [Electron: コード署名](https://www.electronjs.org/docs/latest/tutorial/code-signing)
 - [electron-builder: 自動更新](https://www.electron.build/v26/docs/auto-update/)
 
 正式な証明書を使う際は、テスト用の`disable-library-validation`権限の必要性も見直します。Intelと各macOSバージョンでの実機確認、インターネット経由で取得したDMGの初回起動、既存版からの入れ替えは別途必要です。
+
+## Mac版のアプリ内更新（今後の実装メモ）
+
+- 既存の「アプリの更新」画面で、「更新を確認」→「ダウンロード」→「再起動して更新」と進められるようにする。ダウンロードと適用は利用者がボタンで開始し、再生・取り込み・バックアップ・復元が終わってから適用する。
+- `electron-updater` を使い、GitHub Releasesに署名・公証済みの更新用ZIPと更新情報（`latest-mac.yml`）を配信する。最初の更新対応版はDMGから手動でインストールし、その次の版からアプリ内で更新する。
+- Apple SiliconとIntelの両方で、更新前後の起動と、音源・ライブラリ・設定・登録端末が引き継がれることを確認する。
