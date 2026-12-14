@@ -2629,6 +2629,7 @@ test('Portable sends an album directly to the paired PC after the PC approves re
 
 test('Portable imports folders and manages directly imported albums offline', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-edit-album-'))
+  const longTitle = 'Tango - A Very Long Title for a Narrow Reorder Dialog'
   const host = await server()
   const app = await launch(path.join(root, 'profile'))
   try {
@@ -2637,7 +2638,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     const folder = path.join(root, 'Practice')
     await mkdir(folder)
     await writeFile(path.join(folder, 'Waltz.wav'), silence())
-    await writeFile(path.join(folder, 'Tango.wav'), silence())
+    await writeFile(path.join(folder, `${longTitle}.wav`), silence())
     await writeFile(path.join(folder, 'Notes.txt'), 'Test folder')
     const jacket = await sharp({
       create: { width: 32, height: 48, channels: 3, background: '#6d5bd0' },
@@ -2898,12 +2899,20 @@ test('Portable imports folders and manages directly imported albums offline', as
       .getByRole('button', { name: '曲を並べ替え' })
       .click()
     const reorder = page.getByRole('dialog', { name: '曲を並べ替え' })
+    const [gripBounds, titleBounds] = await Promise.all([
+      reorder.getByRole('button', { name: `${longTitle}を移動` }).boundingBox(),
+      reorder.getByText(longTitle, { exact: true }).boundingBox(),
+    ])
+    expect(titleBounds!.x).toBeGreaterThanOrEqual(
+      gripBounds!.x + gripBounds!.width,
+    )
+    expect(titleBounds!.y).toBeLessThan(gripBounds!.y + gripBounds!.height)
     await reorder
       .getByRole('button', { name: 'Waltz Editedを移動' })
       .press('ArrowUp')
     await expect(reorder.locator('li span')).toHaveText([
       'Waltz Edited',
-      'Tango',
+      longTitle,
     ])
     await reorder.getByRole('button', { name: '閉じる', exact: true }).click()
 
