@@ -615,13 +615,15 @@ async function removeTracks(
   const expectedAlbumKey =
     'expectedAlbumKey' in selection ? selection.expectedAlbumKey : undefined
   const purge = albumKey !== undefined || deletedOnly
-  if (albumKey === undefined && !keys.size) return
+  if (albumKey === undefined && !keys.size)
+    return { keys: [], collections: undefined }
   const db = await openLibrary()
   const stores = purge ? ['tracks', 'media', 'settings'] : ['tracks', 'media']
   const tx = db.transaction(stores, 'readwrite')
   const done = complete(tx)
   const tracks = tx.objectStore('tracks')
   let nextCollections: DeviceCollections | undefined
+  let removedKeys: string[] = []
   let rejection: string | undefined
   const deviceAlbumKey = albumKey ?? expectedAlbumKey
   if (purge && deviceAlbumKey !== undefined) {
@@ -659,6 +661,7 @@ async function removeTracks(
       return
     }
     const selected = new Set(removed.map((track) => track.key))
+    removedKeys = [...selected]
     const retainedHashes = new Set(
       saved
         .filter((track) => !selected.has(track.key))
@@ -701,7 +704,7 @@ async function removeTracks(
   }
   try {
     await done
-    return nextCollections
+    return { keys: removedKeys, collections: nextCollections }
   } catch (error) {
     if (rejection) throw new Error(rejection)
     throw error

@@ -154,6 +154,11 @@ function App() {
   )
   const pageReturnFocus = useRef<HTMLElement>(null)
   const [libraryEditor, setLibraryEditor] = useState<LibraryEditor | null>(null)
+  const [deleteConfirmation, setDeleteConfirmation] = useState<{
+    description: string
+    affectsCurrent: () => boolean
+    remove: () => Promise<void>
+  } | null>(null)
   const [albumToSend, setAlbumToSend] = useState<{
     id: number
     title: string
@@ -1089,19 +1094,17 @@ function App() {
   }
   function removeDeviceAlbum(key: string, title: string, count: number) {
     if (transfer.current) return
-    void action(async () => {
-      const current = playback.track
-      const isCurrent =
-        current && !current.metadata && savedAlbumKey(current) === key
-      if (
-        !confirm(
-          `「${title}」を端末から完全に削除しますか？アルバム情報と、削除済みの曲を含む${count}曲が削除されます。対象の曲やアルバムはプレイリスト・グループからも外れます。${isCurrent ? 'このアルバムの再生・開始待ちは停止します。' : ''}`,
-        )
-      )
-        return
-      await client.removeDeviceAlbum(key)
-      await refresh()
-      notify(`「${title}」を端末から削除しました。`, 'success')
+    setDeleteConfirmation({
+      description: `「${title}」を端末から完全に削除しますか？アルバム情報と、削除済みの曲を含む${count}曲が削除されます。対象の曲やアルバムはプレイリスト・グループからも外れます。`,
+      affectsCurrent: () => {
+        const current = playback.track
+        return !!current && !current.metadata && savedAlbumKey(current) === key
+      },
+      remove: async () => {
+        await client.removeDeviceAlbum(key)
+        await refresh()
+        notify(`「${title}」を端末から削除しました。`, 'success')
+      },
     })
   }
   function removeSavedTracks(
@@ -1109,33 +1112,29 @@ function App() {
     album?: { title: string; count: number },
   ) {
     if (!saved.length || transfer.current) return
-    void action(async () => {
-      const isCurrent = saved.some((track) => track.key === playback.track?.key)
-      const subject = album
-        ? `「${album.title}」の保存済み${album.count}曲`
-        : `「${saved[0].title}」`
-      const original = saved.every(
-        (track) =>
-          track.metadata || local.albumManagedByPC(savedAlbumKey(track)),
-      )
-        ? 'PCの音源は残ります。'
-        : '保存管理から削除すると復元できません。'
-      if (
-        !confirm(
-          `${subject}を端末内から${album ? '一括' : ''}削除しますか？${original}${isCurrent ? 'この端末での再生・開始待ちは停止します。' : ''}`,
+    const subject = album
+      ? `「${album.title}」の保存済み${album.count}曲`
+      : `「${saved[0].title}」`
+    const original = saved.every(
+      (track) => track.metadata || local.albumManagedByPC(savedAlbumKey(track)),
+    )
+      ? 'PCの音源は残ります。'
+      : '保存管理から削除すると復元できません。'
+    const keys = saved.map((track) => track.key)
+    setDeleteConfirmation({
+      description: `${subject}を端末内から${album ? '一括' : ''}削除しますか？${original}`,
+      affectsCurrent: () => keys.some((key) => key === playback.track?.key),
+      remove: async () => {
+        const deleted = await deleteTracks(keys)
+        playback.discardDeletedSelection(deleted.keys)
+        await refresh()
+        notify(
+          album
+            ? `${subject}を端末内から削除しました。`
+            : '保存した楽曲を削除しました。',
+          'success',
         )
-      )
-        return
-      await deleteTracks(saved.map((track) => track.key))
-      if (saved.some((track) => track.key === playback.track?.key))
-        playback.clear()
-      await refresh()
-      notify(
-        album
-          ? `${subject}を端末内から削除しました。`
-          : '保存した楽曲を削除しました。',
-        'success',
-      )
+      },
     })
   }
   function removeSavedAlbum(id: number) {
@@ -2161,6 +2160,34 @@ function App() {
               onClick={sendDeviceAlbum}
             >
               {albumToSend.recovery ? '復旧を依頼する' : 'PCへ送る'}
+            </button>
+          </div>
+        </PortableLibraryDialog>
+      )}
+      {deleteConfirmation && (
+        <PortableLibraryDialog
+          title="端末から削除しますか？"
+          busy={false}
+          onClose={() => setDeleteConfirmation(null)}
+        >
+          <p className="editor-description">
+            {deleteConfirmation.description}
+            {deleteConfirmation.affectsCurrent() &&
+              'この端末での再生・開始待ちは停止します。'}
+          </p>
+          <div className="editor-actions">
+            <button type="button" onClick={() => setDeleteConfirmation(null)}>
+              キャンセル
+            </button>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => {
+                setDeleteConfirmation(null)
+                void action(deleteConfirmation.remove)
+              }}
+            >
+              削除する
             </button>
           </div>
         </PortableLibraryDialog>

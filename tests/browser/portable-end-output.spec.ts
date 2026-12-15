@@ -365,6 +365,83 @@ test('local mute silences the Web Audio output even when the media element ignor
   }
 })
 
+test('WebKit keeps output and position through unrelated deletion while clearing a deleted current track', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 20)
+    await page.locator('#A').click()
+    const state = () =>
+      page.evaluate(() => {
+        const { player, analyser, context } = window.endOutput
+        const samples = new Float32Array(analyser!.fftSize)
+        analyser!.getFloatTimeDomainData(samples)
+        return {
+          track: player.track?.key,
+          position: player.position,
+          outputTime: context!.currentTime,
+          src: player.audio.src,
+          playing: player.playing,
+          rate: player.audio.playbackRate,
+          rms: Math.sqrt(
+            samples.reduce((sum, value) => sum + value ** 2, 0) /
+              samples.length,
+          ),
+        }
+      })
+    const outputLevel = async () => (await state()).rms
+    await expect.poll(outputLevel).toBeGreaterThan(0.05)
+    await page.evaluate(async () => {
+      const { player } = window.endOutput
+      await player.command({ type: 'volume', value: 0.5 })
+      await player.command({ type: 'speed', value: 110 })
+    })
+    const before = await state()
+    await page.evaluate(() => {
+      const { player } = window.endOutput
+      player.discardDeletedSelection(['B'])
+      player.reconcile([player.track!])
+    })
+    await expect
+      .poll(async () => (await state()).position)
+      .toBeGreaterThan(before.position + 0.15)
+    const after = await state()
+    expect(after.outputTime).toBeGreaterThan(before.outputTime)
+    expect(after.rms).toBeGreaterThan(0.05)
+    expect(after.src).toBe(before.src)
+    expect(after.rate).toBe(1.1)
+    await page.evaluate(async () => {
+      const { player } = window.endOutput
+      await player.command({ type: 'toggle' })
+      player.discardDeletedSelection(['B'])
+      player.reconcile([player.track!])
+    })
+    const paused = await state()
+    expect(paused.playing).toBe(false)
+    expect(paused.position).toBeGreaterThanOrEqual(after.position)
+    await page.evaluate(() =>
+      window.endOutput.player.command({ type: 'toggle' }),
+    )
+    await expect.poll(outputLevel).toBeGreaterThan(0.05)
+    expect((await state()).position).toBeGreaterThanOrEqual(paused.position)
+    await page.evaluate(() =>
+      window.endOutput.player.discardDeletedSelection(['A']),
+    )
+    await expect.poll(outputLevel).toBe(0)
+    expect(await state()).toMatchObject({
+      playing: false,
+      position: 0,
+      src: '',
+    })
+    await page.locator('#B').click()
+    await expect.poll(outputLevel).toBeGreaterThan(0.05)
+    expect((await state()).track).toBe('B')
+    await page.evaluate(() => window.endOutput.player.dispose())
+  } finally {
+    await browser.close()
+  }
+})
+
 test('WebKit recreates a frozen output and emits the actual audio at the recovered position', async () => {
   const browser = await webkit.launch()
   try {

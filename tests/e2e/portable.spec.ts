@@ -329,6 +329,16 @@ async function trackMenu(page: Page, title: string) {
   if ((await details.getAttribute('open')) === null) await button.click()
   return details.locator('.remote-track-menu')
 }
+const deleteConfirmation = (page: Page) =>
+  page.getByRole('dialog', { name: '端末から削除しますか？', exact: true })
+async function confirmSavedDeletion(page: Page, accept = true) {
+  await deleteConfirmation(page)
+    .getByRole('button', {
+      name: accept ? '削除する' : 'キャンセル',
+      exact: true,
+    })
+    .click()
+}
 async function downloadTrack(page: Page, title: string) {
   await (
     await trackMenu(page, title)
@@ -778,6 +788,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     )
       .getByRole('button', { name: '01 ワルツを端末内から削除', exact: true })
       .click()
+    await confirmSavedDeletion(preview)
     await expect.poll(() => counts(preview)).toEqual({ tracks: 5, media: 5 })
     await preview.getByRole('button', { name: 'アルバム', exact: true }).click()
     await importMusic(preview)
@@ -2286,18 +2297,15 @@ test('Portable previews a ZIP as one album and plays its saved songs offline', a
     await expect(trackTitle(page, '02 タンゴ')).toHaveCount(0)
     expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
 
-    page.removeAllListeners('dialog')
     const removeAlbum = async (accept: boolean) => {
       const menu = await otherAlbumMenu(page, 'クラスの音源')
-      const confirmation = page.waitForEvent('dialog')
-      const click = menu
+      await menu
         .getByRole('button', { name: 'アルバムを削除', exact: true })
         .click()
-      const dialog = await confirmation
-      expect(dialog.message()).toContain('削除済みの曲を含む2曲')
-      if (accept) await dialog.accept()
-      else await dialog.dismiss()
-      await click
+      await expect(deleteConfirmation(page)).toContainText(
+        '削除済みの曲を含む2曲',
+      )
+      await confirmSavedDeletion(page, accept)
     }
     await removeAlbum(false)
     await expect(trackTitle(page, '01 ワルツ')).toBeVisible()
@@ -3576,6 +3584,7 @@ test('Portable imports folders and manages directly imported albums offline', as
     await savedAlbums
       .getByRole('button', { name: 'アルバムを削除', exact: true })
       .click()
+    await confirmSavedDeletion(page)
     await expect(
       savedAlbums.getByText('このアルバムに保存した曲はありません。'),
     ).toBeVisible()
@@ -5138,6 +5147,7 @@ test('saved album metadata and jackets follow PC edits, survive offline restart 
         exact: true,
       })
       .click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
     releaseImages()
     await expect.poll(() => pendingImages).toBe(0)
@@ -5649,6 +5659,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await savedAlbums
       .getByRole('button', { name: 'Duplicateを端末から削除' })
       .click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await savedAlbums
       .getByRole('button', { name: '保存アルバム一覧に戻る' })
@@ -5682,6 +5693,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     )
       .getByRole('button', { name: '01 Demoを端末内から削除', exact: true })
       .click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
     await page.route('**/api/portable/audio/*?v=*', async (route) => {
       const data = silence()
@@ -6145,15 +6157,9 @@ test('playback modes share the album view and download while connected, without 
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
     // Storage actions do not require ownership. Cancelling keeps saved audio.
-    page.removeAllListeners('dialog')
-    const confirmation = page.waitForEvent('dialog')
-    const removalClick = remove.click()
-    const dialog = await confirmation
-    expect(dialog.type()).toBe('confirm')
-    expect(dialog.message()).toContain('PCの音源は残ります')
-    await dialog.dismiss()
-    await removalClick
-    page.on('dialog', (dialog) => void dialog.accept())
+    await remove.click()
+    await expect(deleteConfirmation(page)).toContainText('PCの音源は残ります')
+    await confirmSavedDeletion(page, false)
     expect(await counts(page)).toEqual({ tracks: 2, media: 2 })
     await claim(page)
     await select.click()
@@ -6169,6 +6175,7 @@ test('playback modes share the album view and download while connected, without 
     const beforeDeletion = commands.length
     await trackMenu(page, 'PC Song')
     await remove.click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     expect(await paused(pc)).toBe(false)
     expect(commands.length).toBe(beforeDeletion)
@@ -6204,6 +6211,7 @@ test('playback modes share the album view and download while connected, without 
     expect(await paused(pc)).toBe(true)
     // Confirmed deletion works offline and stops only this device's current song.
     await remove.click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     expect(await paused(page)).toBe(true)
     await expect(select).toBeDisabled()
@@ -6433,6 +6441,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await expect(bulk).toBeEnabled()
     await expect(removeAlbum).toBeEnabled()
     await removeAlbum.click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
     await expect(detailStatus).toHaveText('3曲中0曲保存済み')
     await albumMenu(page, 'Album')
@@ -6730,15 +6739,10 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await albumMenu(page, 'Album')
     await expect(bulk).toHaveCount(0)
     await expect(removeAlbum).toBeEnabled()
-    page.removeAllListeners('dialog')
-    const deletionPrompt = page.waitForEvent('dialog')
-    const deleteClick = removeAlbum.click()
-    const deletion = await deletionPrompt
-    expect(deletion.message()).toContain('保存済み3曲')
-    expect(deletion.message()).toContain('PCの音源は残ります')
-    await deletion.dismiss()
-    await deleteClick
-    page.on('dialog', (dialog) => void dialog.accept())
+    await removeAlbum.click()
+    await expect(deleteConfirmation(page)).toContainText('保存済み3曲')
+    await expect(deleteConfirmation(page)).toContainText('PCの音源は残ります')
+    await confirmSavedDeletion(page, false)
     expect(await counts(page)).toEqual({ tracks: 4, media: 3 })
     expect(await paused(page)).toBe(false)
     // A failed batch must roll back every deletion, including shared media.
@@ -6768,6 +6772,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
         exact: true,
       })
       .click()
+    await confirmSavedDeletion(page)
     await expect
       .poll(() =>
         page.evaluate(() => Reflect.get(window, 'albumDeleteAborted')),
@@ -6788,6 +6793,7 @@ test('album downloads and saved-album filters retain partial saves, combine sear
         exact: true,
       })
       .click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     expect(await paused(page)).toBe(false)
     expect(await paused(pc)).toBe(true)
@@ -6808,15 +6814,11 @@ test('album downloads and saved-album filters retain partial saves, combine sear
       'button',
       { name: 'Unsavedの保存曲を端末内から一括削除', exact: true },
     )
-    page.removeAllListeners('dialog')
-    const currentPrompt = page.waitForEvent('dialog')
-    const currentClick = currentRemoval.click()
-    const currentConfirmation = await currentPrompt
-    expect(currentConfirmation.message()).toContain(
+    await currentRemoval.click()
+    await expect(deleteConfirmation(page)).toContainText(
       '再生・開始待ちは停止します',
     )
-    await currentConfirmation.accept()
-    await currentClick
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
     expect(await paused(page)).toBe(true)
     await expect(page.locator('.remote-albums > button')).toHaveCount(0)
@@ -7510,6 +7512,7 @@ test('device lists stay independent of PC lists, retain unavailable references a
         exact: true,
       })
       .click()
+    await confirmSavedDeletion(page)
     await expect.poll(() => counts(page)).toEqual({ tracks: 0, media: 0 })
     await deviceLists(page, 'プレイリスト')
     await page

@@ -1093,6 +1093,27 @@ test('local playback invalidates older media loads and does not start a cancelle
   cancelled.dispose()
 })
 
+test('committed deletion of the previous source preserves a newer pending selection', async (t) => {
+  let resolveB!: (blob: Blob) => void
+  const pending = new Promise<Blob>((resolve) => {
+    resolveB = resolve
+  })
+  const { player, audio } = setup(t, async (hash?: string) =>
+    hash === 'B' ? pending : new Blob(['A']),
+  )
+  await player.select(tracks[0], undefined, null, true)
+  const newer = player.select(tracks[1], undefined, null, true)
+  assert.equal(player.track?.key, 'B')
+  player.discardDeletedSelection(['A'])
+  assert.equal(audio.src, '')
+  assert.equal(player.loadingTrack, true)
+  resolveB(new Blob(['B']))
+  await newer
+  assert.equal(player.track?.key, 'B')
+  assert.equal(player.playing, true)
+  assert.equal(audio.plays, 2)
+})
+
 test('local next reservations resume the original album, and final reservations stop even when looping', async (t) => {
   const { player, audio } = setup(t)
   await player.command({ type: 'mode', value: 'continuous' })

@@ -901,7 +901,6 @@ export class LocalPlayback {
     if (current.reserved?.kind === 'final' && direction === 1) return null
     if (automatic && this.settings.mode === 'repeat-track') return current
     const anchor = current.reserved?.resume ?? current
-    if (current.reserved && direction === -1) return anchor
     const { items } = anchor.context
     const index = items.findIndex((item) =>
       anchor.entryId
@@ -909,6 +908,7 @@ export class LocalPlayback {
         : item.track.key === anchor.track.key,
     )
     if (index < 0) return null
+    if (current.reserved && direction === -1) return anchor
     let next = index + direction
     if (automatic && this.settings.mode === 'repeat-album')
       next = (next + items.length) % items.length
@@ -1283,14 +1283,23 @@ export class LocalPlayback {
   }
   clear() {
     this.stop(false)
-    this.selection = null
     this.reservation = null
+    this.releaseSelection()
+    this.notify()
+  }
+  private releaseSelection() {
+    this.selection = null
     this.audio.removeAttribute('src')
     this.audio.load()
     if (this.url) URL.revokeObjectURL(this.url)
     this.url = null
     this.leadIn = null
-    this.notify()
+  }
+  discardDeletedSelection(keys: readonly string[]) {
+    const current = this.track
+    if (current && keys.includes(current.key)) this.clear()
+    else if (this.selection && keys.includes(this.selection.track.key))
+      this.releaseSelection()
   }
   updateContext(context: LocalPlaybackContext) {
     const pending = this.pendingLoad?.selection
@@ -1300,6 +1309,7 @@ export class LocalPlayback {
       if (anchor?.context.id !== context.id) continue
       updated = true
       if (
+        !current?.reserved &&
         anchor.entryId &&
         !context.items.some((item) => item.entryId === anchor.entryId)
       ) {
@@ -1307,7 +1317,7 @@ export class LocalPlayback {
           this.clear()
           return
         }
-        this.selection = null
+        this.releaseSelection()
       } else anchor.context = context
     }
     if (!updated) return
@@ -1318,9 +1328,11 @@ export class LocalPlayback {
     const previousTitle = this.track?.title
     const previousAlbum = this.track?.album
     const available = new Map(tracks.map((track) => [track.key, track]))
-    if (this.track && !available.has(this.track.key)) this.clear()
-    if (this.selection && !available.has(this.selection.track.key))
-      this.selection = null
+    this.discardDeletedSelection(
+      [this.track, this.selection?.track].flatMap((track) =>
+        track && !available.has(track.key) ? [track.key] : [],
+      ),
+    )
     if (this.reservation && !available.has(this.reservation.track.key)) {
       this.reservation = null
       this.error = '予約した曲が端末から削除されたため、予約を解除しました。'
