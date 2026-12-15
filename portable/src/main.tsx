@@ -1938,6 +1938,15 @@ function App() {
                   journal={diagnostics}
                   playback={playback}
                   notify={notify}
+                  recovering={
+                    mode === 'local' && outputRecovery === 'repairing'
+                  }
+                  onRecover={
+                    mode === 'local' &&
+                    (outputRecovery || localState.player?.playing)
+                      ? playback.recoverOutput
+                      : undefined
+                  }
                 />
                 <ToastViewport store={toasts} />
               </PortablePage>

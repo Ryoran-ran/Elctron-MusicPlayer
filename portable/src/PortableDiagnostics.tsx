@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Download, Flag, CheckCircle2 } from 'lucide-react'
+import { Download, Flag, CheckCircle2, RotateCcw } from 'lucide-react'
 import type { DiagnosticJournal } from './diagnostics/journal'
 import type { LocalPlayback } from './providers/local'
 
@@ -7,10 +7,14 @@ export function PortableDiagnostics({
   journal,
   playback,
   notify,
+  onRecover,
+  recovering,
 }: {
   journal: DiagnosticJournal
   playback: LocalPlayback
   notify: (text: string, kind: 'success' | 'error') => void
+  onRecover?: () => void
+  recovering: boolean
 }) {
   const status = useSyncExternalStore(journal.subscribe, journal.snapshot)
   const [busy, setBusy] = useState(false)
@@ -91,6 +95,12 @@ export function PortableDiagnostics({
         <CheckCircle2 size={18} />
         正常に聞こえる状態を記録
       </button>
+      {onRecover && (
+        <button disabled={busy} aria-disabled={recovering} onClick={onRecover}>
+          <RotateCcw size={18} />
+          {recovering ? '音声出力を復旧しています…' : '音声出力を復旧'}
+        </button>
+      )}
       <button disabled={busy} onClick={() => void run('export')}>
         <Download size={18} />
         診断ログを出力

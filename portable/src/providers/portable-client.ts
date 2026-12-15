@@ -373,6 +373,7 @@ export class PortableClient implements MusicClient {
   }
   setTarget(target: Target) {
     this.target = target
+    this.local.playback.setRecoveryEnabled(target === 'local')
     this.publish()
   }
   canPlay(id: number) {

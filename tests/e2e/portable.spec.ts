@@ -7798,6 +7798,23 @@ test('local diagnostics mark incidents without interrupting playback and export 
         .filter((record) => record.event === 'user-report')
         .map((record) => record.detail),
     ).toEqual([{ symptom: 'no-sound' }, { symptom: 'sound-present' }])
+    const positionBeforeRecovery = await audio.evaluate(
+      (a) => (a as HTMLAudioElement).currentTime,
+    )
+    await diagnosticsPage
+      .getByRole('button', { name: '音声出力を復旧', exact: true })
+      .click()
+    await expect
+      .poll(async () =>
+        (await readRecords()).some(
+          (record) => record.event === 'output-recovery-succeeded',
+        ),
+      )
+      .toBe(true)
+    expect(await paused(page)).toBe(false)
+    expect(
+      await audio.evaluate((a) => (a as HTMLAudioElement).currentTime),
+    ).toBeGreaterThan(positionBeforeRecovery)
     const exported = path.join(root, 'diagnostics.json')
     await app.evaluate(({ session }, target) => {
       session

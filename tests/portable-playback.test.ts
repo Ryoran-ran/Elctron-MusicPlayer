@@ -95,14 +95,35 @@ function recoverySetup(
     restartWorks?: boolean
     blockRebuild?: boolean
     holdSuspend?: boolean
+    audioSession?: boolean
   } = {},
 ) {
   const advance = playbackClock(t)
-  const globals = ['Audio', 'AudioContext'].map(
+  const globals = ['Audio', 'AudioContext', 'document'].map(
     (name) =>
       [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
   )
   const contexts: Output[] = []
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: 'visible',
+  })
+  const session = Object.assign(new EventTarget(), {
+    type: 'auto',
+    state: 'active',
+  })
+  const sessionDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    'audioSession',
+  )
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: document,
+  })
+  if (options.audioSession)
+    Object.defineProperty(navigator, 'audioSession', {
+      configurable: true,
+      value: session,
+    })
   const events: { event: string; detail: unknown }[] = []
   let finishSuspend = () => {}
   class Output extends EventTarget {
@@ -159,6 +180,9 @@ function recoverySetup(
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)
     }
+    if (sessionDescriptor)
+      Object.defineProperty(navigator, 'audioSession', sessionDescriptor)
+    else Reflect.deleteProperty(navigator, 'audioSession')
   })
   async function detectStall() {
     for (let index = 0; index < 3; index++) {
@@ -173,6 +197,14 @@ function recoverySetup(
     advance,
     detectStall,
     finishSuspend: () => finishSuspend(),
+    visible(visible: boolean) {
+      document.visibilityState = visible ? 'visible' : 'hidden'
+      document.dispatchEvent(new Event('visibilitychange'))
+    },
+    sessionState(state: string) {
+      session.state = state
+      session.dispatchEvent(new Event('statechange'))
+    },
   }
 }
 
@@ -266,6 +298,99 @@ test('a blocked automatic rebuild offers manual recovery, preserving position, s
     ),
   )
   assert.ok(events.some(({ event }) => event === 'output-recovery-succeeded'))
+})
+
+for (const returnFirst of [true, false]) {
+  test(`interrupted output waits for both visibility and session recovery (visibility first=${returnFirst})`, async (t) => {
+    const {
+      player,
+      contexts,
+      events,
+      visible,
+      sessionState,
+      advance,
+      detectStall,
+    } = recoverySetup(t, { audioSession: true, restartWorks: true })
+    await player.select(tracks[0], context, null, true)
+    const audio = player.audio as unknown as TestAudio
+    sessionState('interrupted')
+    visible(false)
+    contexts[0].state = 'suspended'
+    contexts[0].dispatchEvent(new Event('statechange'))
+    await detectStall()
+    if (returnFirst) visible(true)
+    else sessionState('active')
+    await detectStall()
+    assert.equal(contexts[0].resumes, 1)
+    assert.equal(audio.plays, 1)
+    assert.equal(player.recoveryStatus(), null)
+    if (returnFirst) sessionState('active')
+    else visible(true)
+    await detectStall()
+    assert.equal(player.recoveryStatus(), 'repairing')
+    await advance(100)
+    assert.equal(player.recoveryStatus(), null)
+    assert.equal(contexts[0].resumes, 2)
+    assert.equal(player.position, 18)
+    assert.equal(audio.plays, 2)
+    assert.equal(
+      events.filter(({ event }) => event === 'output-recovery-start').length,
+      1,
+    )
+  })
+}
+
+test('an OS-paused song needs one tap to resume twice without restarting or changing the queue', async (t) => {
+  const { player, contexts, events, visible, advance } = recoverySetup(t, {
+    restartWorks: true,
+  })
+  await player.select(tracks[0], context, null, true)
+  player.reserve(tracks[2], 'next')
+  const audio = player.audio as unknown as TestAudio
+  for (const position of [4, 12]) {
+    audio.currentTime = position
+    visible(false)
+    contexts[0].state = 'interrupted'
+    contexts[0].dispatchEvent(new Event('statechange'))
+    audio.pause()
+    visible(true)
+    contexts[0].state = 'suspended'
+    contexts[0].dispatchEvent(new Event('statechange'))
+    await advance(6000)
+    assert.equal(player.playing, false)
+    const plays = audio.plays
+    const resume = player.command({ type: 'toggle' })
+    assert.equal(audio.plays, plays + 1)
+    await flush()
+    await advance(100)
+    await resume
+    assert.equal(player.position, position)
+    assert.equal(player.playing, true)
+    assert.equal(player.reservation?.track.key, 'C')
+    assert.equal(player.recoveryStatus(), null)
+  }
+  assert.equal(contexts.length, 1)
+  assert.equal(
+    events.filter(({ event }) => event === 'output-recovery-succeeded').length,
+    2,
+  )
+})
+
+test('switching playback target cancels an in-flight output recovery', async (t) => {
+  const { player, contexts, advance, detectStall, finishSuspend } =
+    recoverySetup(t, { holdSuspend: true })
+  await player.select(tracks[0], context, null, true)
+  const audio = player.audio as unknown as TestAudio
+  await detectStall()
+  assert.equal(player.recoveryStatus(), 'repairing')
+  player.setRecoveryEnabled(false)
+  finishSuspend()
+  await advance(10000)
+  assert.equal(player.recoveryStatus(), 'manual')
+  assert.equal(player.position, 6)
+  assert.equal(audio.paused, true)
+  assert.equal(audio.plays, 1)
+  assert.equal(contexts[0].resumes, 1)
 })
 
 test('stopping during a pending context operation prevents old audio from resuming after a new selection', async (t) => {
