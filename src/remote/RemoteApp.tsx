@@ -937,8 +937,14 @@ export function RemoteApp({
     const tagHeading = trackTagHeading(item.track.tags, tagPriority)
     const otherTags = sharedLibrary ? otherTrackTags(item.track.tags) : []
     const tagHeadingId = tagHeading ? `track-tags-${trackKey}` : undefined
+    const bpm = tagHeading ? item.track.bpm : undefined
+    const duration = item.track.duration
+    const timingId =
+      sharedLibrary && (bpm != null || duration != null)
+        ? `track-timing-${trackKey}`
+        : undefined
     const description =
-      [tagHeadingId, indicator ? sourceId : undefined]
+      [tagHeadingId, indicator ? sourceId : undefined, timingId]
         .filter(Boolean)
         .join(' ') || undefined
     const unavailable =
@@ -952,6 +958,45 @@ export function RemoteApp({
       (tab === 'albums' || tab === 'groups'
         ? item.track.artist || (indicator ? '' : 'アーティスト未登録')
         : item.album.title)
+    const title = (
+      <>
+        {tagHeading && (
+          <strong id={tagHeadingId} title={tagHeading}>
+            {tagHeading}
+          </strong>
+        )}
+        <TrackTagTitle
+          title={item.track.title}
+          otherTagCount={tagPriority ? otherTags.length : 0}
+          primary={!tagHeading}
+          status={tagPriority ? unavailable : null}
+        />
+        {!tagPriority && (
+          <small className="remote-track-details">
+            {details && (
+              <span className="remote-track-detail-label" title={details}>
+                {details}
+              </span>
+            )}
+            <span className="remote-track-time">
+              {details && ' · '}
+              {time(duration)}
+            </span>
+          </small>
+        )}
+      </>
+    )
+    const timing = (
+      <>
+        <TrackBpm value={bpm} tags={item.track.tags} unit={tempoUnit} />
+        <span
+          className="remote-duration"
+          aria-hidden={(sharedLibrary && duration == null) || undefined}
+        >
+          {time(duration)}
+        </span>
+      </>
+    )
     return (
       <div
         className={`remote-track ${active ? 'active' : ''}${tagHeading ? ' portable-track-tag-priority' : ''}`}
@@ -971,7 +1016,11 @@ export function RemoteApp({
           <RemoteCover album={item.album} className="remote-track-cover" />
         )}
         <button
-          className="remote-track-title"
+          className={
+            sharedLibrary
+              ? 'remote-track-title remote-track-title-with-timing'
+              : 'remote-track-title'
+          }
           aria-label={`${item.track.title} ${item.album.title}`}
           aria-describedby={description}
           disabled={
@@ -981,37 +1030,18 @@ export function RemoteApp({
           }
           onClick={() => void command(select)}
         >
-          {tagHeading && (
-            <strong id={tagHeadingId} title={tagHeading}>
-              {tagHeading}
-            </strong>
-          )}
-          <TrackTagTitle
-            title={item.track.title}
-            otherTagCount={tagPriority ? otherTags.length : 0}
-            primary={!tagHeading}
-            status={tagPriority ? unavailable : null}
-          />
-          {!tagPriority && (
-            <small className="remote-track-details">
-              {details && (
-                <span className="remote-track-detail-label" title={details}>
-                  {details}
-                </span>
-              )}
-              <span className="remote-track-time">
-                {details && ' · '}
-                {time(item.track.duration)}
+          {sharedLibrary ? (
+            <>
+              <span className="remote-track-label">{title}</span>
+              <span className="remote-track-timing" id={timingId}>
+                {timing}
               </span>
-            </small>
+            </>
+          ) : (
+            title
           )}
         </button>
-        <TrackBpm
-          value={tagHeading ? item.track.bpm : undefined}
-          tags={item.track.tags}
-          unit={tempoUnit}
-        />
-        <span className="remote-duration">{time(item.track.duration)}</span>
+        {!sharedLibrary && timing}
         {indicator && (
           <span
             className="remote-track-source"

@@ -1742,6 +1742,33 @@
   overflow-wrap: anywhere;
 }
 
+.portable-shell .remote-track-title-with-timing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  justify-content: stretch;
+  column-gap: 0;
+}
+.remote-track-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 2px;
+}
+.remote-track-timing {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-inline-start: 8px;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .remote-track:not([data-tag-priority]) .remote-track-timing {
+    display: none;
+  }
+}
+
 .portable-shell .remote-track-title .remote-track-details {
   display: flex;
   min-width: 0;

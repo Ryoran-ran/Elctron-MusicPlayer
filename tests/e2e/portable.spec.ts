@@ -5,6 +5,7 @@ import {
   type ElectronApplication,
   type Locator,
   type Page,
+  type Request,
 } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import {
@@ -630,6 +631,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(song.locator('strong')).toHaveText('01 ワルツ')
     await expect(duration).not.toBeVisible()
     await expect(bpm).toHaveCount(0)
+    await expect(song.locator('.remote-track-time')).toBeVisible()
     await setTrackDisplay('タグを優先')
     await expect(
       preview.getByRole('heading', { name: 'サンプル・スタンダード' }),
@@ -646,8 +648,9 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(song.locator('.track-other-tag')).toHaveCount(0)
     await expect(tagCount).toHaveText('タグ1件')
     const taggedRowHeight = (await row.boundingBox())!.height
-    await song.evaluate((button) =>
-      button.style.setProperty('max-width', '130px'),
+    const trackLabel = song.locator('.remote-track-label')
+    await trackLabel.evaluate((label) =>
+      label.style.setProperty('max-width', '130px'),
     )
     const [titleBounds, countBounds] = await Promise.all([
       originalTitle.boundingBox(),
@@ -659,11 +662,16 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       0,
     )
     expect((await row.boundingBox())!.height).toBeCloseTo(taggedRowHeight, 0)
-    await song.evaluate((button) => button.style.removeProperty('max-width'))
+    await trackLabel.evaluate((label) =>
+      label.style.removeProperty('max-width'),
+    )
     await expect(duration).toBeVisible()
     await expect(duration).toHaveText('0:30')
     await expect(duration).toHaveCSS('font-size', '16px')
     await expect(bpm).toHaveText('90 BPM')
+    await expect(song.locator('.remote-duration')).toBeVisible()
+    await expect(song.locator('.track-bpm')).toBeVisible()
+    await expect(song).toHaveAccessibleDescription(/90 BPM.*0:30/)
     await (
       await menu(preview)
     )
@@ -680,6 +688,29 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .getByRole('button', { name: 'ライブラリに戻る' })
       .click()
     await expect(bpm).toHaveText('30 MPM')
+    for (const width of [320, 800, 430]) {
+      await app.evaluate(
+        ({ BrowserWindow }, { url, width }) => {
+          const window = BrowserWindow.getAllWindows().find(
+            (item) => item.webContents.getURL() === url,
+          )!
+          window.setContentSize(width, window.getContentSize()[1])
+        },
+        { url: preview.url(), width },
+      )
+      await expect.poll(() => preview.evaluate(() => innerWidth)).toBe(width)
+      const [tempoBox, timeBox, buttonBox, menuBox] = await Promise.all([
+        bpm.boundingBox(),
+        duration.boundingBox(),
+        song.boundingBox(),
+        row.locator('.remote-track-actions summary').boundingBox(),
+      ])
+      expect(tempoBox!.x + tempoBox!.width).toBeLessThan(timeBox!.x)
+      expect(timeBox!.x + timeBox!.width).toBeLessThanOrEqual(
+        buttonBox!.x + buttonBox!.width,
+      )
+      expect(buttonBox!.x + buttonBox!.width).toBeLessThan(menuBox!.x)
+    }
     expect((await bpm.boundingBox())!.x).toBeLessThan(
       (await duration.boundingBox())!.x,
     )
@@ -728,7 +759,7 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
     await expect(bpm).toHaveText('30 MPM')
     await expect(preview.locator('.remote-track')).toHaveCount(1)
     expect(await paused(preview)).toBe(true)
-    await song.click()
+    await song.locator('.track-bpm').click()
     await expect.poll(() => paused(preview)).toBe(false)
     await expect
       .poll(() =>
@@ -4336,9 +4367,11 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     await page
       .getByRole('button', { name: '端末から取り込み 1曲', exact: true })
       .click()
-    await page
-      .getByRole('button', { name: 'Lesson 端末から取り込み', exact: true })
-      .click()
+    const lesson = page.getByRole('button', {
+      name: 'Lesson 端末から取り込み',
+      exact: true,
+    })
+    await lesson.locator('.remote-track-time').click()
     await expect.poll(() => paused(page)).toBe(false)
     let settings = await localSettings(page)
     const selectOnly = () =>
@@ -4356,9 +4389,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
     // Explicitly enabled select-only stops current playback and waits for ▶.
-    await page
-      .getByRole('button', { name: 'Lesson 端末から取り込み', exact: true })
-      .click()
+    await lesson.locator('.remote-track-time').click()
     expect(await paused(page)).toBe(true)
     await (
       await openPlayer(page)
@@ -5214,6 +5245,7 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
         memo: track.memo,
         trackNumber: track.trackNumber,
         tags: ['ワルツ'],
+        bpm: 90,
       })
       await window.libraryApi.saveTagPriority(true)
       const entries = [1, 2].map(() => ({
@@ -5372,6 +5404,30 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       .getByRole('button', { name: 'レッスン用 2曲', exact: true })
       .click()
     await expect(page.locator('.remote-track')).toHaveCount(2)
+    const duplicateRows = page.locator('.remote-track')
+    const playlistCommands: { type: string; entryId?: string }[] = []
+    const recordPlaylistCommand = (request: Request) => {
+      if (new URL(request.url()).pathname === '/api/command')
+        playlistCommands.push(request.postDataJSON())
+    }
+    page.on('request', recordPlaylistCommand)
+    await duplicateRows
+      .nth(1)
+      .locator('.remote-track-title .remote-duration')
+      .click()
+    await expect(duplicateRows.nth(1)).toHaveAttribute('aria-current', 'true')
+    await expect(duplicateRows.nth(0)).not.toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+    expect(playlistCommands).toEqual([
+      expect.objectContaining({
+        type: 'selectPlaylist',
+        entryId: expect.any(String),
+      }),
+    ])
+    page.off('request', recordPlaylistCommand)
+    expect(await paused(pc)).toBe(true)
     await expect(
       page.getByRole('button', { name: '再生順', exact: true }),
     ).toHaveCount(0)
@@ -5416,9 +5472,9 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(trackRowTitle.locator('strong')).toHaveText('ワルツ')
     await pc.evaluate(() => window.libraryApi.saveTagPriority(false))
     await expect(trackRowTitle.locator('strong')).toHaveText('ワルツ')
-    await page
-      .getByRole('button', { name: '01 Demo Lesson', exact: true })
-      .click()
+    const pcTempo = trackRowTitle.locator('.track-bpm')
+    await expect(pcTempo).toHaveText('90 BPM')
+    await pcTempo.click()
     const miniTrack = page.locator('.remote-compact-track')
     await expect(miniTrack.locator('strong')).toHaveText('ワルツ')
     await expect(miniTrack.locator('small')).toHaveText('01 Demo')
@@ -6086,7 +6142,7 @@ test('playback modes share the album view and download while connected, without 
     )
     await imported.click()
     await expect(trackTitle(page, 'Local')).toHaveAccessibleDescription(
-      '端末で取り込み',
+      /^端末で取り込み.*0:30$/,
     )
     await page
       .getByRole('button', { name: 'アルバム一覧', exact: true })
@@ -6109,7 +6165,13 @@ test('playback modes share the album view and download while connected, without 
       exact: true,
     })
     await expect(select).toBeDisabled()
-    await expect(select).toHaveAccessibleDescription('PCの曲')
+    await expect(select).toHaveAccessibleDescription(/^PCの曲.*0:30$/)
+    await select.locator('.remote-track-time').click({ force: true })
+    expect(await paused(page)).toBe(true)
+    await expect(select.locator('..')).not.toHaveAttribute(
+      'aria-current',
+      'true',
+    )
     const indicator = select.locator('..').locator('.remote-track-source')
     await expect(indicator).toHaveCount(1)
     await expect(indicator.locator('svg.lucide-monitor')).toBeVisible()
@@ -6134,7 +6196,7 @@ test('playback modes share the album view and download while connected, without 
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
     await expect(select).toBeEnabled()
-    await expect(select).toHaveAccessibleDescription('PCから保存')
+    await expect(select).toHaveAccessibleDescription(/^PCから保存.*0:30$/)
     await expect(indicator).toHaveCount(1)
     await expect(indicator.locator('svg.lucide-circle-check')).toBeVisible()
     await expect(trackActions.locator('.remote-track-menu-source')).toHaveText(
@@ -6152,7 +6214,7 @@ test('playback modes share the album view and download while connected, without 
       .click()
     // Keep the same album open; only the destination changes.
     await expect(select).toBeVisible()
-    await expect(select).toHaveAccessibleDescription('PCから保存')
+    await expect(select).toHaveAccessibleDescription(/^PCから保存.*0:30$/)
     await trackMenu(page, 'PC Song')
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
@@ -6203,7 +6265,7 @@ test('playback modes share the album view and download while connected, without 
     })
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await expect(networkStatus(page)).toContainText('PC未接続')
-    await expect(select).toHaveAccessibleDescription('PCから保存')
+    await expect(select).toHaveAccessibleDescription(/^PCから保存.*0:30$/)
     await trackMenu(page, 'PC Song')
     await expect(save).toHaveCount(0)
     await expect(remove).toBeEnabled()
@@ -6215,7 +6277,7 @@ test('playback modes share the album view and download while connected, without 
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     expect(await paused(page)).toBe(true)
     await expect(select).toBeDisabled()
-    await expect(select).toHaveAccessibleDescription('PCの曲')
+    await expect(select).toHaveAccessibleDescription(/^PCの曲.*0:30$/)
     await trackMenu(page, 'PC Song')
     await expect(save).toBeDisabled()
     await expect(remove).toHaveCount(0)
