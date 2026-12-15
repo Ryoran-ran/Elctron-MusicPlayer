@@ -354,11 +354,162 @@ test('local mute silences the Web Audio output even when the media element ignor
     await page.evaluate(() =>
       window.endOutput.player.command({ type: 'muted', value: false }),
     )
-    await expect.poll(level).toBeGreaterThan(0.05)
+    // The analyser initially still contains samples from the muted window.
+    await expect
+      .poll(async () => {
+        const sample = await reading()
+        return sample && sample.output.rms > 0.05
+          ? sample.output.rms / sample.input.rms
+          : 0
+      })
+      .toBeCloseTo(0.4, 1)
     const restored = (await reading())!
-    expect(restored.output.rms / restored.input.rms).toBeCloseTo(0.4, 1)
     expect(restored.mediaTime).toBeGreaterThanOrEqual(muted.mediaTime)
     expect(restored.sourceRevision).toBe(before.sourceRevision)
+    await page.evaluate(() => window.endOutput.player.dispose())
+  } finally {
+    await browser.close()
+  }
+})
+
+test('WebKit keeps output and position through unrelated deletion while clearing a deleted current track', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 20)
+    await page.locator('#A').click()
+    const state = () =>
+      page.evaluate(() => {
+        const { player, analyser, context } = window.endOutput
+        const samples = new Float32Array(analyser!.fftSize)
+        analyser!.getFloatTimeDomainData(samples)
+        return {
+          track: player.track?.key,
+          position: player.position,
+          outputTime: context!.currentTime,
+          src: player.audio.src,
+          playing: player.playing,
+          rate: player.audio.playbackRate,
+          rms: Math.sqrt(
+            samples.reduce((sum, value) => sum + value ** 2, 0) /
+              samples.length,
+          ),
+        }
+      })
+    const outputLevel = async () => (await state()).rms
+    await expect.poll(outputLevel).toBeGreaterThan(0.05)
+    await page.evaluate(async () => {
+      const { player } = window.endOutput
+      await player.command({ type: 'volume', value: 0.5 })
+      await player.command({ type: 'speed', value: 110 })
+    })
+    const before = await state()
+    await page.evaluate(() => {
+      const { player } = window.endOutput
+      player.discardDeletedSelection(['B'])
+      player.reconcile([player.track!])
+    })
+    await expect
+      .poll(async () => (await state()).position)
+      .toBeGreaterThan(before.position + 0.15)
+    const after = await state()
+    expect(after.outputTime).toBeGreaterThan(before.outputTime)
+    expect(after.rms).toBeGreaterThan(0.05)
+    expect(after.src).toBe(before.src)
+    expect(after.rate).toBe(1.1)
+    await page.evaluate(async () => {
+      const { player } = window.endOutput
+      await player.command({ type: 'toggle' })
+      player.discardDeletedSelection(['B'])
+      player.reconcile([player.track!])
+    })
+    const paused = await state()
+    expect(paused.playing).toBe(false)
+    expect(paused.position).toBeGreaterThanOrEqual(after.position)
+    await page.evaluate(() =>
+      window.endOutput.player.command({ type: 'toggle' }),
+    )
+    await expect.poll(outputLevel).toBeGreaterThan(0.05)
+    expect((await state()).position).toBeGreaterThanOrEqual(paused.position)
+    await page.evaluate(() =>
+      window.endOutput.player.discardDeletedSelection(['A']),
+    )
+    await expect.poll(outputLevel).toBe(0)
+    expect(await state()).toMatchObject({
+      playing: false,
+      position: 0,
+      src: '',
+    })
+    await page.locator('#B').click()
+    await expect.poll(outputLevel).toBeGreaterThan(0.05)
+    expect((await state()).track).toBe('B')
+    await page.evaluate(() => window.endOutput.player.dispose())
+  } finally {
+    await browser.close()
+  }
+})
+
+test('WebKit resumes a paused track and its suspended output from one tap at the retained position twice', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 20)
+    await page.evaluate(() => {
+      const button = document.createElement('button')
+      button.textContent = 'Resume'
+      button.onclick = () =>
+        void window.endOutput.player.command({ type: 'toggle' })
+      document.body.append(button)
+    })
+    await page.locator('#A').click()
+    const read = () =>
+      page.evaluate(() => {
+        const { player, context, analyser } = window.endOutput
+        const bins = new Float32Array(analyser!.frequencyBinCount)
+        analyser!.getFloatFrequencyData(bins)
+        return {
+          position: player.position,
+          outputTime: context!.currentTime,
+          level:
+            bins[Math.round((330 * analyser!.fftSize) / context!.sampleRate)],
+          playing: player.playing,
+          status: player.recoveryStatus(),
+        }
+      })
+    await expect.poll(async () => (await read()).level).toBeGreaterThan(-50)
+    for (let iteration = 0; iteration < 2; iteration++) {
+      const before = await page.evaluate(async () => {
+        const { player, context } = window.endOutput
+        player.audio.pause()
+        await context!.suspend()
+        document.dispatchEvent(new Event('visibilitychange'))
+        return { position: player.position, outputTime: context!.currentTime }
+      })
+      expect(await read()).toMatchObject({
+        ...before,
+        playing: false,
+        status: null,
+      })
+      await page.getByRole('button', { name: 'Resume' }).click()
+      await expect
+        .poll(async () => {
+          const after = await read()
+          return after.playing &&
+            after.status === null &&
+            after.position > before.position &&
+            after.outputTime > before.outputTime
+            ? after.level
+            : -Infinity
+        })
+        .toBeGreaterThan(-50)
+    }
+    expect(
+      await page.evaluate(() => {
+        const { records } = window.endOutput
+        return records.filter((event) => event === 'output-graph-connected')
+          .length
+      }),
+    ).toBe(1)
     await page.evaluate(() => window.endOutput.player.dispose())
   } finally {
     await browser.close()

@@ -183,7 +183,9 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
           groups: [],
           playlists: [{ id: crypto.randomUUID(), name: 'Playlist', entries }],
         })
-        const afterPurge = await api.purgeDeviceTrack(imported.key)
+        const { collections: afterPurge } = await api.purgeDeviceTrack(
+          imported.key,
+        )
         const purged = !(await api.listTracks()).some(
           (track) => track.key === imported.key,
         )
@@ -205,7 +207,9 @@ test('saved metadata transactions isolate PCs, preserve media and local files, c
             },
           ],
         })
-        const afterAlbumPurge = await api.purgeDeviceAlbum(album.key)
+        const { collections: afterAlbumPurge } = await api.purgeDeviceAlbum(
+          album.key,
+        )
         return {
           changed,
           unchanged,

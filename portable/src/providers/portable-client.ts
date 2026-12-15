@@ -373,6 +373,7 @@ export class PortableClient implements MusicClient {
   }
   setTarget(target: Target) {
     this.target = target
+    this.local.playback.setRecoveryEnabled(target === 'local')
     this.publish()
   }
   canPlay(id: number) {
@@ -460,13 +461,14 @@ export class PortableClient implements MusicClient {
     await this.purgeDeviceRecords(() => purgeDeviceAlbum(key))
   }
   private async purgeDeviceRecords(
-    remove: () => Promise<DeviceCollections | undefined>,
+    remove: () => ReturnType<typeof purgeDeviceAlbum>,
   ) {
     if (this.collectionWriting)
       throw new Error('リストの保存が終わるまでお待ちください。')
     this.collectionWriting = true
     try {
-      const collections = await remove()
+      const { keys, collections } = await remove()
+      this.local.playback.discardDeletedSelection(keys)
       if (collections) this.applyDeviceCollections(collections)
     } finally {
       this.collectionWriting = false

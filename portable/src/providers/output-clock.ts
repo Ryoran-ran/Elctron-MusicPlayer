@@ -2,6 +2,7 @@ export interface ClockReading {
   at: number
   mediaTime: number
   contextTime: number
+  outputUnavailable?: boolean
 }
 
 export class OutputClockMonitor {
@@ -19,7 +20,8 @@ export class OutputClockMonitor {
       !previous ||
       reading.at - previous.at > 5000 ||
       reading.at <= previous.at ||
-      !(reading.mediaTime - previous.mediaTime > 0.05) ||
+      (!reading.outputUnavailable &&
+        !(reading.mediaTime - previous.mediaTime > 0.05)) ||
       !Number.isFinite(reading.contextTime)
     ) {
       this.stalledSince = null

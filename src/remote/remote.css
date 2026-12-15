@@ -767,12 +767,6 @@ select {
   font-size: 16px;
   font-weight: 600;
 }
-.remote-row-play {
-  border: 0;
-  background: transparent;
-  color: #8d7bad;
-}
-.remote-track.active .remote-row-play,
 .remote-track.active .remote-track-title strong {
   color: var(--accent);
 }
@@ -856,25 +850,6 @@ select {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.remote-playing-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 16px;
-}
-.remote-playing-indicator i {
-  display: block;
-  width: 3px;
-  height: 7px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-.remote-playing-indicator i:nth-child(2) {
-  height: 15px;
-}
-.remote-playing-indicator i:nth-child(3) {
-  height: 10px;
 }
 .remote-listening {
   position: sticky;
@@ -1806,26 +1781,6 @@ input[type='range'] {
   line-height: 1;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
-}
-.remote-compact-timeline > span {
-  min-width: 5ch;
-  flex-shrink: 0;
-}
-.remote-compact-timeline > span:last-child {
-  text-align: right;
-}
-.remote-compact-progress {
-  flex: 1;
-  min-width: 0;
-  height: 4px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: #e8e1f3;
-}
-.remote-compact-progress > span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
 }
 .remote-player-details {
   position: fixed;

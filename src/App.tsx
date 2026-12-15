@@ -1,4 +1,3 @@
-import { version } from '../package.json'
 import { UpdatePanel } from './components/UpdatePanel'
 import { ToastViewport } from './components/ToastViewport'
 import { ToastStore } from './components/toast-store'
@@ -16,31 +15,23 @@ import {
   ArrowUpRight,
   Disc3,
   FolderOpen,
-  Folder,
   Grid2X2,
-  ImagePlus,
-  Library,
   LoaderCircle,
   Music2,
   Play,
   RefreshCw,
   X,
   Download,
-  Upload,
   Pencil,
   Plus,
   Trash2,
   RotateCcw,
-  Move,
   ListMusic,
-  ListChecks,
   ListPlus,
   Clock,
   Tablet,
   Unplug,
-  Settings,
   Tag,
-  Info,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react'
@@ -56,7 +47,8 @@ import { coverUrl, mediaUrl } from '../shared/types'
 import { Cover } from './components/Cover'
 import { HistoryPanel } from './components/HistoryPanel'
 import { recordHistory } from './features/player/history'
-import { AppIcon } from './components/AppIcon'
+import { AlbumHeader } from './components/AlbumHeader'
+import { LibrarySidebar } from './components/LibrarySidebar'
 import { BackupPanel } from './components/BackupPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import type { BackupProgress, RestoreResult } from '../shared/backup'
@@ -71,7 +63,8 @@ import {
 } from './components/Groups'
 import type { AlbumGroup, AlbumGroupDetails } from '../shared/groups'
 import type { AudioImportDraft, ImportProgress } from '../shared/import'
-import { Player, formatTime } from './components/Player'
+import { Player } from './components/Player'
+import { formatTime } from './features/player/formatTime'
 import { PlaybackSettingsDialog } from './components/PlaybackSettings'
 import { usePlayer } from './features/player/usePlayer'
 import { usePlaybackShortcuts } from './features/player/usePlaybackShortcuts'
@@ -80,12 +73,8 @@ import { RemoteConnection } from './components/RemoteConnection'
 import { AlbumEditor } from './components/AlbumEditor'
 import { AlbumSearch } from './components/AlbumSearch'
 import { AlbumTrackCsvDialog } from './components/AlbumTrackCsvDialog'
-import {
-  DanceStyleBatchDialog,
-  danceStyleBatchLabel,
-} from './components/DanceStyleBatchDialog'
+import { DanceStyleBatchDialog } from './components/DanceStyleBatchDialog'
 import { useTrackSelection } from './components/useTrackSelection'
-import { ALBUM_CSV_EXPORT, ALBUM_CSV_IMPORT } from '../shared/album-track-csv'
 import { CoverEditor } from './components/CoverEditor'
 import {
   PlaylistAddDialog,
@@ -183,7 +172,6 @@ export default function App() {
   const playerBarRef = useRef<HTMLElement>(null)
   useEffect(() => toasts.activate(), [toasts])
   const [enlarged, setEnlarged] = useState(false)
-  const [dragging, setDragging] = useState(false)
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null)
   const [adjustingCover, setAdjustingCover] = useState<Album | null>(null)
   const [editingTrack, setEditingTrack] = useState<Track | null>(null)
@@ -955,12 +943,8 @@ export default function App() {
     }
   }
 
-  async function dropCover(event: React.DragEvent) {
-    event.preventDefault()
-    event.stopPropagation()
-    setDragging(false)
+  async function dropCover(files: File[]) {
     if (!selected || busy) return
-    const files = Array.from(event.dataTransfer.files)
     const file = files[0]
     if (
       files.length !== 1 ||
@@ -1003,99 +987,25 @@ export default function App() {
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => event.preventDefault()}
     >
-      <aside
-        id="library-sidebar"
-        className="sidebar"
-        aria-label="ライブラリのサイドバー"
-      >
-        <div className="brand">
-          <div className="brand-mark">
-            <AppIcon size={42} />
-          </div>
-          <div>
-            <strong>Dance Music</strong>
-            <span>LIBRARY</span>
-          </div>
-        </div>
-        <div className="sidebar-section-label">マイライブラリ</div>
-        <button
-          className={`nav-item ${!showPlaylists && !showGroups && !selectedGroup ? 'active' : ''}`}
-          aria-label={sidebarCollapsed ? 'CD棚' : undefined}
-          title={sidebarCollapsed ? 'CD棚' : undefined}
-          aria-current={
-            !showPlaylists && !showGroups && !selectedGroup ? 'page' : undefined
-          }
-          onClick={openShelf}
-        >
-          <Library size={19} />
-          <span>CD棚</span>
-          <span className="nav-count">{library?.albums.length ?? 0}</span>
-        </button>
-        <button
-          className={`nav-item ${showPlaylists ? 'active' : ''}`}
-          aria-label={sidebarCollapsed ? 'プレイリスト' : undefined}
-          title={sidebarCollapsed ? 'プレイリスト' : undefined}
-          aria-current={showPlaylists ? 'page' : undefined}
-          disabled={busy || !ready || !library}
-          onClick={() => openPlaylist(null)}
-        >
-          <ListMusic size={19} />
-          <span>プレイリスト</span>
-          <span className="nav-count">{library?.playlists?.length ?? 0}</span>
-        </button>
-        <button
-          className={`nav-item ${showGroups || selectedGroup ? 'active' : ''}`}
-          aria-label={sidebarCollapsed ? 'グループ' : undefined}
-          title={sidebarCollapsed ? 'グループ' : undefined}
-          aria-current={showGroups || selectedGroup ? 'page' : undefined}
-          disabled={busy || !ready || !library}
-          onClick={() => openGroup(null)}
-        >
-          <Folder size={19} />
-          <span>グループ</span>
-          <span className="nav-count">{library?.groups.length ?? 0}</span>
-        </button>
-        <div className="sidebar-library">
-          <span className="status-dot" />
-          <span>ローカルライブラリ</span>
-        </div>
-        <div className="sidebar-bottom">
-          <button
-            className="nav-item"
-            aria-label="音源を追加"
-            title={sidebarCollapsed ? '音源を追加' : undefined}
-            disabled={busy || !ready}
-            onClick={() => void beginAudioImport()}
-          >
-            <Download size={19} />
-            <span>音源を追加</span>
-            <ArrowUpRight size={15} />
-          </button>
-          <button
-            className="nav-item"
-            aria-label="設定"
-            title={sidebarCollapsed ? '設定' : undefined}
-            disabled={!ready}
-            onClick={() => setShowSettings(true)}
-          >
-            <Settings size={19} />
-            <span>設定</span>
-          </button>
-          <button
-            className="version"
-            aria-label="アプリのバージョン・更新"
-            title={sidebarCollapsed ? 'アプリのバージョン・更新' : undefined}
-            disabled={!ready}
-            onClick={() => setShowUpdates(true)}
-          >
-            {sidebarCollapsed ? (
-              <Info size={19} aria-hidden="true" />
-            ) : (
-              `Dance Music Library · v${version}`
-            )}
-          </button>
-        </div>
-      </aside>
+      <LibrarySidebar
+        library={library}
+        active={
+          showPlaylists
+            ? 'playlists'
+            : showGroups || selectedGroup
+              ? 'groups'
+              : 'albums'
+        }
+        collapsed={sidebarCollapsed}
+        ready={ready}
+        busy={busy}
+        onShelf={openShelf}
+        onPlaylists={() => openPlaylist(null)}
+        onGroups={() => openGroup(null)}
+        onImport={() => void beginAudioImport()}
+        onSettings={() => setShowSettings(true)}
+        onUpdates={() => setShowUpdates(true)}
+      />
       <div className="workspace">
         <header className="topbar">
           <div className="topbar-library">
@@ -1263,149 +1173,32 @@ export default function App() {
             />
           ) : selected && library ? (
             <>
-              <section className="album-detail">
-                <div
-                  className={`cover-drop ${dragging ? 'dragging' : ''}`}
-                  onDragOver={(event) => {
-                    event.preventDefault()
-                    setDragging(true)
-                  }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={(event) => void dropCover(event)}
-                >
-                  <button
-                    className="cover-zoom"
-                    aria-label="ジャケットを拡大"
-                    onClick={() => setEnlarged(true)}
-                  >
-                    <Cover
-                      key={selected.coverPath}
-                      album={selected}
-                      token={library.token}
-                    />
-                  </button>
-                  <div className="cover-actions">
-                    <button
-                      className="cover-edit"
-                      disabled={busy || !ready}
-                      onClick={() =>
-                        void operation(
-                          () => window.libraryApi.chooseCover(selected.id),
-                          'ジャケット画像を保存しました。',
-                        )
-                      }
-                    >
-                      <ImagePlus size={16} /> 画像を
-                      {selected.coverPath ? '変更' : '登録'}
-                    </button>
-                    {selected.coverPath && (
-                      <button
-                        className="cover-edit"
-                        aria-label="画像の位置を調整"
-                        disabled={busy || !ready}
-                        onClick={() => setAdjustingCover(selected)}
-                      >
-                        <Move size={15} /> 位置を調整
-                      </button>
-                    )}
-                  </div>
-                  <span className="drop-hint">
-                    ドラッグ＆ドロップで画像を登録
-                  </span>
-                </div>
-                <div className="album-information">
-                  <span className="eyebrow accent">YOUR CD COLLECTION</span>
-                  <h1>{selected.title}</h1>
-                  <p>{selected.artist || 'アーティスト未登録'}</p>
-                  <div
-                    className="album-actions"
-                    role="group"
-                    aria-label="アルバムの編集操作"
-                  >
-                    <button
-                      className="button secondary"
-                      disabled={busy || !ready}
-                      onClick={() => setEditingAlbum(selected)}
-                    >
-                      <Pencil size={16} /> 情報を編集
-                    </button>
-                    <TrackMenu
-                      label={`${selected.title}のアルバム操作`}
-                      disabled={busy || !ready}
-                      items={[
-                        {
-                          label: danceStyleBatchLabel,
-                          ariaLabel: danceStyleBatchLabel,
-                          icon: <ListChecks size={16} />,
-                          disabled: !selected.tracks.some(
-                            (track) => !track.missing,
-                          ),
-                          onSelect: () =>
-                            setDanceStyleBatchAlbumId(selected.id),
-                        },
-                        {
-                          label: ALBUM_CSV_EXPORT,
-                          ariaLabel: ALBUM_CSV_EXPORT,
-                          icon: <Download size={16} />,
-                          disabled: !selected.tracks.length,
-                          onSelect: () => void exportAlbumTrackCsv(selected.id),
-                        },
-                        {
-                          label: ALBUM_CSV_IMPORT,
-                          ariaLabel: ALBUM_CSV_IMPORT,
-                          icon: <Upload size={16} />,
-                          disabled: !selected.tracks.length,
-                          onSelect: () => setCsvAlbumId(selected.id),
-                        },
-                        {
-                          label: 'アルバムを削除',
-                          ariaLabel: 'アルバムを削除',
-                          icon: <Trash2 size={16} />,
-                          danger: true,
-                          onSelect: () =>
-                            setDeletingAlbum({
-                              album: selected,
-                              token: library.token,
-                            }),
-                        },
-                      ]}
-                    />
-                  </div>
-                  <TagList tags={selected.tags} />
-                  <div className="album-stats">
-                    <Disc3 size={16} />
-                    <span>{selected.tracks.length}曲</span>
-                    <span>·</span>
-                    <span>
-                      {formatTime(
-                        selected.tracks.reduce(
-                          (sum, track) => sum + (track.duration ?? 0),
-                          0,
-                        ),
-                      )}
-                    </span>
-                  </div>
-                  <p className="folder-label">
-                    <FolderOpen size={14} />
-                    アプリに保存済み
-                    <button
-                      className="saved-folder-button"
-                      disabled={busy || !ready}
-                      title="アプリに保存したアルバムのフォルダをFinderで開く"
-                      onClick={() =>
-                        void openSavedLocation(() =>
-                          window.libraryApi.openAlbumFolder(selected.id),
-                        )
-                      }
-                    >
-                      保存先を開く <ArrowUpRight size={12} />
-                    </button>
-                  </p>
-                  {selected.memo && (
-                    <p className="album-memo">{selected.memo}</p>
-                  )}
-                </div>
-              </section>
+              <AlbumHeader
+                album={selected}
+                token={library.token}
+                disabled={busy || !ready}
+                onZoom={() => setEnlarged(true)}
+                onChooseCover={() =>
+                  void operation(
+                    () => window.libraryApi.chooseCover(selected.id),
+                    'ジャケット画像を保存しました。',
+                  )
+                }
+                onAdjustCover={() => setAdjustingCover(selected)}
+                onDropCover={(files) => void dropCover(files)}
+                onEdit={() => setEditingAlbum(selected)}
+                onEditStyles={() => setDanceStyleBatchAlbumId(selected.id)}
+                onExportCsv={() => void exportAlbumTrackCsv(selected.id)}
+                onImportCsv={() => setCsvAlbumId(selected.id)}
+                onDelete={() =>
+                  setDeletingAlbum({ album: selected, token: library.token })
+                }
+                onOpenFolder={() =>
+                  void openSavedLocation(() =>
+                    window.libraryApi.openAlbumFolder(selected.id),
+                  )
+                }
+              />
               <AudioDropZone
                 label="このアルバムに音源を追加"
                 disabled={busy || !ready || audioImportDraft !== null}
@@ -1591,9 +1384,6 @@ export default function App() {
                                 )
                               }
                             >
-                              {tagHeading && (
-                                <strong title={tagHeading}>{tagHeading}</strong>
-                              )}
                               <TrackTagTitle
                                 title={track.title}
                                 otherTagCount={
@@ -1601,7 +1391,7 @@ export default function App() {
                                     ? otherTrackTags(track.tags).length
                                     : 0
                                 }
-                                primary={!tagHeading}
+                                tagHeading={tagHeading}
                                 status={tagPriority ? missingStatus : null}
                               />
                               {!tagPriority && (
@@ -1818,9 +1608,6 @@ export default function App() {
                             player.selectTrack(album, track, library.token)
                           }
                         >
-                          {tagHeading && (
-                            <strong title={tagHeading}>{tagHeading}</strong>
-                          )}
                           <TrackTagTitle
                             title={track.title}
                             otherTagCount={
@@ -1828,7 +1615,7 @@ export default function App() {
                                 ? otherTrackTags(track.tags).length
                                 : 0
                             }
-                            primary={!tagHeading}
+                            tagHeading={tagHeading}
                             status={
                               tagPriority && track.missing
                                 ? 'ファイルが見つかりません'

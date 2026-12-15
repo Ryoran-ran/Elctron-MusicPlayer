@@ -117,6 +117,7 @@ export class LocalPlayback {
   private readonly outputClock = new OutputClockMonitor()
   private recovery: OutputRecovery | null = null
   private automaticRecoveryUsed = false
+  private recoveryEnabled = true
   private signalProbe: PlaybackSignalProbe | null = null
   private signalTimer: ReturnType<typeof setTimeout> | null = null
   private observedAudioSession: (EventTarget & { state?: string }) | null = null
@@ -356,14 +357,21 @@ export class LocalPlayback {
     }
     this.diagnostic(`media:${event.type}`)
   }
+  private get audioInterrupted() {
+    const session = this.observedAudioSession?.state
+    return (
+      session === 'interrupted' ||
+      (String(this.output?.state) === 'interrupted' && session !== 'active')
+    )
+  }
   private canMonitorOutput() {
     return (
       !this.disposed &&
       !this.loadingTrack &&
       !this.recovery &&
       !!this.track &&
-      this.output?.state === 'running' &&
-      this.observedAudioSession?.state !== 'interrupted' &&
+      !!this.output &&
+      !this.audioInterrupted &&
       !this.audio.paused &&
       !this.audio.ended &&
       !this.audio.seeking &&
@@ -390,23 +398,37 @@ export class LocalPlayback {
     this.signalTimer = setTimeout(() => {
       this.signalTimer = null
       this.sampleSignal('interval')
-      if (this.canMonitorOutput()) {
+      if (
+        this.recoveryEnabled &&
+        !this.muted &&
+        this.volume > 0 &&
+        this.canMonitorOutput()
+      ) {
         const stall = this.outputClock.observe({
           at: performance.now(),
           mediaTime: this.audio.currentTime,
           contextTime: this.output!.currentTime,
+          outputUnavailable: this.output!.state !== 'running',
         })
         if (stall) {
-          this.diagnostic('output-stall-detected', stall)
+          this.diagnostic('output-stall-detected', {
+            ...stall,
+            outputState: this.output!.state,
+          })
           void this.recover('automatic')
           return
         }
-      }
+      } else this.outputClock.reset()
       this.syncSignalSampling()
     }, SIGNAL_INTERVAL_MS)
   }
   private sampleSignal(reason: 'interval' | 'user-report') {
-    if (!this.canMonitorOutput() || !this.signalProbe?.available) return
+    if (
+      !this.canMonitorOutput() ||
+      this.output?.state !== 'running' ||
+      !this.signalProbe?.available
+    )
+      return
     const reading = this.signalProbe!.sample({
       at: performance.now(),
       sourceRevision: this.sourceRevision,
@@ -441,9 +463,10 @@ export class LocalPlayback {
   private audioSessionChanged = () => {
     this.diagnostic('audio-session-state')
     this.stopSignalSampling()
-    if (this.observedAudioSession?.state === 'interrupted')
+    if (this.audioInterrupted) {
       this.pauseRecovery('audio-interrupted')
-    this.syncSignalSampling()
+      this.buffering()
+    } else this.audible()
   }
   get track() {
     return (this.pendingLoad?.selection ?? this.selection)?.track ?? null
@@ -606,6 +629,7 @@ export class LocalPlayback {
     clearTimeout(this.fadeLeadTimer)
     if (
       !this.recovery &&
+      !this.audioInterrupted &&
       !this.audio.paused &&
       !this.audio.seeking &&
       this.audio.readyState >= 2 &&
@@ -707,13 +731,26 @@ export class LocalPlayback {
     if (String(this.output?.state) === 'interrupted')
       this.pauseRecovery('audio-interrupted')
     if (this.output?.state === 'running') this.audible()
-    else this.buffering()
+    else {
+      this.buffering()
+      this.syncSignalSampling()
+    }
   }
   recoveryStatus = () =>
     this.recovery ? (this.recovery.controller ? 'repairing' : 'manual') : null
 
   recoverOutput = () => {
-    if (this.recoveryStatus() === 'manual') void this.recover('manual')
+    if (this.recoveryStatus() === 'manual' || (!this.recovery && this.playing))
+      void this.recover('manual')
+  }
+
+  setRecoveryEnabled(enabled: boolean) {
+    this.recoveryEnabled = enabled
+    if (!enabled) {
+      this.pauseRecovery('playback-target-changed')
+      this.outputClock.reset()
+    }
+    this.syncSignalSampling()
   }
 
   private pauseRecovery(reason: string) {
@@ -725,11 +762,16 @@ export class LocalPlayback {
     this.notify()
   }
 
-  private async recover(trigger: 'automatic' | 'manual') {
+  private async recover(trigger: 'automatic' | 'manual' | 'resume') {
     if (
+      !this.recoveryEnabled ||
+      this.observedAudioSession?.state === 'interrupted' ||
       this.loadingTrack ||
       !this.track ||
       !this.url ||
+      this.pendingSeek ||
+      this.waiting !== null ||
+      this.fade.settling ||
       this.recovery?.controller ||
       this.disposed
     )
@@ -766,17 +808,13 @@ export class LocalPlayback {
     })
     this.notify()
     let method: 'resume' | 'rebuild' =
-      trigger === 'automatic' ? 'resume' : 'rebuild'
+      trigger === 'manual' ? 'rebuild' : 'resume'
     try {
-      if (method === 'resume') {
+      if (trigger === 'resume') {
+        await this.playDuringRecovery(signal, recovery.position)
+      } else if (trigger === 'automatic') {
         try {
-          const output = this.output!
-          await withOutputDeadline(output.suspend(), 1400, signal)
-          signal.throwIfAborted()
-          await withOutputDeadline(output.resume(), 1400, signal)
-          signal.throwIfAborted()
-          await withOutputDeadline(this.audio.play(), 3000, signal)
-          await verifyOutputClock(output, signal)
+          await this.restartOutput(signal)
         } catch (error) {
           signal.throwIfAborted()
           this.diagnostic('output-recovery-attempt-failed', {
@@ -789,21 +827,7 @@ export class LocalPlayback {
       if (method === 'rebuild') {
         signal.throwIfAborted()
         this.replaceAudio(recovery.position)
-        // Both calls start in the user's tap for manual recovery. Waiting for
-        // metadata or resume() first can lose iOS's user activation.
-        const ready = this.prepareOutput()
-        await withOutputDeadline(
-          Promise.all([ready, this.audio.play()]),
-          4500,
-          signal,
-        )
-        signal.throwIfAborted()
-        if (!this.output)
-          throw new DOMException(
-            'AudioContext unavailable',
-            'NotSupportedError',
-          )
-        await verifyOutputClock(this.output, signal)
+        await this.playDuringRecovery(signal)
       }
       signal.throwIfAborted()
       if (
@@ -841,6 +865,32 @@ export class LocalPlayback {
       })
       this.notify()
     }
+  }
+
+  private async restartOutput(signal: AbortSignal) {
+    const output = this.output!
+    if (output.state === 'running')
+      await withOutputDeadline(output.suspend(), 1400, signal)
+    signal.throwIfAborted()
+    await withOutputDeadline(output.resume(), 1400, signal)
+    signal.throwIfAborted()
+    await withOutputDeadline(this.audio.play(), 3000, signal)
+    await verifyOutputClock(output, signal)
+  }
+
+  private async playDuringRecovery(signal: AbortSignal, position?: number) {
+    // Both calls start in the same tap so WebKit retains user activation.
+    await withOutputDeadline(
+      Promise.all([this.prepareOutput(), this.audio.play()]),
+      4500,
+      signal,
+    )
+    signal.throwIfAborted()
+    if (position !== undefined && this.mediaPosition > position + 0.25)
+      throw new DOMException('Output started after the media', 'PositionError')
+    if (!this.output)
+      throw new DOMException('AudioContext unavailable', 'NotSupportedError')
+    await verifyOutputClock(this.output, signal)
   }
 
   private replaceAudio(position: number) {
@@ -901,7 +951,6 @@ export class LocalPlayback {
     if (current.reserved?.kind === 'final' && direction === 1) return null
     if (automatic && this.settings.mode === 'repeat-track') return current
     const anchor = current.reserved?.resume ?? current
-    if (current.reserved && direction === -1) return anchor
     const { items } = anchor.context
     const index = items.findIndex((item) =>
       anchor.entryId
@@ -909,6 +958,7 @@ export class LocalPlayback {
         : item.track.key === anchor.track.key,
     )
     if (index < 0) return null
+    if (current.reserved && direction === -1) return anchor
     let next = index + direction
     if (automatic && this.settings.mode === 'repeat-album')
       next = (next + items.length) % items.length
@@ -1283,14 +1333,23 @@ export class LocalPlayback {
   }
   clear() {
     this.stop(false)
-    this.selection = null
     this.reservation = null
+    this.releaseSelection()
+    this.notify()
+  }
+  private releaseSelection() {
+    this.selection = null
     this.audio.removeAttribute('src')
     this.audio.load()
     if (this.url) URL.revokeObjectURL(this.url)
     this.url = null
     this.leadIn = null
-    this.notify()
+  }
+  discardDeletedSelection(keys: readonly string[]) {
+    const current = this.track
+    if (current && keys.includes(current.key)) this.clear()
+    else if (this.selection && keys.includes(this.selection.track.key))
+      this.releaseSelection()
   }
   updateContext(context: LocalPlaybackContext) {
     const pending = this.pendingLoad?.selection
@@ -1300,6 +1359,7 @@ export class LocalPlayback {
       if (anchor?.context.id !== context.id) continue
       updated = true
       if (
+        !current?.reserved &&
         anchor.entryId &&
         !context.items.some((item) => item.entryId === anchor.entryId)
       ) {
@@ -1307,7 +1367,7 @@ export class LocalPlayback {
           this.clear()
           return
         }
-        this.selection = null
+        this.releaseSelection()
       } else anchor.context = context
     }
     if (!updated) return
@@ -1318,9 +1378,11 @@ export class LocalPlayback {
     const previousTitle = this.track?.title
     const previousAlbum = this.track?.album
     const available = new Map(tracks.map((track) => [track.key, track]))
-    if (this.track && !available.has(this.track.key)) this.clear()
-    if (this.selection && !available.has(this.selection.track.key))
-      this.selection = null
+    this.discardDeletedSelection(
+      [this.track, this.selection?.track].flatMap((track) =>
+        track && !available.has(track.key) ? [track.key] : [],
+      ),
+    )
     if (this.reservation && !available.has(this.reservation.track.key)) {
       this.reservation = null
       this.error = '予約した曲が端末から削除されたため、予約を解除しました。'
@@ -1401,12 +1463,23 @@ export class LocalPlayback {
           ++this.revision
           this.countdown.cancel()
         } else if (!this.playing) {
-          await this.begin(
-            (this.restart || this.fade.settling) &&
-              this.settings.startDelayEnabled
-              ? this.settings.startDelay
-              : 0,
+          if (
+            !this.restart &&
+            !this.pendingSeek &&
+            !this.fade.settling &&
+            this.output &&
+            this.output.state !== 'running'
           )
+            await this.recover(
+              this.output.state === 'closed' ? 'manual' : 'resume',
+            )
+          else
+            await this.begin(
+              (this.restart || this.fade.settling) &&
+                this.settings.startDelayEnabled
+                ? this.settings.startDelay
+                : 0,
+            )
         } else {
           ++this.revision
           if (this.pendingSeek) this.pendingSeek.resume = false
