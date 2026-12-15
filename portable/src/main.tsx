@@ -7,11 +7,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { version } from '../package.json'
-import {
-  RemoteApp,
-  type PlayerDetailsSide,
-  type RemoteHeaderContext,
-} from '../../src/remote/RemoteApp'
+import { RemoteApp, type RemoteHeaderContext } from '../../src/remote/RemoteApp'
 import type { RemoteAlbumMenu } from '../../src/remote/RemoteAlbumActions'
 import { RemoteProvider } from './providers/remote'
 import { LocalPlayback } from './providers/local'
@@ -46,8 +42,6 @@ import {
   LockKeyholeOpen,
   LoaderCircle,
   RotateCw,
-  SlidersHorizontal,
-  HardDrive,
   RefreshCw,
   PanelLeftClose,
   PanelLeftOpen,
@@ -55,8 +49,6 @@ import {
   Upload,
   CloudDownload,
   Settings2,
-  ScanQrCode,
-  ChevronRight,
   ImagePlus,
   Move,
   ListOrdered,
@@ -65,13 +57,12 @@ import {
   Plus,
   Trash2,
   Undo2,
-  Activity,
 } from 'lucide-react'
 import { AppIcon } from '../../src/components/AppIcon'
 import { TempoUnitSetting } from '../../src/components/TempoUnitSetting'
 import type { TempoUnit } from '../../shared/tempo'
 import { danceStyleBatchLabel } from '../../src/components/DanceStyleBatchDialog'
-import { PortableDrawer } from './PortableDrawer'
+import { PortableDrawer, type ManagementPage } from './PortableDrawer'
 import { PortablePage } from './PortablePage'
 import { PortableStoragePage } from './PortableStoragePage'
 import { PortableAudioImport } from './PortableAudioImport'
@@ -81,9 +72,9 @@ import {
   PortableLibraryEditors,
   type LibraryEditor,
 } from './PortableLibraryEditors'
+import type { PlayerDetailsSide } from '../../src/remote/RemotePlayerDetails'
 import type { RemoteLibraryAction } from '../../src/remote/useRemoteActionMenu'
-import { PortableQRScanner } from './PortableQRScanner'
-import { PortableQRPhoto } from './PortableQRPhoto'
+import { PortableConnectionPage } from './PortableConnectionPage'
 import { PortableDiagnostics } from './PortableDiagnostics'
 import { DiagnosticJournal, DIAGNOSTIC_REVISION } from './diagnostics/journal'
 import { diagnosticPersistence } from './storage/diagnostics'
@@ -99,8 +90,6 @@ import { usePlaybackShortcuts } from '../../src/features/player/usePlaybackShort
 import './portable.css'
 
 type Target = 'local' | 'remote'
-type ManagementPage =
-  'connection' | 'import' | 'storage' | 'diagnostics' | 'display'
 const message = (error: unknown) =>
   error instanceof DOMException && error.name === 'QuotaExceededError'
     ? '保存容量が不足しています。既存の音源は変更していません。'
@@ -170,11 +159,6 @@ function App() {
   const connectionNoticeShown = useRef(false)
   const [toasts] = useState(() => new ToastStore())
   const [menuOpen, setMenuOpen] = useState(false)
-  const [scannerOpen, setScannerOpen] = useState(false)
-  const [photoBusy, setPhotoBusy] = useState(false)
-  const scannerButton = useRef<HTMLButtonElement>(null)
-  const connectionInput = useRef<HTMLInputElement>(null)
-  const nameInput = useRef<HTMLInputElement>(null)
   const menuButton = useRef<HTMLButtonElement>(null)
   const managementButton = useRef<HTMLButtonElement>(null)
   const [desktop, setDesktop] = useState(
@@ -291,16 +275,10 @@ function App() {
       )
     return () => toasts.dispose()
   }, [launch, toasts])
-  const closeScanner = useCallback(() => setScannerOpen(false), [])
-  const pasteConnection = useCallback(() => {
-    setScannerOpen(false)
-  }, [])
   const readConnection = useCallback(
     (value: string) => {
       updateConnection(value)
       setConnectionError(null)
-      setScannerOpen(false)
-      requestAnimationFrame(() => nameInput.current?.focus())
       notify(
         '接続先を読み取りました。端末名を確認して「PCへ接続・登録」を押してください。',
       )
@@ -1243,6 +1221,79 @@ function App() {
       )
     await remote.release()
   }
+  function registerPC() {
+    setConnectionError(null)
+    void action(async () => {
+      try {
+        await leaveOldPC()
+        await remote.register(connection, name)
+        if (remote.snapshot().connected) {
+          notify('PCに接続しました。', 'success')
+          if (remote.pair) {
+            setConnection(remote.pair.base)
+            rememberConnection(remote.pair.base, name)
+          }
+        }
+        await refresh()
+        if (remote.pair) await setSetting('pc', remote.pair.base)
+      } catch (error) {
+        setConnectionError(message(error))
+        throw error
+      }
+    }, true)
+  }
+  function reconnectPC(pair: SavedPair) {
+    void action(async () => {
+      if (remote.pair?.base !== pair.base) await leaveOldPC()
+      await remote.connect(pair)
+      setConnection(pair.base)
+      setName(pair.name)
+      nameRef.current = pair.name
+      rememberConnection(pair.base, pair.name)
+      if (remote.snapshot().connected) notify('PCに接続しました。', 'success')
+      await setSetting('pc', pair.base)
+    }, true)
+  }
+  function forgetPC(pair: SavedPair) {
+    void action(async () => {
+      if (
+        !confirm(
+          'この端末の接続情報を消去しますか？ PC側の登録解除はPCの端末管理から行ってください。',
+        )
+      )
+        return
+      if (remote.pair?.base === pair.base) {
+        if (state.connected) await remote.release()
+        remote.disconnect()
+      }
+      await forgetPair(pair.base)
+      if (
+        connectionBase(readConnectionPreferences()?.url ?? '') === pair.base
+      ) {
+        clearConnectionURL(name)
+        setRegistrationConnection('')
+      }
+      if (connectionBase(connection) === pair.base) setConnection('')
+      if ((await getSetting('pc')) === pair.base) await setSetting('pc', null)
+      await refresh()
+    })
+  }
+  function clearSavedConnectionURL() {
+    if (
+      !confirm(
+        '保存した入力URLを消去しますか？ 登録済みPCと保存した音源は残ります。',
+      )
+    )
+      return
+    try {
+      clearConnectionURL(name)
+      setRegistrationConnection('')
+      setConnection('')
+      setConnectionError(null)
+    } catch {
+      reportError('保存したURLを消去できませんでした。')
+    }
+  }
   const closeMenu = () => setMenuOpen(false)
   const openPage = (next: ManagementPage, trigger: HTMLButtonElement) => {
     pageReturnFocus.current = menuOpen
@@ -1251,10 +1302,7 @@ function App() {
     closeMenu()
     setPage(next)
   }
-  const closePage = () => {
-    setScannerOpen(false)
-    setPage(null)
-  }
+  const closePage = () => setPage(null)
   const connecting = state.phase === 'loading'
   const connectionStatus = connecting
     ? 'PC接続処理中'
@@ -1481,7 +1529,6 @@ function App() {
         }
         header={header}
         desktopLayout={desktop}
-        compactPlayer={!desktop}
         sidebarLayout={sidebarOpen ? 'full' : 'compact'}
         playerDetailsSide={playerDetailsSide}
         onPlayerDetailsSideChange={(side) => {
@@ -1614,210 +1661,33 @@ function App() {
           )
           if (page === 'connection') {
             return (
-              <PortablePage
-                key="connection"
-                title="PC接続・登録"
+              <PortableConnectionPage
                 onClose={closePage}
                 returnFocusRef={pageReturnFocus}
+                status={connectionInfo}
+                reconnectButton={reconnectButton}
+                initialized={initialized}
+                busy={busy}
+                transferring={!!download}
+                connection={connection}
+                name={name}
+                registrationURL={registrationConnection}
+                connectionError={connectionError}
+                registered={registered}
+                onReadConnection={readConnection}
+                onChangeConnection={updateConnection}
+                onChangeName={(value) => {
+                  setName(value)
+                  nameRef.current = value
+                  rememberConnection(connection, value)
+                }}
+                onRegister={registerPC}
+                onClearURL={clearSavedConnectionURL}
+                onReconnect={reconnectPC}
+                onForget={forgetPC}
               >
-                <section
-                  className="portable-panel portable-connection-status"
-                  aria-label="接続状態"
-                >
-                  <h2>接続状態</h2>
-                  {connectionInfo}
-                  {reconnectButton}
-                </section>
-                <section className="portable-panel" aria-label="端末登録">
-                  <h2>端末登録</h2>
-                  <p>
-                    PCの「端末接続」で「スマホでの再生・音源保存を許可」をオンにし、QRコードを読み取ってください。
-                  </p>
-                  <button
-                    type="button"
-                    className="portable-scan-button"
-                    ref={scannerButton}
-                    disabled={busy || !initialized || !!download || photoBusy}
-                    onClick={() => setScannerOpen(true)}
-                  >
-                    <ScanQrCode size={20} />
-                    QRコードを読み取る
-                  </button>
-                  <PortableQRPhoto
-                    onRead={readConnection}
-                    onBusyChange={setPhotoBusy}
-                    disabled={busy || !!download}
-                  />
-                  <p className="portable-home-registration">
-                    ホーム画面版で使う場合は、先にホーム画面へ追加し、そのアイコンから開いて登録してください。
-                  </p>
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      setConnectionError(null)
-                      void action(async () => {
-                        try {
-                          await leaveOldPC()
-                          await remote.register(connection, name)
-                          if (remote.snapshot().connected)
-                            notify('PCに接続しました。', 'success')
-                          if (remote.pair && remote.snapshot().connected) {
-                            setConnection(remote.pair.base)
-                            rememberConnection(remote.pair.base, name)
-                          }
-                          await refresh()
-                          if (remote.pair)
-                            await setSetting('pc', remote.pair.base)
-                        } catch (error) {
-                          setConnectionError(message(error))
-                          throw error
-                        }
-                      }, true)
-                    }}
-                  >
-                    <label>
-                      初回登録用URL・接続用URL
-                      <input
-                        ref={connectionInput}
-                        value={connection}
-                        onChange={(event) =>
-                          updateConnection(event.target.value)
-                        }
-                        disabled={busy || !initialized}
-                        maxLength={4096}
-                        autoComplete="off"
-                        spellCheck={false}
-                        required
-                      />
-                    </label>
-                    <label>
-                      端末名
-                      <input
-                        ref={nameInput}
-                        value={name}
-                        onChange={(event) => {
-                          setName(event.target.value)
-                          nameRef.current = event.target.value
-                          rememberConnection(connection, event.target.value)
-                        }}
-                        disabled={busy || !initialized}
-                        maxLength={40}
-                        required
-                      />
-                    </label>
-                    {registrationConnection && (
-                      <label>
-                        保存した初回登録用URL
-                        <input
-                          value={registrationConnection}
-                          readOnly
-                          spellCheck={false}
-                          autoComplete="off"
-                        />
-                      </label>
-                    )}
-                    <p className="portable-connection-hint">
-                      初回登録用URLが使用済みの場合は、PCで新しいQRコードを表示してください。
-                    </p>
-                    <button
-                      disabled={busy || !initialized || !!download || photoBusy}
-                    >
-                      {busy ? '接続・登録中…' : 'PCへ接続・登録'}
-                    </button>
-                    {connectionError && (
-                      <p className="remote-error" role="alert">
-                        {connectionError}
-                      </p>
-                    )}
-                  </form>
-                  <button
-                    disabled={busy || !initialized || !!download || photoBusy}
-                    onClick={() => {
-                      if (
-                        !confirm(
-                          '保存した入力URLを消去しますか？ 登録済みPCと保存した音源は残ります。',
-                        )
-                      )
-                        return
-                      try {
-                        clearConnectionURL(name)
-                        setRegistrationConnection('')
-                        setConnection('')
-                        setConnectionError(null)
-                      } catch {
-                        reportError('保存したURLを消去できませんでした。')
-                      }
-                    }}
-                  >
-                    保存した入力URLを消去
-                  </button>
-                </section>
-                {registered.length > 0 && (
-                  <section className="portable-panel" aria-label="登録済みPC">
-                    <h2>登録済みPC</h2>
-                    {registered.map((pair) => (
-                      <div className="portable-pair" key={pair.base}>
-                        <button
-                          disabled={busy || !!download}
-                          onClick={() =>
-                            void action(async () => {
-                              if (remote.pair?.base !== pair.base)
-                                await leaveOldPC()
-                              await remote.connect(pair)
-                              setConnection(pair.base)
-                              setName(pair.name)
-                              nameRef.current = pair.name
-                              rememberConnection(pair.base, pair.name)
-                              if (remote.snapshot().connected)
-                                notify('PCに接続しました。', 'success')
-                              await setSetting('pc', pair.base)
-                            }, true)
-                          }
-                        >
-                          PCへ再接続（{pair.name}）
-                        </button>
-                        <small>{pair.base}</small>
-                        <button
-                          disabled={busy || !!download}
-                          aria-label={`${pair.name}の接続情報を消去`}
-                          onClick={() =>
-                            void action(async () => {
-                              if (
-                                !confirm(
-                                  'この端末の接続情報を消去しますか？ PC側の登録解除はPCの端末管理から行ってください。',
-                                )
-                              )
-                                return
-                              if (remote.pair?.base === pair.base) {
-                                if (state.connected) await remote.release()
-                                remote.disconnect()
-                              }
-                              await forgetPair(pair.base)
-                              if (
-                                connectionBase(
-                                  readConnectionPreferences()?.url ?? '',
-                                ) === pair.base
-                              ) {
-                                clearConnectionURL(name)
-                                setRegistrationConnection('')
-                              }
-                              if (connectionBase(connection) === pair.base) {
-                                setConnection('')
-                              }
-                              if ((await getSetting('pc')) === pair.base)
-                                await setSetting('pc', null)
-                              await refresh()
-                            })
-                          }
-                        >
-                          接続情報を消去
-                        </button>
-                      </div>
-                    ))}
-                  </section>
-                )}
                 <ToastViewport store={toasts} />
-              </PortablePage>
+              </PortableConnectionPage>
             )
           }
           if (page === 'display') {
@@ -1983,113 +1853,17 @@ function App() {
               <PortableDrawer
                 onClose={closeMenu}
                 returnFocusRef={desktop ? managementButton : menuButton}
+                connectionInfo={connectionInfo}
+                reconnectButton={reconnectButton}
+                onOpenPage={openPage}
+                onOpenSettings={() => {
+                  closeMenu()
+                  controls.openSettings()
+                }}
+                settingsDisabled={controls.settingsDisabled}
+                offlineReady={offlineReady}
+                offlineError={offlineError}
               >
-                <section
-                  className="portable-menu-section portable-menu-connection"
-                  aria-label="接続と端末情報"
-                >
-                  <h3>接続・端末情報</h3>
-                  {connectionInfo}
-                  <div className="portable-menu-connection-actions">
-                    <button
-                      onClick={(event) =>
-                        openPage('connection', event.currentTarget)
-                      }
-                    >
-                      <Wifi size={17} />
-                      PC接続・登録
-                    </button>
-                    {reconnectButton}
-                  </div>
-                </section>
-                <section
-                  className="portable-menu-section"
-                  aria-labelledby="portable-menu-playback"
-                >
-                  <h3 id="portable-menu-playback">再生・表示</h3>
-                  <div className="portable-menu-list">
-                    <button
-                      disabled={controls.settingsDisabled}
-                      onClick={() => {
-                        closeMenu()
-                        controls.openSettings()
-                      }}
-                    >
-                      <SlidersHorizontal size={18} />
-                      再生設定
-                      <ChevronRight className="portable-menu-arrow" size={17} />
-                    </button>
-                    <button
-                      onClick={(event) =>
-                        openPage('display', event.currentTarget)
-                      }
-                    >
-                      <Settings2 size={18} />
-                      表示設定
-                      <ChevronRight className="portable-menu-arrow" size={17} />
-                    </button>
-                  </div>
-                </section>
-                <section
-                  className="portable-menu-section"
-                  aria-labelledby="portable-menu-library"
-                >
-                  <h3 id="portable-menu-library">音源管理</h3>
-                  <div className="portable-menu-list">
-                    <button
-                      onClick={(event) =>
-                        openPage('import', event.currentTarget)
-                      }
-                    >
-                      <Download size={18} />
-                      音源を取り込む
-                      <ChevronRight className="portable-menu-arrow" size={17} />
-                    </button>
-                    <button
-                      onClick={(event) =>
-                        openPage('storage', event.currentTarget)
-                      }
-                    >
-                      <HardDrive size={18} />
-                      保存管理
-                      <ChevronRight className="portable-menu-arrow" size={17} />
-                    </button>
-                  </div>
-                </section>
-                <section
-                  className="portable-menu-section"
-                  aria-labelledby="portable-menu-app"
-                >
-                  <h3 id="portable-menu-app">アプリ管理</h3>
-                  <div className="portable-menu-list">
-                    <button
-                      onClick={(event) =>
-                        openPage('diagnostics', event.currentTarget)
-                      }
-                    >
-                      <Activity size={18} />
-                      再生の診断
-                      <ChevronRight className="portable-menu-arrow" size={17} />
-                    </button>
-                    <button onClick={() => window.location.reload()}>
-                      <RotateCw size={18} />
-                      ページを再読み込み
-                    </button>
-                  </div>
-                </section>
-                <footer className="portable-menu-footer">
-                  <p role="status">
-                    {offlineReady
-                      ? 'オフライン利用可能（アプリ本体）'
-                      : offlineError
-                        ? 'オフライン利用の準備ができていません'
-                        : 'アプリ本体をオフライン保存中'}
-                  </p>
-                  {offlineError && (
-                    <p className="remote-error">{offlineError}</p>
-                  )}
-                  <small>Dance Music Portable · v{version}</small>
-                </footer>
                 <ToastViewport store={toasts} />
               </PortableDrawer>
             )
@@ -2106,7 +1880,6 @@ function App() {
         savedTrackIds={client.savedTrackIds}
         downloadableTrackIds={client.downloadableTrackIds}
         canPlayTrack={(id) => client.canPlay(id)}
-        sharedLibrary
         libraryViewReady={initialized && !connecting}
       />
       {libraryEditor && (
@@ -2200,16 +1973,6 @@ function App() {
             </button>
           </div>
         </PortableLibraryDialog>
-      )}
-      {scannerOpen && page === 'connection' && (
-        <PortableQRScanner
-          onRead={readConnection}
-          onClose={closeScanner}
-          onPaste={pasteConnection}
-          returnFocusRef={scannerButton}
-          connectionInputRef={connectionInput}
-          nameInputRef={nameInput}
-        />
       )}
       {switchTo && (
         <div

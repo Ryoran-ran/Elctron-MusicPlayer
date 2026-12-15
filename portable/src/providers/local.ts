@@ -811,29 +811,10 @@ export class LocalPlayback {
       trigger === 'manual' ? 'rebuild' : 'resume'
     try {
       if (trigger === 'resume') {
-        // Begin both operations within the same tap. Awaiting resume() before
-        // calling play() can lose WebKit's user activation.
-        await withOutputDeadline(
-          Promise.all([this.prepareOutput(), this.audio.play()]),
-          4500,
-          signal,
-        )
-        if (this.mediaPosition > recovery.position + 0.25)
-          throw new DOMException(
-            'Output started after the media',
-            'PositionError',
-          )
-        await verifyOutputClock(this.output!, signal)
-      } else if (method === 'resume') {
+        await this.playDuringRecovery(signal, recovery.position)
+      } else if (trigger === 'automatic') {
         try {
-          const output = this.output!
-          if (output.state === 'running')
-            await withOutputDeadline(output.suspend(), 1400, signal)
-          signal.throwIfAborted()
-          await withOutputDeadline(output.resume(), 1400, signal)
-          signal.throwIfAborted()
-          await withOutputDeadline(this.audio.play(), 3000, signal)
-          await verifyOutputClock(output, signal)
+          await this.restartOutput(signal)
         } catch (error) {
           signal.throwIfAborted()
           this.diagnostic('output-recovery-attempt-failed', {
@@ -846,21 +827,7 @@ export class LocalPlayback {
       if (method === 'rebuild') {
         signal.throwIfAborted()
         this.replaceAudio(recovery.position)
-        // Both calls start in the user's tap for manual recovery. Waiting for
-        // metadata or resume() first can lose iOS's user activation.
-        const ready = this.prepareOutput()
-        await withOutputDeadline(
-          Promise.all([ready, this.audio.play()]),
-          4500,
-          signal,
-        )
-        signal.throwIfAborted()
-        if (!this.output)
-          throw new DOMException(
-            'AudioContext unavailable',
-            'NotSupportedError',
-          )
-        await verifyOutputClock(this.output, signal)
+        await this.playDuringRecovery(signal)
       }
       signal.throwIfAborted()
       if (
@@ -898,6 +865,32 @@ export class LocalPlayback {
       })
       this.notify()
     }
+  }
+
+  private async restartOutput(signal: AbortSignal) {
+    const output = this.output!
+    if (output.state === 'running')
+      await withOutputDeadline(output.suspend(), 1400, signal)
+    signal.throwIfAborted()
+    await withOutputDeadline(output.resume(), 1400, signal)
+    signal.throwIfAborted()
+    await withOutputDeadline(this.audio.play(), 3000, signal)
+    await verifyOutputClock(output, signal)
+  }
+
+  private async playDuringRecovery(signal: AbortSignal, position?: number) {
+    // Both calls start in the same tap so WebKit retains user activation.
+    await withOutputDeadline(
+      Promise.all([this.prepareOutput(), this.audio.play()]),
+      4500,
+      signal,
+    )
+    signal.throwIfAborted()
+    if (position !== undefined && this.mediaPosition > position + 0.25)
+      throw new DOMException('Output started after the media', 'PositionError')
+    if (!this.output)
+      throw new DOMException('AudioContext unavailable', 'NotSupportedError')
+    await verifyOutputClock(this.output, signal)
   }
 
   private replaceAudio(position: number) {

@@ -7,7 +7,7 @@ import {
   type HistoryPage,
 } from '../../shared/history'
 import { errorMessage } from '../utils/errors'
-import { formatTime } from './Player'
+import { formatTime } from '../features/player/formatTime'
 import '../styles/history.css'
 
 export function HistoryPanel({ onClose }: { onClose: () => void }) {
@@ -239,7 +239,7 @@ export function HistoryPanel({ onClose }: { onClose: () => void }) {
                 </td>
                 <td>{item.actor.name}</td>
                 <td>
-                  {item.position == null ? '—' : formatTime(item.position)}
+                  {formatTime(item.position)}
                   <small>{item.speed == null ? '' : `${item.speed}%`}</small>
                 </td>
                 <td>{item.detail || '—'}</td>

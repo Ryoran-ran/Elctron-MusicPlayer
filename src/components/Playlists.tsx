@@ -32,7 +32,7 @@ import { TrackMenu, type TrackMenuItem } from './TrackMenu'
 import { TrackBpm } from './TrackBpm'
 import { TrackTagTitle } from './TrackOtherTags'
 import { Cover } from './Cover'
-import { formatTime } from './Player'
+import { formatTime } from '../features/player/formatTime'
 import { ReorderGrip, useTrackReorder } from './useTrackReorder'
 import {
   PlaylistDestinations,
@@ -391,9 +391,6 @@ export function PlaylistView({
                           )
                         }
                       >
-                        {tagHeading && (
-                          <strong title={tagHeading}>{tagHeading}</strong>
-                        )}
                         <TrackTagTitle
                           title={entry.track.title}
                           otherTagCount={
@@ -401,7 +398,7 @@ export function PlaylistView({
                               ? otherTrackTags(entry.track.tags).length
                               : 0
                           }
-                          primary={!tagHeading}
+                          tagHeading={tagHeading}
                           status={tagPriority ? unavailableStatus : null}
                         />
                         {!tagPriority && (
