@@ -4,6 +4,8 @@
 
 Electron・React・TypeScript（strict）・Vite・SQLite（better-sqlite3）を使用します。バックエンドサーバーは不要です。
 
+PC版とPortable版の設計は[システム設計書の目次](docs/system-design.md)から項目ごとに確認できます。複数端末での同期、同時操作、通信断への対応は[第9章「分散処理と端末間の整合性」](docs/system-design/09-distributed.md)にまとめています。
+
 ## 開発環境と起動
 
 - macOS 13以降、Apple SiliconまたはIntel Mac
