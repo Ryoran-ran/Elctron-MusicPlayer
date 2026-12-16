@@ -5,7 +5,7 @@ import {
   type RemoteRequest,
 } from '../../../shared/remote'
 import type { LibrarySnapshot } from '../../../shared/types'
-import { matchesAlbumTrack } from '../../../shared/tags'
+import { matchesAlbumTrack } from '../../../shared/album-track-filter'
 import type { PlayerState } from './usePlayer'
 import { errorMessage } from '../../utils/errors'
 import { recordHistory, withHistoryActor } from './history'
@@ -111,14 +111,7 @@ export function useRemoteHost(
           filter &&
           new Set(
             album.tracks
-              .filter((item) =>
-                matchesAlbumTrack(
-                  item,
-                  album.title,
-                  filter.query,
-                  'styles' in filter ? filter.styles : filter.style,
-                ),
-              )
+              .filter((item) => matchesAlbumTrack(item, album.title, filter))
               .map((item) => item.id),
           )
         if (albumTrackIds && !albumTrackIds.has(track.id))

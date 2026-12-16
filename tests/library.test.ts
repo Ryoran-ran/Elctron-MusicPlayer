@@ -59,6 +59,7 @@ import {
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
 import { formatTrackTempo } from '../shared/tempo'
+import { matchesAlbumTrack } from '../shared/album-track-filter'
 import {
   cdCatalogCoverUrl,
   cdCatalogUrl,
@@ -1807,6 +1808,39 @@ test('MPM display uses consistent registered dance styles and preserves BPM when
   assert.equal(formatTrackTempo(120, 'mpm', ['パソドブレ']), '60 MPM')
   assert.equal(formatTrackTempo(126, 'mpm', ['マンボ']), '126 BPM')
   assert.equal(formatTrackTempo(126, 'mpm', []), '126 BPM')
+})
+
+test('album tempo filtering uses inclusive displayed MPM, rejects unknown meter, and accepts one-sided BPM bounds', () => {
+  const track = { title: 'First', bpm: 86.9, tags: ['Waltz'] }
+  const filter = {
+    query: 'first',
+    styles: ['ワルツ'],
+    tempo: { unit: 'mpm', min: 27, max: 29 },
+  } as const
+  const matches = (candidate: typeof track) =>
+    matchesAlbumTrack(candidate, 'Lesson', {
+      ...filter,
+      styles: [...filter.styles],
+    })
+  assert.equal(matches({ ...track, bpm: 81 }), true)
+  assert.equal(matches(track), true)
+  assert.equal(matches({ ...track, bpm: 87.3 }), false)
+  assert.equal(matches({ ...track, tags: ['Waltz', 'Mambo'] }), false)
+  assert.equal(matches({ ...track, tags: ['Viennese Waltz'] }), false)
+  assert.equal(matches({ ...track, title: 'Other' }), false)
+  const bpmOnly = {
+    query: '',
+    styles: [],
+    tempo: { unit: 'bpm' as const, max: 90 },
+  }
+  assert.equal(
+    matchesAlbumTrack({ ...track, tags: [] }, 'Lesson', bpmOnly),
+    true,
+  )
+  assert.equal(
+    matchesAlbumTrack({ ...track, bpm: null }, 'Lesson', bpmOnly),
+    false,
+  )
 })
 
 test('settings persist with serialized atomic writes', async () => {

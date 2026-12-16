@@ -273,13 +273,14 @@ test('Electron album search combines dance styles and scopes album playback', as
           memo: track.memo,
           trackNumber: track.trackNumber,
           tags: track.trackNumber === 1 ? ['Waltz'] : ['タンゴ', 'Mambo'],
+          bpm: track.trackNumber === 1 ? 81 : 116,
         })
       }
     })
     await page.reload()
     await page.getByRole('button', { name: '01 Waltz Practice' }).click()
     const search = page.getByRole('button', {
-      name: '曲名・種目で絞り込む',
+      name: '曲名・種目・テンポで絞り込む',
       exact: true,
     })
     const dialog = page.getByRole('dialog', { name: 'アルバム内を絞り込む' })
@@ -338,6 +339,30 @@ test('Electron album search combines dance styles and scopes album playback', as
     await dialog.getByRole('button', { name: 'クリア', exact: true }).click()
     await apply.click()
     await expect(rows).toHaveCount(3)
+
+    await search.click()
+    await dialog.getByRole('checkbox', { name: 'ワルツ', exact: true }).check()
+    await dialog.getByRole('combobox', { name: '単位' }).selectOption('mpm')
+    const lower = dialog.getByRole('textbox', { name: '下限' })
+    const upper = dialog.getByRole('textbox', { name: '上限' })
+    await lower.fill('２７')
+    await upper.fill('26')
+    await apply.click()
+    await expect(dialog.getByRole('alert')).toHaveText(
+      '上限は下限以上にしてください。',
+    )
+    await upper.fill('29')
+    await apply.click()
+    await expect(search.getByText('27〜29 MPM')).toBeVisible()
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('01 Original tone')
+    await mode.selectOption('continuous')
+    await page
+      .getByRole('button', { name: '01 Original toneを再生', exact: true })
+      .click()
+    await finishTrack()
+    await expect(play).toBeVisible()
+    await expect(title).toHaveText('01 Original tone')
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })
@@ -2942,7 +2967,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(page.locator('.track-table tbody tr')).toHaveCount(1)
     await setTagPriority(false)
     const albumSearch = page.getByRole('button', {
-      name: '曲名・種目で絞り込む',
+      name: '曲名・種目・テンポで絞り込む',
       exact: true,
     })
     await expect(albumSearch.getByText('1種目', { exact: true })).toBeVisible()

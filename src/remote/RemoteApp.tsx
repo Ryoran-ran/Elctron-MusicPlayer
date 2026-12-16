@@ -47,15 +47,17 @@ import {
 import {
   albumDanceStyles,
   danceStyle,
-  matchesAlbumTrack,
   otherTrackTags,
   trackTagHeading,
   uniqueTags,
-  type AlbumTrackFilter,
   type DanceStyle,
 } from '../../shared/tags'
+import {
+  matchesAlbumTrack,
+  type AlbumTrackFilter,
+} from '../../shared/album-track-filter'
 import { TrackBpm } from '../components/TrackBpm'
-import type { TempoUnit } from '../../shared/tempo'
+import type { TempoRange, TempoUnit } from '../../shared/tempo'
 import {
   TrackOtherTagsDialog,
   TrackTagPreview,
@@ -248,6 +250,7 @@ export function RemoteApp({
   const [tab, setTab] = useState<'albums' | 'groups' | 'playlists'>('albums')
   const [albumId, setAlbumId] = useState<number | null>(null)
   const [albumStyles, setAlbumStyles] = useState<DanceStyle[]>([])
+  const [albumTempo, setAlbumTempo] = useState<TempoRange>()
   const [playlistId, setPlaylistId] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [groupId, setGroupId] = useState(0)
@@ -579,20 +582,24 @@ export function RemoteApp({
     () => albumStyles.filter((style) => styleOptions.includes(style)),
     [albumStyles, styleOptions],
   )
+  const tempoAvailable = local || !!library?.supportsTempoFilter
+  const selectedTempo = tempoAvailable ? albumTempo : undefined
   const albumPlaybackFilter: AlbumTrackFilter | undefined =
-    selectedStyles.length === 0
-      ? undefined
-      : selectedStyles.length === 1
-        ? { style: selectedStyles[0], query: normalized }
-        : { styles: selectedStyles, query: normalized }
+    selectedStyles.length || selectedTempo
+      ? { styles: selectedStyles, query: normalized, tempo: selectedTempo }
+      : undefined
   const visibleAlbumTracks = useMemo(
     () =>
       album?.tracks.flatMap((track, index) =>
-        matchesAlbumTrack(track, album.title, normalized, selectedStyles)
+        matchesAlbumTrack(track, album.title, {
+          query: normalized,
+          styles: selectedStyles,
+          tempo: selectedTempo,
+        })
           ? [{ track, index }]
           : [],
       ) ?? [],
-    [album, normalized, selectedStyles],
+    [album, normalized, selectedStyles, selectedTempo],
   )
   function scrollToTop() {
     scrollLibraryTo(scrollPanel.current, 0)
@@ -609,6 +616,7 @@ export function RemoteApp({
     albumList.current = null
     setAlbumId(null)
     setAlbumStyles([])
+    setAlbumTempo(undefined)
   }
   function backFromGroup() {
     setSelectedGroupId(null)
@@ -636,7 +644,10 @@ export function RemoteApp({
 
   function openAlbum(id: number, inGroup = false) {
     setSavedView(null)
-    if (id !== albumId) setAlbumStyles([])
+    if (id !== albumId) {
+      setAlbumStyles([])
+      setAlbumTempo(undefined)
+    }
     if (tab === (inGroup ? 'groups' : 'albums')) {
       if (!album)
         albumList.current = {
@@ -1467,15 +1478,23 @@ export function RemoteApp({
   const albumOpen = album && (tab === 'albums' || (tab === 'groups' && group))
   const librarySearch = (
     <div className="remote-search">
-      {albumOpen && styleOptions.length > 0 ? (
+      {albumOpen &&
+      (styleOptions.length > 0 ||
+        (tempoAvailable &&
+          (selectedTempo ||
+            album.tracks.some((track) => track.bpm != null)))) ? (
         <AlbumSearch
           key={album.id}
           query={query}
           styles={selectedStyles}
           options={styleOptions}
+          tempo={selectedTempo}
+          tempoUnit={tempoUnit}
+          tempoAvailable={tempoAvailable}
           onApply={(search) => {
             setQuery(search.query)
             setAlbumStyles(search.styles)
+            setAlbumTempo(search.tempo)
           }}
         />
       ) : (

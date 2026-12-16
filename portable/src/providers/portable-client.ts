@@ -4,7 +4,10 @@ import type {
   RemoteLibrary,
   RemoteSettings,
 } from '../../../shared/remote'
-import { matchesAlbumTrack, type AlbumTrackFilter } from '../../../shared/tags'
+import {
+  matchesAlbumTrack,
+  type AlbumTrackFilter,
+} from '../../../shared/album-track-filter'
 import type {
   AlbumSaveStatus,
   MusicClient,
@@ -321,6 +324,7 @@ export class PortableClient implements MusicClient {
                 .filter((entry) => !!entry.trackId),
             })),
       queue: [],
+      supportsTempoFilter: source?.supportsTempoFilter,
     }
   }
   private makeSnapshot(): MusicSnapshot {
@@ -594,12 +598,7 @@ export class PortableClient implements MusicClient {
     const tracks =
       filter && 'query' in filter
         ? album.tracks.filter((track) =>
-            matchesAlbumTrack(
-              track,
-              album.title,
-              filter.query,
-              'styles' in filter ? filter.styles : filter.style,
-            ),
+            matchesAlbumTrack(track, album.title, filter),
           )
         : album.tracks
     if (!tracks.some((track) => track.id === trackId))

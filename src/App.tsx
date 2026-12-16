@@ -104,13 +104,15 @@ import { TagFilter, TagList } from './components/Tags'
 import {
   albumDanceStyles,
   albumMatchesTags,
-  matchesAlbumTrack,
   otherTrackTags,
   trackMatchesTags,
   trackTagHeading,
   uniqueTags,
-  type DanceStyle,
 } from '../shared/tags'
+import {
+  matchesAlbumTrack,
+  type AlbumSearchValues,
+} from '../shared/album-track-filter'
 
 import {
   desktopViewSchema,
@@ -215,10 +217,10 @@ export default function App() {
   >(null)
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
-  const [albumSearch, setAlbumSearch] = useState<{
-    query: string
-    styles: DanceStyle[]
-  }>({ query: '', styles: [] })
+  const [albumSearch, setAlbumSearch] = useState<AlbumSearchValues>({
+    query: '',
+    styles: [],
+  })
   const [tagPriority, setTagPriority] = useState(false)
   const [tempoUnit, setTempoUnit] = useState<TempoUnit>('bpm')
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
@@ -316,25 +318,27 @@ export default function App() {
     [albumSearch.styles, styleOptions],
   )
   const albumQuery = albumSearch.query.normalize('NFKC').toLowerCase().trim()
+  const albumTempo = albumSearch.tempo
   const filteredTracks = useMemo(
     () =>
       selected?.tracks.filter(
         (track) =>
-          matchesAlbumTrack(
-            track,
-            selected.title,
-            albumQuery,
-            selectedStyles,
-          ) && trackMatchesTags(selected, track, tagFilters),
+          matchesAlbumTrack(track, selected.title, {
+            query: albumQuery,
+            styles: selectedStyles,
+            tempo: albumTempo,
+          }) && trackMatchesTags(selected, track, tagFilters),
       ) ?? [],
-    [selected, albumQuery, selectedStyles, tagFilters],
+    [selected, albumQuery, selectedStyles, tagFilters, albumTempo],
   )
+  const scopedAlbumPlayback =
+    selectedStyles.length > 0 || albumTempo !== undefined
   const albumTrackIds = useMemo(
     () =>
-      selectedStyles.length
+      scopedAlbumPlayback
         ? new Set(filteredTracks.map((track) => track.id))
         : undefined,
-    [filteredTracks, selectedStyles.length],
+    [filteredTracks, scopedAlbumPlayback],
   )
   const matchingTracks = tagFilters.length
     ? filteredAlbums.flatMap((album) =>
@@ -1250,6 +1254,8 @@ export default function App() {
                   key={selected.id}
                   query={albumSearch.query}
                   styles={selectedStyles}
+                  tempo={albumTempo}
+                  tempoUnit={tempoUnit}
                   options={styleOptions}
                   tags={tagFilters}
                   tagOptions={otherTrackTags(allTags)}

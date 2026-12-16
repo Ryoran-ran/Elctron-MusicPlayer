@@ -181,28 +181,6 @@ export function trackDanceMetadataPatch(
   return patch
 }
 
-export type AlbumTrackFilter = { query: string } & (
-  { style: DanceStyle } | { styles: DanceStyle[] }
-)
-
-export function matchesAlbumTrack(
-  track: { title: string; tags: readonly string[] },
-  albumTitle: string,
-  query: string,
-  styles: DanceStyle | readonly DanceStyle[] = [],
-) {
-  const selected = typeof styles === 'string' ? [styles] : styles
-  return (
-    (!selected.length ||
-      track.tags.some((tag) => {
-        const style = danceStyle(tag)
-        return style !== undefined && selected.includes(style)
-      })) &&
-    (track.title.normalize('NFKC').toLowerCase().includes(query) ||
-      albumTitle.normalize('NFKC').toLowerCase().includes(query))
-  )
-}
-
 export function splitTags(value: string): string[] {
   return value.split(TAG_SEPARATOR).map(normalizeTag).filter(Boolean)
 }

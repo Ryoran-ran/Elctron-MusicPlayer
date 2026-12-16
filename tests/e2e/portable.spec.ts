@@ -736,7 +736,10 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .click()
     // Selection and search still use the original song.
     await preview
-      .getByRole('button', { name: '曲名・種目で絞り込む', exact: true })
+      .getByRole('button', {
+        name: '曲名・種目・テンポで絞り込む',
+        exact: true,
+      })
       .click()
     const albumSearch = preview.getByRole('dialog', {
       name: 'アルバム内を絞り込む',
@@ -5881,6 +5884,7 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
           memo: track.memo,
           trackNumber: track.trackNumber,
           tags: styles[index],
+          bpm: [81, 116, 86.9][index],
         })
       }
     })
@@ -5907,7 +5911,9 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
     await page
       .getByRole('button', { name: 'Style Lesson 4曲', exact: true })
       .click()
-    const filter = page.getByRole('button', { name: '曲名・種目で絞り込む' })
+    const filter = page.getByRole('button', {
+      name: '曲名・種目・テンポで絞り込む',
+    })
     const searchDialog = page.getByRole('dialog', {
       name: 'アルバム内を絞り込む',
     })
@@ -5989,6 +5995,14 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
       }
       await setMode('continuous')
       await chooseStyles('ワルツ')
+      await filter.click()
+      await searchDialog
+        .getByRole('combobox', { name: '単位' })
+        .selectOption('mpm')
+      await searchDialog.getByRole('textbox', { name: '下限' }).fill('27')
+      await searchDialog.getByRole('textbox', { name: '上限' }).fill('29')
+      await apply.click()
+      await expect(filter.getByText('27〜29 MPM')).toBeVisible()
       await expect(trackTitle(page, tango)).toHaveCount(0)
       await expect(trackTitle(page, untagged)).toHaveCount(0)
       const selection =
@@ -6012,6 +6026,20 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
       await expect(nowPlaying).toHaveText(last)
       await finishAudio(page, target)
       await expect.poll(() => paused(target)).toBe(true)
+      await expect(nowPlaying).toHaveText(last)
+
+      await filter.click()
+      await clear.click()
+      await searchDialog
+        .getByRole('combobox', { name: '単位' })
+        .selectOption('bpm')
+      await searchDialog.getByRole('textbox', { name: '上限' }).fill('90')
+      await apply.click()
+      await expect(filter.getByText('〜90 BPM')).toBeVisible()
+      await expect(trackTitle(page, tango)).toHaveCount(0)
+      await expect(trackTitle(page, untagged)).toHaveCount(0)
+      await trackTitle(page, first).click()
+      await finishAudio(page, target)
       await expect(nowPlaying).toHaveText(last)
 
       await setMode('repeat-album')

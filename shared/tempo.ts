@@ -2,6 +2,7 @@ import { trackDanceStyles, type DanceStyle } from './tags'
 
 export const TEMPO_UNITS = ['bpm', 'mpm'] as const
 export type TempoUnit = (typeof TEMPO_UNITS)[number]
+export type TempoRange = { unit: TempoUnit; min?: number; max?: number }
 
 export const catalogBeatsPerMeasure: Partial<Record<DanceStyle, number>> = {
   ワルツ: 3,
@@ -21,16 +22,23 @@ const trackBeatsPerMeasure: Partial<Record<DanceStyle, number>> = {
   パソドブレ: 2,
 }
 
+export function trackTempo(
+  bpm: number,
+  unit: TempoUnit,
+  tags: readonly string[],
+): number | undefined {
+  if (unit === 'bpm') return bpm
+  const [first, ...others] = trackDanceStyles(tags)
+  const beats = first && trackBeatsPerMeasure[first]
+  if (beats && others.every((style) => trackBeatsPerMeasure[style] === beats))
+    return Number((bpm / beats).toFixed(1))
+}
+
 export function formatTrackTempo(
   bpm: number,
   unit: TempoUnit,
   tags: readonly string[],
 ): string {
-  if (unit === 'mpm') {
-    const [first, ...others] = trackDanceStyles(tags)
-    const beats = first && trackBeatsPerMeasure[first]
-    if (beats && others.every((style) => trackBeatsPerMeasure[style] === beats))
-      return `${Number((bpm / beats).toFixed(1))} MPM`
-  }
-  return `${bpm} BPM`
+  const value = trackTempo(bpm, unit, tags)
+  return value === undefined ? `${bpm} BPM` : `${value} ${unit.toUpperCase()}`
 }
