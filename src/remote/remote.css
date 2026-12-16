@@ -891,6 +891,18 @@ select {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
+.remote-tag-player-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.remote-tag-player-heading > strong {
+  min-width: 0;
+}
+.remote-tag-player-heading > .remote-play-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .remote-player {
   background: white;
   border: 1px solid var(--line);
@@ -1980,15 +1992,6 @@ input[type='range'] {
   grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
   align-items: center;
   gap: 8px;
-}
-.remote-player-detail-meta:has(> .track-bpm) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-}
-.remote-player-detail-meta:has(> .remote-player-detail-tags):has(> .track-bpm) {
-  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) auto;
 }
 .remote-player-detail-meta > button {
   display: block;

@@ -5,7 +5,7 @@ import {
   type RemoteRequest,
 } from '../../../shared/remote'
 import type { LibrarySnapshot } from '../../../shared/types'
-import { matchesAlbumTrack } from '../../../shared/tags'
+import { matchesAlbumTrack } from '../../../shared/album-track-filter'
 import type { PlayerState } from './usePlayer'
 import { errorMessage } from '../../utils/errors'
 import { recordHistory, withHistoryActor } from './history'
@@ -111,14 +111,7 @@ export function useRemoteHost(
           filter &&
           new Set(
             album.tracks
-              .filter((item) =>
-                matchesAlbumTrack(
-                  item,
-                  album.title,
-                  filter.query,
-                  'styles' in filter ? filter.styles : filter.style,
-                ),
-              )
+              .filter((item) => matchesAlbumTrack(item, album.title, filter))
               .map((item) => item.id),
           )
         if (albumTrackIds && !albumTrackIds.has(track.id))
@@ -167,7 +160,10 @@ export function useRemoteHost(
           p.setPlaybackMode(command.value)
           break
         case 'settings':
-          p.setSettings(command.value)
+          p.setSettings({
+            ...command.value,
+            preservePitch: command.value.preservePitch ?? p.preservePitch,
+          })
           p.setPlaybackMode(command.value.mode)
           break
         case 'seek':
@@ -227,6 +223,7 @@ export function useRemoteHost(
       selectOnly: p.selectOnly,
       settings: {
         mode: p.playbackMode,
+        preservePitch: p.preservePitch,
         selectOnly: p.selectOnly,
         startDelay: p.startDelay,
         trackGap: p.trackGap,
@@ -258,7 +255,14 @@ export function useRemoteHost(
   useEffect(() => {
     if (window.libraryApi?.publishRemotePlayback)
       void window.libraryApi.publishRemotePlayback(state()).catch(() => {})
-  }, [ready, busy, player.playing, player.waiting, player.selection])
+  }, [
+    ready,
+    busy,
+    player.playing,
+    player.waiting,
+    player.selection,
+    player.preservePitch,
+  ])
 
   return { status }
 }

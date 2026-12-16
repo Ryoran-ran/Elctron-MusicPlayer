@@ -347,13 +347,12 @@ export function Player({
                       <TagList tags={selection.track.tags} />
                     )}
                   </div>
-                  {tagPriority && (
-                    <TrackBpm
-                      value={selection.track.bpm}
-                      tags={selection.track.tags}
-                      unit={tempoUnit}
-                    />
-                  )}
+                  <TrackBpm
+                    value={selection.track.bpm}
+                    tags={selection.track.tags}
+                    unit={tempoUnit}
+                    speed={speed}
+                  />
                   <PlaybackNext
                     next={
                       player.nextPlayback && {
@@ -378,7 +377,9 @@ export function Player({
               <div className="player-adjustments">
                 <div className="speed-row">
                   <span className="eyebrow">再生速度</span>
-                  <span className="pitch-label">音程をキープ</span>
+                  <span className="pitch-label">
+                    {player.preservePitch ? '音程をキープ' : '音程も変更'}
+                  </span>
                 </div>
                 <div className="speed-controls">
                   <button

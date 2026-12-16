@@ -6,10 +6,13 @@ import {
 } from './playback'
 import type { Album, LibrarySnapshot, Track } from './types'
 import { danceStyleLabels } from './tags'
+import { TEMPO_UNITS } from './tempo'
 
 export const REMOTE_NEXT_PLAYBACK_QUERY = 'nextPlayback'
-export const REMOTE_STATE_PATH = `/api/state?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
-export const REMOTE_EVENTS_PATH = `/api/events?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
+export const REMOTE_PRESERVE_PITCH_QUERY = 'preservePitch'
+const playbackQuery = `${REMOTE_NEXT_PLAYBACK_QUERY}=1&${REMOTE_PRESERVE_PITCH_QUERY}=1`
+export const REMOTE_STATE_PATH = `/api/state?${playbackQuery}`
+export const REMOTE_EVENTS_PATH = `/api/events?${playbackQuery}`
 export const REMOTE_TAG_PRIORITY_EVENT = 'tag-priority'
 
 export type RemoteCertificateInfo =
@@ -69,6 +72,7 @@ export const EMPTY_REMOTE_STATUS: RemoteStatus = {
 export const remoteSettingsSchema = z
   .object({
     mode: z.enum(PLAYBACK_MODES),
+    preservePitch: z.boolean().optional(),
     selectOnly: z.boolean(),
     startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY),
     trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY),
@@ -121,6 +125,16 @@ export const remotePlaybackSchema = z
   .strict()
 export type RemotePlayback = z.infer<typeof remotePlaybackSchema>
 const trackId = z.number().int().positive().safe()
+const albumTempoRange = z
+  .strictObject({
+    unit: z.enum(TEMPO_UNITS),
+    min: z.number().positive().optional(),
+    max: z.number().positive().optional(),
+  })
+  .refine(({ min, max }) =>
+    min === undefined ? max !== undefined : max === undefined || min <= max,
+  )
+
 export const remoteCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('toggle') }).strict(),
   z.object({ type: z.literal('stop') }).strict(),
@@ -146,14 +160,19 @@ export const remoteCommandSchema = z.discriminatedUnion('type', [
           z.strictObject({
             style: z.enum(danceStyleLabels),
             query: z.string().max(1000),
+            tempo: albumTempoRange.optional(),
           }),
-          z.strictObject({
-            styles: z
-              .array(z.enum(danceStyleLabels))
-              .min(1)
-              .max(danceStyleLabels.length),
-            query: z.string().max(1000),
-          }),
+          z
+            .strictObject({
+              styles: z
+                .array(z.enum(danceStyleLabels))
+                .max(danceStyleLabels.length),
+              query: z.string().max(1000),
+              tempo: albumTempoRange.optional(),
+            })
+            .refine(
+              ({ styles, tempo }) => styles.length > 0 || tempo !== undefined,
+            ),
         ])
         .optional(),
     })
@@ -253,6 +272,7 @@ export type RemoteLibrary = Pick<
   LibrarySnapshot,
   'queue' | 'playlists' | 'groups' | 'portableTrackLinks'
 > & {
+  supportsTempoFilter?: true
   albums: (Pick<
     Album,
     'id' | 'title' | 'artist' | 'tags' | 'coverAdjustment'
@@ -269,6 +289,7 @@ export function remoteLibrary(
   version: (value: string) => string,
 ): RemoteLibrary {
   return {
+    supportsTempoFilter: true,
     albums: snapshot.albums.map((album) => ({
       id: album.id,
       title: album.title,

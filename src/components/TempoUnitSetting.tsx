@@ -17,7 +17,7 @@ export function TempoUnitSetting({
       <div className="tempo-unit-copy">
         <strong id={id}>テンポの単位</strong>
         <small id={`${id}-description`}>
-          タグ優先で適用します。換算できない曲はBPMで表示します。
+          再生詳細と、タグ優先の曲一覧に適用します。換算できない曲はBPMで表示します。
         </small>
       </div>
       <div

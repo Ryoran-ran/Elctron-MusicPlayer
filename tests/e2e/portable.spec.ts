@@ -736,7 +736,10 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       .click()
     // Selection and search still use the original song.
     await preview
-      .getByRole('button', { name: '曲名・種目で絞り込む', exact: true })
+      .getByRole('button', {
+        name: '曲名・種目・テンポで絞り込む',
+        exact: true,
+      })
       .click()
     const albumSearch = preview.getByRole('dialog', {
       name: 'アルバム内を絞り込む',
@@ -811,6 +814,24 @@ test('desktop settings open a separate built Portable preview, reuse sizes and p
       ),
     ).toHaveText(['ワルツ', 'サンプル'])
     expect((await playerControls.boundingBox())!.y).toBeCloseTo(controlsTop, 0)
+    const playbackTempo = playerDetails.locator('.track-bpm')
+    await expect(playbackTempo).toHaveText('30 MPM')
+    const slower = playerDetails.getByRole('button', { name: '速度を5%下げる' })
+    await slower.click()
+    await expect(playbackTempo).toHaveText('30 → 28.5 MPM')
+    await slower.click()
+    await expect(playbackTempo).toHaveText('30 → 27 MPM')
+    const adjustedTempo = playbackTempo.locator('.track-bpm-adjusted')
+    await preview.emulateMedia({ colorScheme: 'light' })
+    await expect(adjustedTempo).toHaveCSS('color', 'rgb(29, 78, 216)')
+    await preview.emulateMedia({ colorScheme: 'dark' })
+    await expect(adjustedTempo).toHaveCSS('color', 'rgb(155, 188, 255)')
+    await preview.emulateMedia({ colorScheme: null })
+    await playerDetails
+      .getByRole('button', { name: '速度を100%に戻す' })
+      .click()
+    await expect(playbackTempo).toHaveText('30 MPM')
+    await expect(adjustedTempo).toHaveCount(0)
     expect(await paused(preview)).toBe(false)
     await setPreviewOffline(false)
     await closePlayer(preview)
@@ -4381,10 +4402,14 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       })
     const protectTrackStart = () =>
       settings.getByRole('switch', { name: '曲の頭切れを防ぐ', exact: true })
+    const keepPitch = () =>
+      settings.getByRole('switch', { name: '音程をキープ', exact: true })
     await expect(selectOnly()).not.toBeChecked()
     await expect(protectTrackStart()).toBeChecked()
+    await expect(keepPitch()).toBeChecked()
     await selectOnly().check()
     await protectTrackStart().uncheck()
+    await keepPitch().uncheck()
     await settings
       .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
@@ -4474,6 +4499,10 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       .click()
     await expect(await openPlayer(page)).toContainText('105%')
     expect(await paused(page)).toBe(true)
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
     await (
       await openPlayer(page)
     )
@@ -4493,8 +4522,10 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     settings = await localSettings(page)
     await expect(selectOnly()).toBeChecked()
     await expect(protectTrackStart()).not.toBeChecked()
+    await expect(keepPitch()).not.toBeChecked()
     await selectOnly().uncheck()
     await protectTrackStart().check()
+    await keepPitch().check()
     await page.keyboard.press('Escape')
     await expect(settings).not.toBeVisible()
     await page.reload()
@@ -4502,6 +4533,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     settings = await localSettings(page)
     await expect(selectOnly()).not.toBeChecked()
     await expect(protectTrackStart()).toBeChecked()
+    await expect(keepPitch()).toBeChecked()
     await settings
       .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
@@ -4530,6 +4562,25 @@ test('Portable shows a pending selection immediately and plays only the latest t
     ])
     await closeMenu(page)
     await page.getByRole('button', { name: '端末から取り込み 2曲' }).click()
+    await (
+      await trackMenu(page, 'Alpha')
+    )
+      .getByRole('button', { name: '曲の情報を編集', exact: true })
+      .click()
+    const editor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await editor.getByRole('button', { name: 'ワルツ', exact: true }).click()
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await (
+      await menu(page)
+    )
+      .getByRole('button', { name: '表示設定', exact: true })
+      .click()
+    await page
+      .getByRole('dialog', { name: '表示設定', exact: true })
+      .getByRole('button', { name: 'タグを優先', exact: true })
+      .click()
+    await closeMenu(page)
+    await page.setViewportSize({ width: 320, height: 568 })
     await page.evaluate(() => {
       const prototype = IDBObjectStore.prototype
       const get = prototype.get
@@ -4560,8 +4611,27 @@ test('Portable shows a pending selection immediately and plays only the latest t
     const controller = page.getByRole('contentinfo', { name: '再生操作' })
     await alpha.click()
     await expect(alpha.locator('..')).toHaveAttribute('aria-current', 'true')
-    await expect(controller).toContainText('Alpha')
-    await expect(controller).toContainText('読み込み中')
+    const phoneTrack = controller.getByRole('button', {
+      name: '再生詳細を開く',
+    })
+    await expect(phoneTrack.locator('strong')).toHaveText('ワルツ')
+    await expect(phoneTrack.locator('small')).toHaveText('Alpha')
+    await expect(phoneTrack.getByText('読み込み中')).toBeInViewport({
+      ratio: 1,
+    })
+    await expect(phoneTrack).toHaveAccessibleDescription(
+      /ワルツ.*読み込み中.*Alpha/,
+    )
+    await page.setViewportSize({ width: 1280, height: 860 })
+    const desktopTrack = controller.getByRole('button', {
+      name: '再生中のアルバムを開く',
+      exact: true,
+    })
+    await expect(desktopTrack.locator('strong')).toHaveText('ワルツ')
+    await expect(desktopTrack.locator('small')).toHaveText('Alpha')
+    await expect(desktopTrack.getByText('読み込み中')).toBeInViewport({
+      ratio: 1,
+    })
     await expect(
       controller.getByRole('button', { name: '停止', exact: true }),
     ).toBeEnabled()
@@ -5451,8 +5521,15 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await closeSettings.click()
     await expect(settings).toBeVisible()
     await fadeAfter.fill('180')
+    const remotePitch = settings.getByRole('switch', {
+      name: '音程をキープ',
+      exact: true,
+    })
+    await expect(remotePitch).toBeChecked()
+    await remotePitch.uncheck()
     await closeSettings.click()
     await expect(settings).toHaveCount(0)
+    await expect(pc.locator('audio')).toHaveJSProperty('preservesPitch', false)
     await expect
       .poll(() =>
         pc.evaluate(
@@ -5481,6 +5558,19 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(miniTrack.locator('.playback-next')).toHaveCount(0)
     const details = await openPlayer(page)
     await expect(details.locator('.playback-next')).toHaveText('この曲で停止')
+    const remoteTempo = details.locator('.track-bpm')
+    await expect(remoteTempo).toHaveText('90 BPM')
+    await details.getByRole('button', { name: '速度を5%上げる' }).click()
+    await expect(remoteTempo).toHaveText('90 → 94.5 BPM')
+    const adjustedTempo = remoteTempo.locator('.track-bpm-adjusted')
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(adjustedTempo).toHaveCSS('color', 'rgb(180, 35, 24)')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(adjustedTempo).toHaveCSS('color', 'rgb(255, 146, 138)')
+    await page.emulateMedia({ colorScheme: null })
+    await expect(pcTempo).toHaveText('90 BPM')
+    await details.getByRole('button', { name: '速度を100%に戻す' }).click()
+    await expect(remoteTempo).toHaveText('90 BPM')
 
     // A command can be acknowledged before its new value arrives in the stream.
     await page.evaluate(() => {
@@ -5682,6 +5772,11 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       ),
     ).toEqual(pcQueue)
     const localPreferences = await localSettings(page)
+    const localPitch = localPreferences.getByRole('switch', {
+      name: '音程をキープ',
+      exact: true,
+    })
+    await expect(localPitch).toBeChecked()
     await expect(
       localPreferences.getByRole('spinbutton', {
         name: 'フェードアウトまでの再生時間（秒）',
@@ -5881,6 +5976,7 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
           memo: track.memo,
           trackNumber: track.trackNumber,
           tags: styles[index],
+          bpm: [81, 116, 86.9][index],
         })
       }
     })
@@ -5907,7 +6003,9 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
     await page
       .getByRole('button', { name: 'Style Lesson 4曲', exact: true })
       .click()
-    const filter = page.getByRole('button', { name: '曲名・種目で絞り込む' })
+    const filter = page.getByRole('button', {
+      name: '曲名・種目・テンポで絞り込む',
+    })
     const searchDialog = page.getByRole('dialog', {
       name: 'アルバム内を絞り込む',
     })
@@ -5989,6 +6087,14 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
       }
       await setMode('continuous')
       await chooseStyles('ワルツ')
+      await filter.click()
+      await searchDialog
+        .getByRole('combobox', { name: '単位' })
+        .selectOption('mpm')
+      await searchDialog.getByRole('textbox', { name: '下限' }).fill('27')
+      await searchDialog.getByRole('textbox', { name: '上限' }).fill('29')
+      await apply.click()
+      await expect(filter.getByText('27〜29 MPM')).toBeVisible()
       await expect(trackTitle(page, tango)).toHaveCount(0)
       await expect(trackTitle(page, untagged)).toHaveCount(0)
       const selection =
@@ -6012,6 +6118,20 @@ test('album dance-style filtering scopes continuous and repeat playback on the P
       await expect(nowPlaying).toHaveText(last)
       await finishAudio(page, target)
       await expect.poll(() => paused(target)).toBe(true)
+      await expect(nowPlaying).toHaveText(last)
+
+      await filter.click()
+      await clear.click()
+      await searchDialog
+        .getByRole('combobox', { name: '単位' })
+        .selectOption('bpm')
+      await searchDialog.getByRole('textbox', { name: '上限' }).fill('90')
+      await apply.click()
+      await expect(filter.getByText('〜90 BPM')).toBeVisible()
+      await expect(trackTitle(page, tango)).toHaveCount(0)
+      await expect(trackTitle(page, untagged)).toHaveCount(0)
+      await trackTitle(page, first).click()
+      await finishAudio(page, target)
       await expect(nowPlaying).toHaveText(last)
 
       await setMode('repeat-album')

@@ -18,6 +18,11 @@ import { createServer } from 'vite'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { LibraryService } from '../../electron/main/services/library'
 import Database from 'better-sqlite3'
+import {
+  BlobWriter,
+  Uint8ArrayReader,
+  ZipWriter,
+} from '@zip.js/zip.js/lib/zip-core-native.js'
 import { expectFixedEditorFooter } from '../helpers/editor-footer'
 import { openNativePlayerInfo } from '../helpers/player-info'
 const require = createRequire(import.meta.url)
@@ -269,22 +274,40 @@ test('Electron album search combines dance styles and scopes album playback', as
       )) {
         await window.libraryApi.updateTrack(track.id, {
           title: track.title,
-          artist: track.artist,
+          artist: track.trackNumber === 1 ? '' : '練習バンド',
           memo: track.memo,
           trackNumber: track.trackNumber,
           tags: track.trackNumber === 1 ? ['Waltz'] : ['タンゴ', 'Mambo'],
+          bpm: track.trackNumber === 1 ? 81 : 116,
         })
       }
     })
     await page.reload()
     await page.getByRole('button', { name: '01 Waltz Practice' }).click()
     const search = page.getByRole('button', {
-      name: '曲名・種目で絞り込む',
+      name: '曲名・種目・テンポで絞り込む',
       exact: true,
     })
     const dialog = page.getByRole('dialog', { name: 'アルバム内を絞り込む' })
     const apply = dialog.getByRole('button', { name: '適用', exact: true })
     const rows = page.locator('.track-table tbody tr')
+    await page.setViewportSize({ width: 920, height: 640 })
+    const first = rows.filter({ hasText: '01 Original tone' })
+    await expect(first.getByText('—', { exact: true })).toHaveCount(0)
+    await expect(rows.filter({ hasText: '03 Tango tone' })).toContainText(
+      '練習バンド',
+    )
+    const [rowBounds, titleBounds, tagBounds] = await Promise.all([
+      first.boundingBox(),
+      first.locator('.track-tag-name').boundingBox(),
+      first.locator('.tag-chip').boundingBox(),
+    ])
+    expect(rowBounds!.height).toBeLessThanOrEqual(48)
+    expect(titleBounds!.x + titleBounds!.width).toBeLessThan(tagBounds!.x)
+    expect(titleBounds!.y + titleBounds!.height / 2).toBeCloseTo(
+      tagBounds!.y + tagBounds!.height / 2,
+      0,
+    )
     await search.click()
     await dialog
       .getByRole('group', { name: 'スタンダード', exact: true })
@@ -338,6 +361,30 @@ test('Electron album search combines dance styles and scopes album playback', as
     await dialog.getByRole('button', { name: 'クリア', exact: true }).click()
     await apply.click()
     await expect(rows).toHaveCount(3)
+
+    await search.click()
+    await dialog.getByRole('checkbox', { name: 'ワルツ', exact: true }).check()
+    await dialog.getByRole('combobox', { name: '単位' }).selectOption('mpm')
+    const lower = dialog.getByRole('textbox', { name: '下限' })
+    const upper = dialog.getByRole('textbox', { name: '上限' })
+    await lower.fill('２７')
+    await upper.fill('26')
+    await apply.click()
+    await expect(dialog.getByRole('alert')).toHaveText(
+      '上限は下限以上にしてください。',
+    )
+    await upper.fill('29')
+    await apply.click()
+    await expect(search.getByText('27〜29 MPM')).toBeVisible()
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('01 Original tone')
+    await mode.selectOption('continuous')
+    await page
+      .getByRole('button', { name: '01 Original toneを再生', exact: true })
+      .click()
+    await finishTrack()
+    await expect(play).toBeVisible()
+    await expect(title).toHaveText('01 Original tone')
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })
@@ -554,6 +601,27 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
         .evaluate((audio) => (audio as HTMLAudioElement).preservesPitch),
     ).toBe(true)
     await expect(page.locator('audio')).toHaveCount(1)
+    await info
+      .getByRole('button', { name: '再生設定を開く', exact: true })
+      .click()
+    const pitchSettings = page.getByRole('dialog', {
+      name: '再生設定',
+      exact: true,
+    })
+    const keepPitch = pitchSettings.getByRole('switch', {
+      name: '音程をキープ',
+      exact: true,
+    })
+    await expect(keepPitch).toBeChecked()
+    await keepPitch.uncheck()
+    await pitchSettings
+      .getByRole('button', { name: '閉じる', exact: true })
+      .click()
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
+    await expect(info.getByText('音程も変更', { exact: true })).toBeVisible()
     await page
       .getByRole('button', { name: '02 Short toneを再生', exact: true })
       .click()
@@ -564,6 +632,10 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
           .evaluate((audio) => (audio as HTMLAudioElement).playbackRate),
       )
       .toBe(1.2)
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
     await page
       .getByRole('button', { name: '01 Original toneを再生', exact: true })
       .click()
@@ -716,6 +788,10 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
     await expect(
       page.getByRole('spinbutton', { name: '再生速度（%）' }),
     ).toHaveValue('95')
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })
@@ -2752,6 +2828,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(
       info.getByRole('heading', { name: '01 Original tone' }),
     ).toBeVisible()
+    await expect(info.locator('.track-bpm')).toHaveText('92.5 BPM')
     await expect(footerTrack.locator('strong')).toHaveText('01 Original tone')
     await setTagPriority(true)
     await expect(
@@ -2810,6 +2887,15 @@ test('album and track tags edit, filter across albums, preserve playback and per
     })
     expect(baselines.tempo).toBeCloseTo(baselines.duration, 0)
     await openNativePlayerInfo(page)
+    await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
+    const slower = info.getByRole('button', { name: '速度を5%下げる' })
+    await slower.click()
+    await slower.click()
+    await expect(info.locator('.track-bpm')).toHaveText('30.8 → 27.8 MPM')
+    await expect(tagged.locator('.time-column .track-bpm')).toHaveText(
+      '30.8 MPM',
+    )
+    await info.getByRole('button', { name: '速度を100%に戻す' }).click()
     await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
     await info.getByRole('button', { name: '再生詳細を閉じる' }).click()
@@ -2942,7 +3028,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(page.locator('.track-table tbody tr')).toHaveCount(1)
     await setTagPriority(false)
     const albumSearch = page.getByRole('button', {
-      name: '曲名・種目で絞り込む',
+      name: '曲名・種目・テンポで絞り込む',
       exact: true,
     })
     await expect(albumSearch.getByText('1種目', { exact: true })).toBeVisible()
@@ -3966,6 +4052,66 @@ test('audio import reports byte and file progress, cancels atomically during cop
     } finally {
       clearTimeout(forceExit)
     }
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('Electron imports ordinary audio ZIPs through the CD shelf and adds songs to an existing album', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-electron-audio-zip-'),
+  )
+  const source = path.join(workspace, 'source')
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  const folder = path.join(source, '01 Waltz Practice')
+  async function writeZip(filename: string, song: string) {
+    const file = path.join(workspace, filename)
+    const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false })
+    await writer.add(
+      `Disc 1/${song}`,
+      new Uint8ArrayReader(await readFile(path.join(folder, song))),
+    )
+    await writeFile(
+      file,
+      Buffer.from(await (await writer.close()).arrayBuffer()),
+    )
+    return file
+  }
+  const mainZip = await writeZip('練習曲.ZIP', '01 Original tone.wav')
+  const extraZip = await writeZip('追加.zip', '02 Short tone.wav')
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${path.join(workspace, 'profile')}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await chooseImport(app, page, [mainZip], false)
+    const preview = page.getByRole('dialog', {
+      name: '音源を取り込む',
+      exact: true,
+    })
+    await expect(preview.getByLabel('アルバム名')).toHaveValue('練習曲')
+    await expect(preview.getByText('練習曲.ZIP · 1曲')).toBeVisible()
+    await preview.getByLabel('アルバム名').fill('教室用')
+    await preview.getByRole('button', { name: '取り込む', exact: true }).click()
+    await page.getByRole('button', { name: '教室用' }).click()
+    await expect(page.locator('.track-table tbody tr')).toHaveCount(1)
+    await app.evaluate(({ dialog }, zip) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [zip],
+      })
+    }, extraZip)
+    await page.getByRole('button', { name: '曲を追加', exact: true }).click()
+    await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
+    await page
+      .getByRole('button', { name: '01 Original toneを再生', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', { name: '一時停止', exact: true }),
+    ).toBeVisible()
+  } finally {
+    await app.close()
     await rm(workspace, { recursive: true, force: true })
   }
 })

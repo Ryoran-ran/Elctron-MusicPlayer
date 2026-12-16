@@ -9,6 +9,7 @@ import {
   REMOTE_STATE_PATH,
   remoteCommandSchema,
   remotePlaybackSchema,
+  remoteSettingsSchema,
   type RemoteRequest,
   type RemotePlayback,
 } from '../shared/remote'
@@ -1122,6 +1123,7 @@ test('remote settings validate every field, require ownership and forward the ex
       selectOnly: true,
       fadeOutEnabled: true,
       fadeOutAfter: 90,
+      preservePitch: false,
     }
     for (const invalid of [
       { ...value, startDelay: 121 },
@@ -1129,6 +1131,7 @@ test('remote settings validate every field, require ownership and forward the ex
       { ...value, fadeOutAfter: 0 },
       { ...value, fadeOutAfter: 7201 },
       { ...value, selectOnly: 'true' },
+      { ...value, preservePitch: 'false' },
       { ...value, startDelay: 1.5 },
       { ...value, mode: 'invalid' },
       { ...value, path: '/tmp' },
@@ -1292,7 +1295,7 @@ test('the app preview accepts only its active exact origin and still requires op
   }
 })
 
-test('Portable playback state stays compatible with clients that do not request the next track', async () => {
+test('Portable playback state omits capabilities the client did not request', async () => {
   const { server, cleanup } = await setup()
   const abort = new AbortController()
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5000)])
@@ -1313,8 +1316,15 @@ test('Portable playback state stays compatible with clients that do not request 
         headers: { Origin: origin, Authorization: `Bearer ${deviceToken}` },
         signal,
       })
-    const legacySchema = remotePlaybackSchema.omit({ nextPlayback: true })
-    const initial = { ...player, fadeRemaining: null, nextPlayback: null }
+    const olderSettings = remoteSettingsSchema.omit({ preservePitch: true })
+    const olderSchema = remotePlaybackSchema.extend({ settings: olderSettings })
+    const legacySchema = olderSchema.omit({ nextPlayback: true })
+    const initial = {
+      ...player,
+      settings: { ...player.settings, preservePitch: false },
+      fadeRemaining: null,
+      nextPlayback: null,
+    }
     server.publish(initial)
     const legacy = await (await request('/api/state')).json()
     assert.deepEqual(legacySchema.parse(legacy), {
@@ -1322,12 +1332,21 @@ test('Portable playback state stays compatible with clients that do not request 
       fadeRemaining: null,
     })
     assert.deepEqual(await (await request(REMOTE_STATE_PATH)).json(), initial)
+    const older = { ...legacy, nextPlayback: null }
+    assert.deepEqual(
+      olderSchema.parse(
+        await (await request('/api/state?nextPlayback=1')).json(),
+      ),
+      older,
+    )
 
-    const [legacyStream, currentStream] = await Promise.all([
+    const [legacyStream, olderStream, currentStream] = await Promise.all([
       request('/api/events'),
+      request('/api/events?nextPlayback=1'),
       request(REMOTE_EVENTS_PATH),
     ])
     const legacyReader = legacyStream.body!.getReader()
+    const olderReader = olderStream.body!.getReader()
     const currentReader = currentStream.body!.getReader()
     async function readState(reader: typeof legacyReader) {
       const decoder = new TextDecoder()
@@ -1341,10 +1360,12 @@ test('Portable playback state stays compatible with clients that do not request 
       }
     }
     assert.deepEqual(await readState(legacyReader), legacy)
+    assert.deepEqual(await readState(olderReader), older)
     assert.deepEqual(await readState(currentReader), initial)
 
     const updated = {
       ...initial,
+      settings: { ...initial.settings, preservePitch: true },
       position: 15,
       nextPlayback: { trackId: 2, final: false },
     }
@@ -1352,6 +1373,11 @@ test('Portable playback state stays compatible with clients that do not request 
     assert.deepEqual(legacySchema.parse(await readState(legacyReader)), {
       ...legacy,
       position: 15,
+    })
+    assert.deepEqual(olderSchema.parse(await readState(olderReader)), {
+      ...older,
+      position: 15,
+      nextPlayback: updated.nextPlayback,
     })
     assert.deepEqual(await readState(currentReader), updated)
   } finally {

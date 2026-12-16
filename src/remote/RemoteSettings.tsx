@@ -7,6 +7,7 @@ import {
   AudioLines,
   RotateCcw,
   ShieldCheck,
+  Music2,
 } from 'lucide-react'
 import { remoteSettingsSchema, type RemoteSettings } from '../../shared/remote'
 import { MAX_FADE_OUT_AFTER, MAX_PLAYBACK_DELAY } from '../../shared/playback'
@@ -54,7 +55,11 @@ export function RemoteSettingsDialog({
   }, [])
   const toggle = (
     key:
-      'startDelayEnabled' | 'trackGapEnabled' | 'selectOnly' | 'fadeOutEnabled',
+      | 'startDelayEnabled'
+      | 'trackGapEnabled'
+      | 'selectOnly'
+      | 'fadeOutEnabled'
+      | 'preservePitch',
   ) => setDraft((value) => ({ ...value, [key]: !value[key] }))
   return (
     <dialog
@@ -264,6 +269,24 @@ export function RemoteSettingsDialog({
                 終了後は再生モードに従います。一時停止・開始待ちは除外。変更は次の再生から、オフはすぐ解除します。
               </p>
             </section>
+            {draft.preservePitch !== undefined && (
+              <section>
+                <label className="remote-setting-heading">
+                  <span>
+                    <Music2 size={19} />
+                    音程をキープ
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={draft.preservePitch}
+                    disabled={disabled || busy}
+                    onChange={() => toggle('preservePitch')}
+                  />
+                </label>
+                <p>オフにすると、再生速度に合わせて音程も変わります。</p>
+              </section>
+            )}
             {leadIn !== undefined && (
               <section>
                 <label className="remote-setting-heading">

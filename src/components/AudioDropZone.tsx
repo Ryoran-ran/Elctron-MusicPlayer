@@ -48,7 +48,7 @@ export function AudioDropZone({
           <div className="audio-drop-message">
             <Download size={30} />
             <strong>{label}</strong>
-            <span>MP3 / WAV / M4A・フォルダ</span>
+            <span>MP3 / WAV / M4A・フォルダ・ZIP</span>
           </div>
         </div>
       )}

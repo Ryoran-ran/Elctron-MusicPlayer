@@ -62,8 +62,11 @@ interface OutputRecovery {
   controller: AbortController | null
   fadeCompleted: boolean
 }
-export const DEFAULT_LOCAL_SETTINGS: RemoteSettings = {
+export const DEFAULT_LOCAL_SETTINGS: RemoteSettings & {
+  preservePitch: boolean
+} = {
   mode: 'single',
+  preservePitch: true,
   selectOnly: false,
   startDelay: 0,
   trackGap: 0,
@@ -203,7 +206,7 @@ export class LocalPlayback {
   private bindAudio(audio: HTMLAudioElement, bind: boolean) {
     if (bind) {
       audio.preload = 'auto'
-      audio.preservesPitch = true
+      audio.preservesPitch = this.settings.preservePitch
     }
     const events: [string, EventListener][] = [
       ['timeupdate', this.notify],
@@ -1179,7 +1182,7 @@ export class LocalPlayback {
     this.audio.src = this.url
     ++this.sourceRevision
     this.audio.playbackRate = this.audio.defaultPlaybackRate
-    this.audio.preservesPitch = true
+    this.audio.preservesPitch = this.settings.preservePitch
     this.audio.load()
     this.diagnostic('load-ready', {
       revision,
@@ -1428,11 +1431,15 @@ export class LocalPlayback {
   async command(command: RemoteCommand) {
     this.diagnostic('command', { type: command.type })
     if (command.type === 'settings' || command.type === 'mode') {
-      this.settings = remoteSettingsSchema.parse(
+      const settings = remoteSettingsSchema.parse(
         command.type === 'settings'
           ? command.value
           : { ...this.settings, mode: command.value },
       )
+      const preservePitch =
+        settings.preservePitch ?? this.settings.preservePitch
+      this.settings = { ...settings, preservePitch }
+      this.audio.preservesPitch = preservePitch
       if (!this.settings.fadeOutEnabled) {
         if (this.recovery) this.recovery.fadeCompleted = false
         this.fade.cancel()

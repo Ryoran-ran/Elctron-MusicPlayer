@@ -385,9 +385,14 @@ export class LocalClient implements MusicClient {
     settings: RemoteSettings,
     leadInEnabled: boolean,
   ) {
-    await this.savePreferences(settings, leadInEnabled)
+    const next = {
+      ...settings,
+      preservePitch:
+        settings.preservePitch ?? this.playback.settings.preservePitch,
+    }
+    await this.savePreferences(next, leadInEnabled)
     this.playback.setLeadInEnabled(leadInEnabled)
-    await this.playback.command({ type: 'settings', value: settings })
+    await this.playback.command({ type: 'settings', value: next })
   }
   async command(command: RemoteCommand) {
     if (command.type === 'selectTrack' || command.type === 'playTrack') {

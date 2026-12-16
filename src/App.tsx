@@ -104,13 +104,15 @@ import { TagFilter, TagList } from './components/Tags'
 import {
   albumDanceStyles,
   albumMatchesTags,
-  matchesAlbumTrack,
   otherTrackTags,
   trackMatchesTags,
   trackTagHeading,
   uniqueTags,
-  type DanceStyle,
 } from '../shared/tags'
+import {
+  matchesAlbumTrack,
+  type AlbumSearchValues,
+} from '../shared/album-track-filter'
 
 import {
   desktopViewSchema,
@@ -215,10 +217,10 @@ export default function App() {
   >(null)
   const [reservingTrackId, setReservingTrackId] = useState<number | null>(null)
   const [tagFilters, setTagFilters] = useState<string[]>([])
-  const [albumSearch, setAlbumSearch] = useState<{
-    query: string
-    styles: DanceStyle[]
-  }>({ query: '', styles: [] })
+  const [albumSearch, setAlbumSearch] = useState<AlbumSearchValues>({
+    query: '',
+    styles: [],
+  })
   const [tagPriority, setTagPriority] = useState(false)
   const [tempoUnit, setTempoUnit] = useState<TempoUnit>('bpm')
   const [showOtherTagSuggestions, setShowOtherTagSuggestions] = useState(true)
@@ -316,25 +318,27 @@ export default function App() {
     [albumSearch.styles, styleOptions],
   )
   const albumQuery = albumSearch.query.normalize('NFKC').toLowerCase().trim()
+  const albumTempo = albumSearch.tempo
   const filteredTracks = useMemo(
     () =>
       selected?.tracks.filter(
         (track) =>
-          matchesAlbumTrack(
-            track,
-            selected.title,
-            albumQuery,
-            selectedStyles,
-          ) && trackMatchesTags(selected, track, tagFilters),
+          matchesAlbumTrack(track, selected.title, {
+            query: albumQuery,
+            styles: selectedStyles,
+            tempo: albumTempo,
+          }) && trackMatchesTags(selected, track, tagFilters),
       ) ?? [],
-    [selected, albumQuery, selectedStyles, tagFilters],
+    [selected, albumQuery, selectedStyles, tagFilters, albumTempo],
   )
+  const scopedAlbumPlayback =
+    selectedStyles.length > 0 || albumTempo !== undefined
   const albumTrackIds = useMemo(
     () =>
-      selectedStyles.length
+      scopedAlbumPlayback
         ? new Set(filteredTracks.map((track) => track.id))
         : undefined,
-    [filteredTracks, selectedStyles.length],
+    [filteredTracks, scopedAlbumPlayback],
   )
   const matchingTracks = tagFilters.length
     ? filteredAlbums.flatMap((album) =>
@@ -530,6 +534,7 @@ export default function App() {
     void window.libraryApi
       .savePreferences({
         speed: player.speed,
+        preservePitch: player.preservePitch,
         volume: player.volume,
         playbackMode: player.playbackMode,
         startDelay: player.startDelay,
@@ -543,6 +548,7 @@ export default function App() {
       .catch(() => reportError('再生設定を保存できませんでした。'))
   }, [
     player.speed,
+    player.preservePitch,
     player.volume,
     player.playbackMode,
     player.startDelay,
@@ -1250,6 +1256,8 @@ export default function App() {
                   key={selected.id}
                   query={albumSearch.query}
                   styles={selectedStyles}
+                  tempo={albumTempo}
+                  tempoUnit={tempoUnit}
                   options={styleOptions}
                   tags={tagFilters}
                   tagOptions={otherTrackTags(allTags)}
@@ -1300,7 +1308,7 @@ export default function App() {
                     </button>
                   </div>
                 )}
-                <table className="track-table">
+                <table className="track-table album-track-table">
                   <thead>
                     <tr>
                       {selectingTracks && (
@@ -1327,6 +1335,18 @@ export default function App() {
                       const missingStatus = track.missing
                         ? 'ファイルが見つかりません'
                         : null
+                      const artistOrStatus =
+                        missingStatus ?? track.artist.trim()
+                      const trackTitle = (
+                        <TrackTagTitle
+                          title={track.title}
+                          otherTagCount={
+                            tagPriority ? otherTrackTags(track.tags).length : 0
+                          }
+                          tagHeading={tagHeading}
+                          status={tagPriority ? missingStatus : null}
+                        />
+                      )
                       const current =
                         player.selection?.track.id === track.id &&
                         player.selection.token === library.token
@@ -1384,21 +1404,22 @@ export default function App() {
                                 )
                               }
                             >
-                              <TrackTagTitle
-                                title={track.title}
-                                otherTagCount={
-                                  tagPriority
-                                    ? otherTrackTags(track.tags).length
-                                    : 0
-                                }
-                                tagHeading={tagHeading}
-                                status={tagPriority ? missingStatus : null}
-                              />
-                              {!tagPriority && (
+                              {tagPriority ? (
+                                trackTitle
+                              ) : (
                                 <>
-                                  <span>
-                                    {missingStatus ?? (track.artist || '—')}
+                                  <span className="album-track-name-line">
+                                    {trackTitle}
+                                    <TagList tags={track.tags} />
                                   </span>
+                                  {artistOrStatus && (
+                                    <span
+                                      className="album-track-artist"
+                                      title={artistOrStatus}
+                                    >
+                                      {artistOrStatus}
+                                    </span>
+                                  )}
                                   {track.memo && (
                                     <span
                                       className="track-memo"
@@ -1407,7 +1428,6 @@ export default function App() {
                                       {track.memo}
                                     </span>
                                   )}
-                                  <TagList tags={track.tags} />
                                 </>
                               )}
                             </button>
@@ -1742,6 +1762,7 @@ export default function App() {
       )}
       {showPlaybackSettings && !remote.status.controlled && (
         <PlaybackSettingsDialog
+          preservePitch={player.preservePitch}
           startDelay={player.startDelay}
           trackGap={player.trackGap}
           startDelayEnabled={player.startDelayEnabled}

@@ -58,7 +58,8 @@ import {
   type TrackDanceStyleChange,
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
-import { formatTrackTempo } from '../shared/tempo'
+import { trackTempoDisplay } from '../shared/tempo'
+import { matchesAlbumTrack } from '../shared/album-track-filter'
 import {
   cdCatalogCoverUrl,
   cdCatalogUrl,
@@ -342,6 +343,87 @@ test('named import previews filenames without copying, persists names, separates
     assert.equal(saved.albums.length, 2)
     assert.deepEqual(await readFile(first), tone())
     assert.deepEqual(await readFile(second), tone())
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('audio ZIP previews one album, keeps distinct same-named songs, and checks the archive again before importing', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-audio-zip-'))
+  const root = path.join(workspace, 'Library')
+  const service = new LibraryService()
+  try {
+    await mkdir(root)
+    await service.open(root)
+    const zip = path.join(workspace, 'レッスン.ZIP')
+    const first = tone()
+    const second = Buffer.from(first)
+    second[200] ^= 1
+    const cover = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: '#6d5bd0' },
+    })
+      .png()
+      .toBuffer()
+    const writeArchive = async (audio: Buffer) => {
+      const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false })
+      await writer.add('Disc 1/01 ワルツ.wav', new Uint8ArrayReader(first))
+      await writer.add('Disc 2/01 ワルツ.wav', new Uint8ArrayReader(audio), {
+        level: 0,
+      })
+      await writer.add('Disc 1/front.png', new Uint8ArrayReader(cover))
+      await writer.add('__MACOSX/._01 ワルツ.wav', new Uint8ArrayReader(first))
+      await writer.add('案内.txt', new TextReader('案内'))
+      await writeFile(
+        zip,
+        Buffer.from(await (await writer.close()).arrayBuffer()),
+      )
+    }
+    await writeArchive(second)
+    const draft = (await service.prepareAudioImportDraft([zip]))!
+    assert.deepEqual(draft.albums, [
+      { title: 'レッスン', source: 'レッスン.ZIP', fileCount: 2 },
+    ])
+    assert.deepEqual(service.snapshot().albums, [])
+    const changed = Buffer.from(second)
+    changed[210] ^= 1
+    await writeArchive(changed)
+    await assert.rejects(
+      service.confirmAudioImport(draft.id, ['練習用']),
+      /ZIPの内容が変わりました/,
+    )
+    assert.deepEqual(service.snapshot().albums, [])
+
+    const importArchive = async () => {
+      const next = (await service.prepareAudioImportDraft([zip]))!
+      return service.confirmAudioImport(next.id, ['練習用'])
+    }
+    const imported = await importArchive()
+    assert.deepEqual(imported.importSummary, { imported: 2, skipped: 0 })
+    const [album] = imported.albums
+    assert.equal(album.title, '練習用')
+    assert.equal(path.basename(album.coverPath!), 'front.png')
+    assert.deepEqual(
+      album.tracks.map((track) => path.basename(track.filePath)).sort(),
+      ['01 ワルツ (2).wav', '01 ワルツ.wav'],
+    )
+    assert.deepEqual(
+      new Set(
+        await Promise.all(
+          album.tracks.map((track) =>
+            hashFile(path.join(root, track.filePath)),
+          ),
+        ),
+      ),
+      new Set(
+        [first, changed].map((audio) =>
+          createHash('sha256').update(audio).digest('hex'),
+        ),
+      ),
+    )
+    const repeated = await importArchive()
+    assert.deepEqual(repeated.importSummary, { imported: 0, skipped: 2 })
+    assert.deepEqual(repeated.albums, imported.albums)
   } finally {
     service.close()
     await rm(workspace, { recursive: true, force: true })
@@ -1796,17 +1878,65 @@ test('album CSV round trips spreadsheet text and matches shuffled rows by ID', (
 })
 
 test('MPM display uses consistent registered dance styles and preserves BPM when the meter is unknown', () => {
-  assert.equal(formatTrackTempo(92.5, 'bpm', ['ワルツ']), '92.5 BPM')
-  assert.equal(formatTrackTempo(92.5, 'mpm', ['Waltz', 'デモ']), '30.8 MPM')
+  const cases = [
+    [[92.5, 'bpm', ['ワルツ']], { original: 92.5, unit: 'bpm' }],
+    [[92.5, 'mpm', ['Waltz', 'デモ']], { original: 30.8, unit: 'mpm' }],
+    [
+      [128, 'mpm', ['タンゴ', 'スローフォックス']],
+      { original: 32, unit: 'mpm' },
+    ],
+    [[128, 'mpm', ['タンゴ', 'ワルツ']], { original: 128, unit: 'bpm' }],
+    [[104, 'mpm', ['サンバ']], { original: 52, unit: 'mpm' }],
+    [[120, 'mpm', ['パソドブレ']], { original: 60, unit: 'mpm' }],
+    [[126, 'mpm', ['マンボ']], { original: 126, unit: 'bpm' }],
+    [[126, 'mpm', []], { original: 126, unit: 'bpm' }],
+    [[90, 'mpm', ['ワルツ'], 90], { original: 30, unit: 'mpm', adjusted: 27 }],
+    [
+      [92.5, 'mpm', ['ワルツ'], 90],
+      { original: 30.8, unit: 'mpm', adjusted: 27.8 },
+    ],
+    [
+      [123, 'mpm', ['マンボ'], 80],
+      { original: 123, unit: 'bpm', adjusted: 98.4 },
+    ],
+  ] as const
+  for (const [args, expected] of cases) {
+    const [bpm, unit, tags, speed] = args
+    assert.deepEqual(trackTempoDisplay(bpm, unit, tags, speed), expected)
+  }
+})
+
+test('album tempo filtering uses inclusive displayed MPM, rejects unknown meter, and accepts one-sided BPM bounds', () => {
+  const track = { title: 'First', bpm: 86.9, tags: ['Waltz'] }
+  const filter = {
+    query: 'first',
+    styles: ['ワルツ'],
+    tempo: { unit: 'mpm', min: 27, max: 29 },
+  } as const
+  const matches = (candidate: typeof track) =>
+    matchesAlbumTrack(candidate, 'Lesson', {
+      ...filter,
+      styles: [...filter.styles],
+    })
+  assert.equal(matches({ ...track, bpm: 81 }), true)
+  assert.equal(matches(track), true)
+  assert.equal(matches({ ...track, bpm: 87.3 }), false)
+  assert.equal(matches({ ...track, tags: ['Waltz', 'Mambo'] }), false)
+  assert.equal(matches({ ...track, tags: ['Viennese Waltz'] }), false)
+  assert.equal(matches({ ...track, title: 'Other' }), false)
+  const bpmOnly = {
+    query: '',
+    styles: [],
+    tempo: { unit: 'bpm' as const, max: 90 },
+  }
   assert.equal(
-    formatTrackTempo(128, 'mpm', ['タンゴ', 'スローフォックス']),
-    '32 MPM',
+    matchesAlbumTrack({ ...track, tags: [] }, 'Lesson', bpmOnly),
+    true,
   )
-  assert.equal(formatTrackTempo(128, 'mpm', ['タンゴ', 'ワルツ']), '128 BPM')
-  assert.equal(formatTrackTempo(104, 'mpm', ['サンバ']), '52 MPM')
-  assert.equal(formatTrackTempo(120, 'mpm', ['パソドブレ']), '60 MPM')
-  assert.equal(formatTrackTempo(126, 'mpm', ['マンボ']), '126 BPM')
-  assert.equal(formatTrackTempo(126, 'mpm', []), '126 BPM')
+  assert.equal(
+    matchesAlbumTrack({ ...track, bpm: null }, 'Lesson', bpmOnly),
+    false,
+  )
 })
 
 test('settings persist with serialized atomic writes', async () => {

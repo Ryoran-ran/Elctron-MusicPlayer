@@ -181,6 +181,28 @@ test('WebKit emits the requested audio after one seek or stop, preserving pause,
     await click('stop')
     await click('play')
     await audible(330)
+    await page.evaluate(async () => {
+      const { player } = window.seekTest
+      await player.command({ type: 'speed', value: 150 })
+      await player.command({
+        type: 'settings',
+        value: { ...player.settings, preservePitch: false },
+      })
+    })
+    await click('seek')
+    expect(
+      await page.evaluate(() => window.seekTest.player.audio.preservesPitch),
+    ).toBe(false)
+    await audible(1485)
+    await page.evaluate(() => {
+      const { player } = window.seekTest
+      return player.command({
+        type: 'settings',
+        value: { ...player.settings, preservePitch: true },
+      })
+    })
+    await click('seek')
+    await audible(990)
     await page.evaluate(() => window.seekTest.player.dispose())
   } finally {
     await browser.close()

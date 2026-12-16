@@ -20,6 +20,7 @@ import QRCode from 'qrcode'
 import { z } from 'zod'
 import {
   REMOTE_NEXT_PLAYBACK_QUERY,
+  REMOTE_PRESERVE_PITCH_QUERY,
   REMOTE_TAG_PRIORITY_EVENT,
   remoteCommandSchema,
   remoteLibrary,
@@ -103,6 +104,13 @@ async function body(request: IncomingMessage, limit = 4096): Promise<unknown> {
   }
 }
 
+function playbackFeatures(params: URLSearchParams) {
+  return {
+    nextPlayback: params.get(REMOTE_NEXT_PLAYBACK_QUERY) === '1',
+    preservePitch: params.get(REMOTE_PRESERVE_PITCH_QUERY) === '1',
+  }
+}
+
 export class RemoteServer {
   private server: Server | HttpsServer | null = null
   private portableEnabled = false
@@ -112,8 +120,10 @@ export class RemoteServer {
   private controller: { id: string; deviceId: string } | null = null
   private portableConnections: RemoteStatus['portableConnections'] = []
   private addresses: RemoteStatus['addresses'] = []
-  private streams = new Map<ServerResponse, string>()
-  private nextPlaybackStreams = new WeakSet<ServerResponse>()
+  private streams = new Map<
+    ServerResponse,
+    { deviceId: string; features: ReturnType<typeof playbackFeatures> }
+  >()
   private hosts = new Set<string>()
   private player: RemotePlayback | null = null
   private tagPriority = false
@@ -170,6 +180,9 @@ export class RemoteServer {
   }
 
   status(): RemoteStatus {
+    const connected = new Set(
+      Array.from(this.streams.values(), ({ deviceId }) => deviceId),
+    )
     return {
       portableEnabled: this.portableEnabled,
       portableConnections: this.portableEnabled ? this.portableConnections : [],
@@ -181,9 +194,7 @@ export class RemoteServer {
         : [],
       enabled: this.enabled,
       controlled: this.controller !== null,
-      connected: [...this.streams.values()].includes(
-        this.controller?.deviceId ?? '',
-      ),
+      connected: !!this.controller && connected.has(this.controller.deviceId),
       controllerId: this.controller?.id ?? null,
       controllerName:
         this.store.values.devices.find(
@@ -192,7 +203,7 @@ export class RemoteServer {
       devices: this.store.values.devices.map(({ id, name }) => ({
         id,
         name,
-        connected: [...this.streams.values()].includes(id),
+        connected: connected.has(id),
         controlling: this.controller?.deviceId === id,
       })),
       addresses: this.addresses,
@@ -245,30 +256,28 @@ export class RemoteServer {
   private notify() {
     const state = this.status()
     for (const listener of this.listeners) listener(state)
-    for (const [stream, deviceId] of this.streams) {
+    for (const [stream, { deviceId }] of this.streams) {
       const session = this.session(deviceId)
       if (session) this.send(stream, 'session', session)
     }
   }
   publish(player: RemotePlayback) {
     this.player = player
-    if (!this.streams.size) return
-    const compatible = this.playbackSnapshot(false)
-    for (const stream of this.streams.keys()) {
-      this.send(
-        stream,
-        'state',
-        this.nextPlaybackStreams.has(stream) ? player : compatible,
-      )
+    for (const [stream, { features }] of this.streams) {
+      this.send(stream, 'state', this.playbackSnapshot(features))
     }
   }
-  private playbackSnapshot(includeNextPlayback: boolean) {
-    if (includeNextPlayback || this.player?.nextPlayback === undefined)
+  private playbackSnapshot(features: ReturnType<typeof playbackFeatures>) {
+    if (!this.player || (features.nextPlayback && features.preservePitch))
       return this.player
     // Already deployed Portable clients reject fields outside their schema.
-    const compatible = { ...this.player }
-    delete compatible.nextPlayback
-    return compatible
+    const snapshot = { ...this.player }
+    if (!features.nextPlayback) delete snapshot.nextPlayback
+    if (!features.preservePitch) {
+      snapshot.settings = { ...snapshot.settings }
+      delete snapshot.settings.preservePitch
+    }
+    return snapshot
   }
   publishTagPriority(enabled: boolean) {
     if (this.tagPriority === enabled) return
@@ -484,8 +493,8 @@ export class RemoteServer {
       values.devices = values.devices.filter((item) => item.id !== deviceId)
     })
     this.albumInbox?.cancel(deviceId)
-    for (const [stream, id] of this.streams) {
-      if (id !== deviceId) continue
+    for (const [stream, connection] of this.streams) {
+      if (connection.deviceId !== deviceId) continue
       this.send(stream, 'revoked', {})
       stream.end()
       this.streams.delete(stream)
@@ -927,9 +936,11 @@ export class RemoteServer {
         return
       }
       if (url.pathname === '/api/state' && request.method === 'GET') {
-        const includeNextPlayback =
-          url.searchParams.get(REMOTE_NEXT_PLAYBACK_QUERY) === '1'
-        json(response, 200, this.playbackSnapshot(includeNextPlayback))
+        json(
+          response,
+          200,
+          this.playbackSnapshot(playbackFeatures(url.searchParams)),
+        )
         return
       }
       if (url.pathname === '/api/library' && request.method === 'GET') {
@@ -1010,19 +1021,17 @@ export class RemoteServer {
         return
       }
       if (url.pathname === '/api/events' && request.method === 'GET') {
-        const includeNextPlayback =
-          url.searchParams.get(REMOTE_NEXT_PLAYBACK_QUERY) === '1'
+        const features = playbackFeatures(url.searchParams)
         response.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-store',
           Connection: 'keep-alive',
         })
-        const initialState = this.playbackSnapshot(includeNextPlayback)
+        const initialState = this.playbackSnapshot(features)
         response.write(
           `retry: 1000\nevent: state\ndata: ${JSON.stringify(initialState)}\n\n`,
         )
-        this.streams.set(response, device.id)
-        if (includeNextPlayback) this.nextPlaybackStreams.add(response)
+        this.streams.set(response, { deviceId: device.id, features })
         this.send(response, 'session', this.session(device.id))
         this.send(response, REMOTE_TAG_PRIORITY_EVENT, this.tagPriority)
         this.notify()
