@@ -219,6 +219,9 @@ test('initial timer counts down before playing, supports immediate start, stop a
       expect(cards[0].left).toBeLessThan(cards[1].left)
       expect(cards[2].top).toBe(cards[3].top)
       expect(cards[2].top).toBeGreaterThan(cards[0].bottom)
+      await expect(
+        dialog.getByRole('switch', { name: '音程をキープ', exact: true }),
+      ).toBeInViewport({ ratio: 1 })
       await page.screenshot({
         path: `test-results/playback-settings-wide-${viewport.width}.png`,
         fullPage: true,

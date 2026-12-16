@@ -226,25 +226,27 @@ export function PlaybackSettingsDialog({
             onEnabled={setGapEnabled}
             description="曲が終わってから、次の曲を始めるまで。"
           />
-          <section className="timing-field" aria-label="音程">
-            <div className="timing-field-heading">
-              <strong>音程をキープ</strong>
-              <label className="timing-switch">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label="音程をキープ"
-                  checked={preservePitch}
-                  onChange={(event) => setPreservePitch(event.target.checked)}
-                />
-                <span aria-hidden="true">
-                  {preservePitch ? 'オン' : 'オフ'}
-                </span>
-              </label>
-            </div>
-            <small>オフにすると、再生速度に合わせて音程も変わります。</small>
-          </section>
         </div>
+        <section
+          className="timing-field playback-pitch-setting"
+          aria-label="音程"
+        >
+          <strong>音程をキープ</strong>
+          <small id="playback-pitch-help">
+            オフにすると、再生速度に合わせて音程も変わります。
+          </small>
+          <label className="timing-switch">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="音程をキープ"
+              aria-describedby="playback-pitch-help"
+              checked={preservePitch}
+              onChange={(event) => setPreservePitch(event.target.checked)}
+            />
+            <span aria-hidden="true">{preservePitch ? 'オン' : 'オフ'}</span>
+          </label>
+        </section>
         <p className="playback-settings-note">
           閉じると変更が保存されます。開始・曲間は0秒で即時再生。オフでも秒数は保持します。
         </p>
