@@ -18,6 +18,11 @@ import { createServer } from 'vite'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { LibraryService } from '../../electron/main/services/library'
 import Database from 'better-sqlite3'
+import {
+  BlobWriter,
+  Uint8ArrayReader,
+  ZipWriter,
+} from '@zip.js/zip.js/lib/zip-core-native.js'
 import { expectFixedEditorFooter } from '../helpers/editor-footer'
 import { openNativePlayerInfo } from '../helpers/player-info'
 const require = createRequire(import.meta.url)
@@ -4047,6 +4052,66 @@ test('audio import reports byte and file progress, cancels atomically during cop
     } finally {
       clearTimeout(forceExit)
     }
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('Electron imports ordinary audio ZIPs through the CD shelf and adds songs to an existing album', async () => {
+  const workspace = await mkdtemp(
+    path.join(tmpdir(), 'dance-electron-audio-zip-'),
+  )
+  const source = path.join(workspace, 'source')
+  execFileSync(process.execPath, ['scripts/create-fixtures.mjs', source])
+  const folder = path.join(source, '01 Waltz Practice')
+  async function writeZip(filename: string, song: string) {
+    const file = path.join(workspace, filename)
+    const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false })
+    await writer.add(
+      `Disc 1/${song}`,
+      new Uint8ArrayReader(await readFile(path.join(folder, song))),
+    )
+    await writeFile(
+      file,
+      Buffer.from(await (await writer.close()).arrayBuffer()),
+    )
+    return file
+  }
+  const mainZip = await writeZip('練習曲.ZIP', '01 Original tone.wav')
+  const extraZip = await writeZip('追加.zip', '02 Short tone.wav')
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: ['.', `--user-data-dir=${path.join(workspace, 'profile')}`],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+  })
+  try {
+    const page = await app.firstWindow()
+    await chooseImport(app, page, [mainZip], false)
+    const preview = page.getByRole('dialog', {
+      name: '音源を取り込む',
+      exact: true,
+    })
+    await expect(preview.getByLabel('アルバム名')).toHaveValue('練習曲')
+    await expect(preview.getByText('練習曲.ZIP · 1曲')).toBeVisible()
+    await preview.getByLabel('アルバム名').fill('教室用')
+    await preview.getByRole('button', { name: '取り込む', exact: true }).click()
+    await page.getByRole('button', { name: '教室用' }).click()
+    await expect(page.locator('.track-table tbody tr')).toHaveCount(1)
+    await app.evaluate(({ dialog }, zip) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [zip],
+      })
+    }, extraZip)
+    await page.getByRole('button', { name: '曲を追加', exact: true }).click()
+    await expect(page.locator('.track-table tbody tr')).toHaveCount(2)
+    await page
+      .getByRole('button', { name: '01 Original toneを再生', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', { name: '一時停止', exact: true }),
+    ).toBeVisible()
+  } finally {
+    await app.close()
     await rm(workspace, { recursive: true, force: true })
   }
 })

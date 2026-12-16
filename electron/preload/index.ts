@@ -66,7 +66,7 @@ const api: LibraryApi = {
     if (!paths.length || paths.some((file) => !file))
       return Promise.reject(
         new Error(
-          'Finderから音源ファイルまたはフォルダをドロップしてください。',
+          'Finderから音源ファイル、フォルダ、またはZIPをドロップしてください。',
         ),
       )
     return ipcRenderer.invoke('library:prepare-audio-import', paths, albumId)

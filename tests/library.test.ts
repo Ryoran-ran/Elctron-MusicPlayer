@@ -349,6 +349,87 @@ test('named import previews filenames without copying, persists names, separates
   }
 })
 
+test('audio ZIP previews one album, keeps distinct same-named songs, and checks the archive again before importing', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'dance-audio-zip-'))
+  const root = path.join(workspace, 'Library')
+  const service = new LibraryService()
+  try {
+    await mkdir(root)
+    await service.open(root)
+    const zip = path.join(workspace, 'レッスン.ZIP')
+    const first = tone()
+    const second = Buffer.from(first)
+    second[200] ^= 1
+    const cover = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: '#6d5bd0' },
+    })
+      .png()
+      .toBuffer()
+    const writeArchive = async (audio: Buffer) => {
+      const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false })
+      await writer.add('Disc 1/01 ワルツ.wav', new Uint8ArrayReader(first))
+      await writer.add('Disc 2/01 ワルツ.wav', new Uint8ArrayReader(audio), {
+        level: 0,
+      })
+      await writer.add('Disc 1/front.png', new Uint8ArrayReader(cover))
+      await writer.add('__MACOSX/._01 ワルツ.wav', new Uint8ArrayReader(first))
+      await writer.add('案内.txt', new TextReader('案内'))
+      await writeFile(
+        zip,
+        Buffer.from(await (await writer.close()).arrayBuffer()),
+      )
+    }
+    await writeArchive(second)
+    const draft = (await service.prepareAudioImportDraft([zip]))!
+    assert.deepEqual(draft.albums, [
+      { title: 'レッスン', source: 'レッスン.ZIP', fileCount: 2 },
+    ])
+    assert.deepEqual(service.snapshot().albums, [])
+    const changed = Buffer.from(second)
+    changed[210] ^= 1
+    await writeArchive(changed)
+    await assert.rejects(
+      service.confirmAudioImport(draft.id, ['練習用']),
+      /ZIPの内容が変わりました/,
+    )
+    assert.deepEqual(service.snapshot().albums, [])
+
+    const importArchive = async () => {
+      const next = (await service.prepareAudioImportDraft([zip]))!
+      return service.confirmAudioImport(next.id, ['練習用'])
+    }
+    const imported = await importArchive()
+    assert.deepEqual(imported.importSummary, { imported: 2, skipped: 0 })
+    const [album] = imported.albums
+    assert.equal(album.title, '練習用')
+    assert.equal(path.basename(album.coverPath!), 'front.png')
+    assert.deepEqual(
+      album.tracks.map((track) => path.basename(track.filePath)).sort(),
+      ['01 ワルツ (2).wav', '01 ワルツ.wav'],
+    )
+    assert.deepEqual(
+      new Set(
+        await Promise.all(
+          album.tracks.map((track) =>
+            hashFile(path.join(root, track.filePath)),
+          ),
+        ),
+      ),
+      new Set(
+        [first, changed].map((audio) =>
+          createHash('sha256').update(audio).digest('hex'),
+        ),
+      ),
+    )
+    const repeated = await importArchive()
+    assert.deepEqual(repeated.importSummary, { imported: 0, skipped: 2 })
+    assert.deepEqual(repeated.albums, imported.albums)
+  } finally {
+    service.close()
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('Portable album import checks file hashes and skips the same album already imported on the PC', async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'dance-portable-import-'))
   const service = new LibraryService()

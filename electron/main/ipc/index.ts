@@ -370,9 +370,11 @@ export function registerIpc(
   handle('library:import-audio', async () => {
     await initialState
     const result = await dialog.showOpenDialog(window, {
-      title: '音源ファイルまたはCDフォルダを取り込む',
+      title: '音源ファイル、CDフォルダ、またはZIPを取り込む',
       properties: ['openFile', 'openDirectory', 'multiSelections'],
-      filters: [{ name: '音源', extensions: ['mp3', 'wav', 'm4a'] }],
+      filters: [
+        { name: '音源・ZIP', extensions: ['mp3', 'wav', 'm4a', 'zip'] },
+      ],
       buttonLabel: 'コピーして取り込む',
     })
     if (result.canceled || !result.filePaths[0]) return null
@@ -406,11 +408,11 @@ export function registerIpc(
   handle('library:choose-audio-import', async () => {
     await initialState
     const result = await dialog.showOpenDialog(window, {
-      title: '音源ファイル、CDフォルダ、またはPortable版のZIPを取り込む',
+      title: '音源ファイル、CDフォルダ、またはZIPを取り込む',
       properties: ['openFile', 'openDirectory', 'multiSelections'],
       filters: [
         {
-          name: '音源・Portable版のZIP',
+          name: '音源・ZIP',
           extensions: ['mp3', 'wav', 'm4a', 'zip'],
         },
       ],
@@ -564,10 +566,12 @@ export function registerIpc(
     if (!library.snapshot().albums.some((album) => album.id === id))
       throw new Error('アルバムが見つかりません。')
     const result = await dialog.showOpenDialog(window, {
-      title: 'このアルバムに追加する音源を選択',
+      title: 'このアルバムに追加する音源・ZIPを選択',
       buttonLabel: 'このアルバムに追加',
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: '音源', extensions: ['mp3', 'wav', 'm4a'] }],
+      filters: [
+        { name: '音源・ZIP', extensions: ['mp3', 'wav', 'm4a', 'zip'] },
+      ],
     })
     if (result.canceled || !result.filePaths.length) return null
     return library.importAudio(result.filePaths, id)

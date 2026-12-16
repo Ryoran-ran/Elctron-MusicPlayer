@@ -26,6 +26,13 @@ import {
 } from './importer'
 import { ImportTask, isImportAborted } from './import-task'
 import {
+  audioZipTitle,
+  extractAudioZip,
+  inspectAlbumZip,
+  selectedZip,
+  type AlbumZip,
+} from './audio-zip'
+import {
   extractPortableAlbum,
   withPortableAlbum,
 } from './portable-album-transfer'
@@ -87,6 +94,9 @@ import {
 
 const pendingPurgeWarning =
   '完全削除の処理が保留中です。保存先へのアクセスを確認し、再読み込みしてください。'
+const portableZipShelfOnly =
+  'Portable版から書き出したアルバムZIPはCD棚の「音源を取り込む」から選んでください。'
+type AlbumZipImport = AlbumZip & { title: string; signal?: AbortSignal }
 
 export class LibraryService {
   private db: Database.Database | null = null
@@ -103,7 +113,7 @@ export class LibraryService {
     token: string
     paths: string[]
     folders: string[]
-    portable?: PortableAlbumTransfer
+    archive?: AlbumZip
   } | null = null
 
   private backupTask: BackupTask | null = null
@@ -666,40 +676,38 @@ export class LibraryService {
       })
       try {
         task.update({}, true)
-        if (paths.length === 1 && paths[0].toLowerCase().endsWith('.zip')) {
-          if (target)
-            throw new Error(
-              'アルバムZIPはCD棚の「音源を取り込む」から選んでください。',
-            )
-          const portable = await withPortableAlbum(
-            paths[0],
-            task.signal,
-            (manifest) => manifest,
-          )
-          const matches = repository.portableAlbumMatches(
-            portable.tracks.map((track) => track.hash),
-          )
+        const zip = await selectedZip(paths)
+        if (zip) {
+          const archive = await inspectAlbumZip(zip, task.signal)
+          const manifest = 'manifest' in archive ? archive.manifest : undefined
+          if (manifest && target) throw new Error(portableZipShelfOnly)
           task.check()
           const draft: AudioImportDraft = {
             id: randomUUID(),
+            albumId,
             albums: [
               {
-                title: portable.album.title,
-                source: path.basename(paths[0]),
-                fileCount: portable.tracks.length,
+                title:
+                  target?.title ?? manifest?.album.title ?? audioZipTitle(zip),
+                source: path.basename(zip),
+                fileCount:
+                  'audioZip' in archive
+                    ? archive.audioZip.tracks.length
+                    : archive.manifest.tracks.length,
               },
             ],
-            portableAlbumMatches: matches.map(({ title, matched }) => ({
-              title,
-              matched: matched.length,
-            })),
+          }
+          if (manifest) {
+            draft.portableAlbumMatches = repository
+              .portableAlbumMatches(manifest.tracks.map((track) => track.hash))
+              .map(({ title, matched }) => ({ title, matched: matched.length }))
           }
           this.audioImportDraft = {
             draft,
             token: this.token,
             paths: [...paths],
             folders: [],
-            portable,
+            archive,
           }
           return draft
         }
@@ -890,11 +898,16 @@ export class LibraryService {
     if (parsed.data.length !== selected.draft.albums.length)
       throw new Error('アルバム名の数が一致しません。')
     this.audioImportDraft = null
-    if (selected.portable)
-      return this.importAudio(selected.paths, undefined, undefined, {
-        manifest: selected.portable,
-        title: parsed.data[0],
-      })
+    if (selected.archive)
+      return this.importAudio(
+        selected.paths,
+        selected.draft.albumId,
+        undefined,
+        {
+          ...selected.archive,
+          title: parsed.data[0],
+        },
+      )
     return this.importAudio(
       selected.paths,
       selected.draft.albumId,
@@ -913,18 +926,10 @@ export class LibraryService {
     selectedPaths: string[],
     albumId?: number,
     albumNames?: Map<string, string>,
-    portable?: {
-      manifest: PortableAlbumTransfer
-      title: string
-      signal?: AbortSignal
-    },
+    reviewedArchive?: AlbumZipImport,
   ): Promise<LibrarySnapshot> {
     return this.exclusive(async () => {
       const repository = this.requireRepository()
-      if (portable?.manifest.recovery)
-        throw new PortableRecoveryError(
-          'この音源はPortable版の復旧メニューから送ってください。',
-        )
       await recoverInterruptedPortableRecovery(this.root, repository)
       const target =
         albumId === undefined
@@ -941,46 +946,76 @@ export class LibraryService {
       let prepared: PreparedImport | undefined
       let extracted: string | undefined
       let committed = false
-      const stopPortable = () => task.cancel()
+      const transferSignal = reviewedArchive?.signal
+      const stopTransfer = () => task.cancel()
       try {
-        portable?.signal?.throwIfAborted()
-        portable?.signal?.addEventListener('abort', stopPortable, {
+        transferSignal?.throwIfAborted()
+        transferSignal?.addEventListener('abort', stopTransfer, {
           once: true,
         })
         task.update({}, true)
         task.check()
-        const identity =
-          portable && `portable-album:${portable.manifest.albumId}`
-        const previousFolder =
-          identity && repository.importFolder(sourceKey(identity))
-        if (portable) {
+        const zip = reviewedArchive
+          ? selectedPaths[0]
+          : await selectedZip(selectedPaths)
+        let archive = reviewedArchive
+        if (!archive && zip) {
+          const inspected = await inspectAlbumZip(zip, task.signal)
+          archive = {
+            ...inspected,
+            title:
+              'manifest' in inspected
+                ? inspected.manifest.album.title
+                : audioZipTitle(zip),
+          }
+        }
+        const portable = archive && 'manifest' in archive ? archive : undefined
+        if (portable?.manifest.recovery)
+          throw new PortableRecoveryError(
+            'この音源はPortable版の復旧メニューから送ってください。',
+          )
+        if (portable && target) throw new Error(portableZipShelfOnly)
+        let identity: string | undefined
+        if (zip && archive) {
           extracted = await realpath(
             await mkdtemp(path.join(tmpdir(), 'dance-album-')),
           )
-          await extractPortableAlbum(
-            selectedPaths[0],
-            portable.manifest,
-            extracted,
-            task.signal,
-          )
-          if (
-            !previousFolder &&
-            (await this.hasMatchingPortableAlbum(
-              repository,
-              portable,
+          if ('manifest' in archive) {
+            identity = `portable-album:${archive.manifest.albumId}`
+            await extractPortableAlbum(
+              zip,
+              archive.manifest,
+              extracted,
               task.signal,
-            ))
-          ) {
-            const snapshot = this.snapshot()
-            snapshot.importSummary = {
-              imported: 0,
-              skipped: portable.manifest.tracks.length,
+            )
+            if (
+              !repository.importFolder(sourceKey(identity)) &&
+              (await this.hasMatchingPortableAlbum(
+                repository,
+                archive,
+                task.signal,
+              ))
+            ) {
+              return {
+                ...this.snapshot(),
+                importSummary: {
+                  imported: 0,
+                  skipped: archive.manifest.tracks.length,
+                },
+              }
             }
-            return snapshot
+          } else {
+            const destination = target
+              ? `album:${target.id}`
+              : `name:${archive.title}`
+            identity = `audio-zip:${await realpath(zip)}\0${destination}`
+            await extractAudioZip(zip, archive.audioZip, extracted, task)
           }
           selectedPaths = [extracted]
-          albumNames = new Map([[extracted, portable.title]])
+          albumNames = new Map([[extracted, archive.title]])
         }
+        const previousFolder =
+          identity && repository.importFolder(sourceKey(identity))
         prepared = await prepareAudioImport(
           this.root,
           selectedPaths,
@@ -1096,7 +1131,7 @@ export class LibraryService {
         }
         throw error
       } finally {
-        portable?.signal?.removeEventListener('abort', stopPortable)
+        transferSignal?.removeEventListener('abort', stopTransfer)
         try {
           try {
             await prepared?.cleanup()
