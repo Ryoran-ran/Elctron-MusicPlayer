@@ -39,6 +39,7 @@ import {
 import { PlaybackNext } from '../components/PlaybackNext'
 import { PlaybackModeSelect } from '../components/PlaybackModeSelect'
 import {
+  LEGACY_MAX_SPEED,
   type RemoteLibrary,
   type RemotePlayback,
   type RemoteCommand,
@@ -56,6 +57,7 @@ import {
   matchesAlbumTrack,
   type AlbumTrackFilter,
 } from '../../shared/album-track-filter'
+import { MAX_SPEED, MIN_SPEED } from '../../shared/playback'
 import { TrackBpm } from '../components/TrackBpm'
 import type { TempoRange, TempoUnit } from '../../shared/tempo'
 import {
@@ -1221,6 +1223,7 @@ export function RemoteApp({
       )}
     </div>
   )
+  const maxSpeed = local ? MAX_SPEED : (player?.maxSpeed ?? LEGACY_MAX_SPEED)
   const playbackAdjustments = (
     <div className="remote-adjustments">
       <div className="remote-speed">
@@ -1228,7 +1231,7 @@ export function RemoteApp({
         <button
           className="remote-icon"
           aria-label="速度を5%下げる"
-          disabled={disabled || (player?.speed ?? 100) <= 50}
+          disabled={disabled || (player?.speed ?? 100) <= MIN_SPEED}
           onClick={() => void command({ type: 'adjustSpeed', direction: -1 })}
         >
           <Minus size={18} />
@@ -1237,7 +1240,7 @@ export function RemoteApp({
         <button
           className="remote-icon"
           aria-label="速度を5%上げる"
-          disabled={disabled || (player?.speed ?? 100) >= 150}
+          disabled={disabled || (player?.speed ?? 100) >= maxSpeed}
           onClick={() => void command({ type: 'adjustSpeed', direction: 1 })}
         >
           <Plus size={18} />

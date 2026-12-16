@@ -21,6 +21,8 @@ import { z } from 'zod'
 import {
   REMOTE_NEXT_PLAYBACK_QUERY,
   REMOTE_PRESERVE_PITCH_QUERY,
+  REMOTE_MAX_SPEED_QUERY,
+  LEGACY_MAX_SPEED,
   REMOTE_TAG_PRIORITY_EVENT,
   remoteCommandSchema,
   remoteLibrary,
@@ -108,6 +110,7 @@ function playbackFeatures(params: URLSearchParams) {
   return {
     nextPlayback: params.get(REMOTE_NEXT_PLAYBACK_QUERY) === '1',
     preservePitch: params.get(REMOTE_PRESERVE_PITCH_QUERY) === '1',
+    maxSpeed: params.get(REMOTE_MAX_SPEED_QUERY) === '1',
   }
 }
 
@@ -268,10 +271,17 @@ export class RemoteServer {
     }
   }
   private playbackSnapshot(features: ReturnType<typeof playbackFeatures>) {
-    if (!this.player || (features.nextPlayback && features.preservePitch))
+    if (
+      !this.player ||
+      (features.nextPlayback && features.preservePitch && features.maxSpeed)
+    )
       return this.player
     // Already deployed Portable clients reject fields outside their schema.
     const snapshot = { ...this.player }
+    if (!features.maxSpeed) {
+      delete snapshot.maxSpeed
+      snapshot.speed = Math.min(snapshot.speed, LEGACY_MAX_SPEED)
+    }
     if (!features.nextPlayback) delete snapshot.nextPlayback
     if (!features.preservePitch) {
       snapshot.settings = { ...snapshot.settings }

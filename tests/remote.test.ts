@@ -1316,11 +1316,18 @@ test('Portable playback state omits capabilities the client did not request', as
         headers: { Origin: origin, Authorization: `Bearer ${deviceToken}` },
         signal,
       })
+    assert.ok(
+      remoteCommandSchema.safeParse({ type: 'speed', value: 250 }).success,
+    )
+    assert.ok(
+      !remoteCommandSchema.safeParse({ type: 'speed', value: 255 }).success,
+    )
     const olderSettings = remoteSettingsSchema.omit({ preservePitch: true })
     const olderSchema = remotePlaybackSchema.extend({ settings: olderSettings })
     const legacySchema = olderSchema.omit({ nextPlayback: true })
     const initial = {
       ...player,
+      maxSpeed: 250,
       settings: { ...player.settings, preservePitch: false },
       fadeRemaining: null,
       nextPlayback: null,
@@ -1365,21 +1372,32 @@ test('Portable playback state omits capabilities the client did not request', as
 
     const updated = {
       ...initial,
+      speed: 250,
       settings: { ...initial.settings, preservePitch: true },
       position: 15,
       nextPlayback: { trackId: 2, final: false },
     }
     server.publish(updated)
+    const previous = await (
+      await request('/api/state?nextPlayback=1&preservePitch=1')
+    ).json()
+    assert.equal(previous.speed, 150)
+    assert.equal('maxSpeed' in previous, false)
     assert.deepEqual(legacySchema.parse(await readState(legacyReader)), {
       ...legacy,
+      speed: 150,
       position: 15,
     })
     assert.deepEqual(olderSchema.parse(await readState(olderReader)), {
       ...older,
+      speed: 150,
       position: 15,
       nextPlayback: updated.nextPlayback,
     })
-    assert.deepEqual(await readState(currentReader), updated)
+    assert.deepEqual(
+      remotePlaybackSchema.parse(await readState(currentReader)),
+      updated,
+    )
   } finally {
     abort.abort()
     await cleanup()

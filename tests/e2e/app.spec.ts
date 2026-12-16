@@ -2895,6 +2895,18 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(tagged.locator('.time-column .track-bpm')).toHaveText(
       '30.8 MPM',
     )
+    const speedInput = info.getByRole('spinbutton', { name: '再生速度（%）' })
+    await speedInput.fill('245')
+    await speedInput.press('Enter')
+    const faster = info.getByRole('button', { name: '速度を5%上げる' })
+    await faster.click()
+    await expect(speedInput).toHaveValue('250')
+    await expect(faster).toBeDisabled()
+    await expect(page.locator('audio')).toHaveJSProperty('playbackRate', 2.5)
+    await expect(info.locator('.track-bpm')).toHaveText('30.8 → 77.1 MPM')
+    await speedInput.fill('300')
+    await speedInput.press('Enter')
+    await expect(speedInput).toHaveValue('250')
     await info.getByRole('button', { name: '速度を100%に戻す' }).click()
     await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)

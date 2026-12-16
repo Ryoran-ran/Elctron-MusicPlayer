@@ -18,7 +18,7 @@ import type { PlayerState } from '../features/player/usePlayer'
 import { usePlayerDetails } from '../features/player/usePlayerDetails'
 import { formatTime } from '../features/player/formatTime'
 import { Cover } from './Cover'
-import { SPEED_STEP } from '../../shared/playback'
+import { MAX_SPEED, MIN_SPEED, SPEED_STEP } from '../../shared/playback'
 import { otherTrackTags, trackTagHeading } from '../../shared/tags'
 import type { TempoUnit } from '../../shared/tempo'
 import { useId, useState, type RefObject } from 'react'
@@ -385,7 +385,7 @@ export function Player({
                   <button
                     className="small-button"
                     aria-label="速度を5%下げる"
-                    disabled={speed <= 50}
+                    disabled={speed <= MIN_SPEED}
                     onClick={() => player.setSpeed(speed - SPEED_STEP)}
                   >
                     <Minus size={15} />
@@ -394,8 +394,8 @@ export function Player({
                     <input
                       aria-label="再生速度（%）"
                       type="number"
-                      min="50"
-                      max="150"
+                      min={MIN_SPEED}
+                      max={MAX_SPEED}
                       step={SPEED_STEP}
                       value={speedDraft ?? speed}
                       onFocus={() => setSpeedDraft(String(speed))}
@@ -404,8 +404,8 @@ export function Player({
                         const value = event.target.valueAsNumber
                         if (
                           Number.isFinite(value) &&
-                          value >= 50 &&
-                          value <= 150 &&
+                          value >= MIN_SPEED &&
+                          value <= MAX_SPEED &&
                           value % SPEED_STEP === 0
                         ) {
                           player.setSpeed(value)
@@ -425,7 +425,7 @@ export function Player({
                   <button
                     className="small-button"
                     aria-label="速度を5%上げる"
-                    disabled={speed >= 150}
+                    disabled={speed >= MAX_SPEED}
                     onClick={() => player.setSpeed(speed + SPEED_STEP)}
                   >
                     <Plus size={15} />

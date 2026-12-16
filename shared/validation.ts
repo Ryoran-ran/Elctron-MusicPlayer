@@ -2,6 +2,8 @@ import { z } from 'zod'
 import {
   normalizeSpeed,
   PLAYBACK_MODES,
+  MIN_SPEED,
+  MAX_SPEED,
   SPEED_STEP,
   MAX_PLAYBACK_DELAY,
   MAX_FADE_OUT_AFTER,
@@ -193,7 +195,12 @@ export const trackDetailsSchema = z
 export const playbackPreferencesSchema = z
   .object({
     volume: z.number().min(0).max(1),
-    speed: z.number().int().min(50).max(150).multipleOf(SPEED_STEP),
+    speed: z
+      .number()
+      .int()
+      .min(MIN_SPEED)
+      .max(MAX_SPEED)
+      .multipleOf(SPEED_STEP),
     playbackMode: z.enum(PLAYBACK_MODES),
     preservePitch: z.boolean().optional(),
     startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY).optional(),
@@ -228,7 +235,12 @@ export const preferencesSchema = playbackPreferencesSchema
       .max(MAX_FADE_OUT_AFTER)
       .default(DEFAULT_FADE_OUT_AFTER),
     // Preserve other saved preferences when upgrading from 1% increments.
-    speed: z.number().int().min(50).max(150).transform(normalizeSpeed),
+    speed: z
+      .number()
+      .int()
+      .min(MIN_SPEED)
+      .max(MAX_SPEED)
+      .transform(normalizeSpeed),
     libraryRoot: z.string().nullable(),
     width: z.number().int().min(920).max(7680),
     height: z.number().int().min(640).max(4320),

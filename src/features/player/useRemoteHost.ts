@@ -4,6 +4,7 @@ import {
   type RemotePlayback,
   type RemoteRequest,
 } from '../../../shared/remote'
+import { MAX_SPEED } from '../../../shared/playback'
 import type { LibrarySnapshot } from '../../../shared/types'
 import { matchesAlbumTrack } from '../../../shared/album-track-filter'
 import type { PlayerState } from './usePlayer'
@@ -215,6 +216,7 @@ export function useRemoteHost(
       position: Math.max(0, p.position || 0),
       duration: Math.max(0, p.duration || 0),
       speed: p.speed,
+      maxSpeed: MAX_SPEED,
       volume: p.volume,
       muted: p.muted,
       mode: p.playbackMode,

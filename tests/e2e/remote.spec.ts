@@ -403,7 +403,7 @@ test('usage history records actual remote playback, searches and exports, and it
     await pc.evaluate(async () => {
       const state = await window.libraryApi.initialize()
       await window.libraryApi.savePreferences({
-        speed: 100,
+        speed: 245,
         volume: 0,
         playbackMode: 'single',
         selectOnly: true,
@@ -472,9 +472,15 @@ test('usage history records actual remote playback, searches and exports, and it
     })
     await details.getByRole('button', { name: '一時停止', exact: true }).click()
     await details.getByRole('slider', { name: '再生位置' }).press('ArrowRight')
-    await details
-      .getByRole('button', { name: '速度を5%上げる', exact: true })
-      .click()
+    const faster = details.getByRole('button', {
+      name: '速度を5%上げる',
+      exact: true,
+    })
+    await expect(details.locator('.remote-speed strong')).toHaveText('245%')
+    await faster.click()
+    await expect(details.locator('.remote-speed strong')).toHaveText('250%')
+    await expect(faster).toBeDisabled()
+    await expect(pc.locator('audio')).toHaveJSProperty('playbackRate', 2.5)
     await details.getByRole('button', { name: '再生', exact: true }).click()
     await expect
       .poll(
@@ -522,7 +528,7 @@ test('usage history records actual remote playback, searches and exports, and it
     expect(text.startsWith('\uFEFF')).toBe(true)
     expect(text).toContain('履歴用スマホ')
     expect(text).toContain('再生開始')
-    expect(text).toContain('105')
+    expect(text).toContain('250')
     await app.evaluate(({ dialog }) => {
       dialog.showSaveDialog = (async () => ({
         canceled: true,

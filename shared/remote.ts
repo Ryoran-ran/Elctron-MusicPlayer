@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import {
   PLAYBACK_MODES,
+  MIN_SPEED,
+  MAX_SPEED,
+  SPEED_STEP,
   MAX_PLAYBACK_DELAY,
   MAX_FADE_OUT_AFTER,
 } from './playback'
@@ -10,7 +13,9 @@ import { TEMPO_UNITS } from './tempo'
 
 export const REMOTE_NEXT_PLAYBACK_QUERY = 'nextPlayback'
 export const REMOTE_PRESERVE_PITCH_QUERY = 'preservePitch'
-const playbackQuery = `${REMOTE_NEXT_PLAYBACK_QUERY}=1&${REMOTE_PRESERVE_PITCH_QUERY}=1`
+export const REMOTE_MAX_SPEED_QUERY = 'maxSpeed'
+export const LEGACY_MAX_SPEED = 150
+const playbackQuery = `${REMOTE_NEXT_PLAYBACK_QUERY}=1&${REMOTE_PRESERVE_PITCH_QUERY}=1&${REMOTE_MAX_SPEED_QUERY}=1`
 export const REMOTE_STATE_PATH = `/api/state?${playbackQuery}`
 export const REMOTE_EVENTS_PATH = `/api/events?${playbackQuery}`
 export const REMOTE_TAG_PRIORITY_EVENT = 'tag-priority'
@@ -92,7 +97,8 @@ export const remotePlaybackSchema = z
     playing: z.boolean(),
     position: z.number().finite().nonnegative(),
     duration: z.number().finite().nonnegative(),
-    speed: z.number().min(50).max(150),
+    speed: z.number().min(MIN_SPEED).max(MAX_SPEED),
+    maxSpeed: z.number().int().min(MIN_SPEED).max(MAX_SPEED).optional(),
     volume: z.number().min(0).max(1),
     muted: z.boolean(),
     mode: z.enum(PLAYBACK_MODES),
@@ -219,7 +225,12 @@ export const remoteCommandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('speed'),
-      value: z.number().int().min(50).max(150).multipleOf(5),
+      value: z
+        .number()
+        .int()
+        .min(MIN_SPEED)
+        .max(MAX_SPEED)
+        .multipleOf(SPEED_STEP),
     })
     .strict(),
   z
