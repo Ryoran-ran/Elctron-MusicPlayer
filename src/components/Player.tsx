@@ -21,11 +21,12 @@ import { Cover } from './Cover'
 import { MAX_SPEED, MIN_SPEED, SPEED_STEP } from '../../shared/playback'
 import { otherTrackTags, trackTagHeading } from '../../shared/tags'
 import type { TempoUnit } from '../../shared/tempo'
-import { useId, useState, type RefObject } from 'react'
+import { useId, type RefObject } from 'react'
 import {
   playerInfoButtonProps,
   preventPlaybackButtonFocus,
 } from '../features/player/usePlaybackShortcuts'
+import { PlaybackSpeed } from './PlaybackSpeed'
 import { PlaybackNext } from './PlaybackNext'
 import { PlaybackModeSelect } from './PlaybackModeSelect'
 import { TagList } from './Tags'
@@ -34,12 +35,14 @@ import { TrackTagPreview } from './TrackOtherTags'
 
 export function Player({
   player,
+  controlled,
   onOpenAlbum,
   tagPriority,
   tempoUnit,
   onOpenPlaybackSettings,
   footerRef,
 }: {
+  controlled: boolean
   player: PlayerState
   onOpenAlbum: () => void
   tagPriority: boolean
@@ -47,7 +50,6 @@ export function Player({
   onOpenPlaybackSettings: () => void
   footerRef: RefObject<HTMLElement | null>
 }) {
-  const [speedDraft, setSpeedDraft] = useState<string | null>(null)
   const [detailsOpen, setDetailsOpen] = usePlayerDetails(
     'dance-desktop-player-details-open',
   )
@@ -390,38 +392,12 @@ export function Player({
                   >
                     <Minus size={15} />
                   </button>
-                  <label className="speed-input">
-                    <input
-                      aria-label="再生速度（%）"
-                      type="number"
-                      min={MIN_SPEED}
-                      max={MAX_SPEED}
-                      step={SPEED_STEP}
-                      value={speedDraft ?? speed}
-                      onFocus={() => setSpeedDraft(String(speed))}
-                      onChange={(event) => {
-                        setSpeedDraft(event.target.value)
-                        const value = event.target.valueAsNumber
-                        if (
-                          Number.isFinite(value) &&
-                          value >= MIN_SPEED &&
-                          value <= MAX_SPEED &&
-                          value % SPEED_STEP === 0
-                        ) {
-                          player.setSpeed(value)
-                        }
-                      }}
-                      onBlur={() => {
-                        if (speedDraft?.trim())
-                          player.setSpeed(Number(speedDraft))
-                        setSpeedDraft(null)
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') event.currentTarget.blur()
-                      }}
-                    />
-                    %
-                  </label>
+                  <PlaybackSpeed
+                    speed={speed}
+                    maxSpeed={MAX_SPEED}
+                    disabled={controlled}
+                    onCommit={player.setSpeed}
+                  />
                   <button
                     className="small-button"
                     aria-label="速度を5%上げる"

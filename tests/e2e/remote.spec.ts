@@ -481,6 +481,14 @@ test('usage history records actual remote playback, searches and exports, and it
     await expect(details.locator('.remote-speed strong')).toHaveText('250%')
     await expect(faster).toBeDisabled()
     await expect(pc.locator('audio')).toHaveJSProperty('playbackRate', 2.5)
+    await details
+      .getByRole('button', { name: '再生速度 250%を変更' })
+      .dblclick()
+    const speedDialog = remote.getByRole('dialog', { name: '再生速度を入力' })
+    await speedDialog.getByRole('textbox').fill('125')
+    await expect(pc.locator('audio')).toHaveJSProperty('playbackRate', 2.5)
+    await speedDialog.getByRole('button', { name: '125%で確定' }).click()
+    await expect(pc.locator('audio')).toHaveJSProperty('playbackRate', 1.25)
     await details.getByRole('button', { name: '再生', exact: true }).click()
     await expect
       .poll(

@@ -192,6 +192,7 @@
   .portable-panel input,
   .portable-modal > section,
   .track-tags-dialog,
+  .playback-speed-dialog,
   .remote-player-details {
     background: #242130;
   }

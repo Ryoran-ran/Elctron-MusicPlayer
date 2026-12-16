@@ -1,0 +1,91 @@
+button.playback-speed-value {
+  min-width: 50px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (hover: hover) {
+  .playback-speed-value:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    cursor: text;
+  }
+}
+.playback-speed-dialog {
+  width: min(312px, calc(100vw - 32px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 20px;
+  color: inherit;
+  background: #fff;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 16px;
+  box-shadow: 0 12px 44px #211c3626;
+  text-align: center;
+}
+.playback-speed-dialog::backdrop {
+  background: #211c3680;
+}
+.playback-speed-dialog h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.playback-speed-dialog p {
+  margin: 6px 0 14px;
+  font-size: 13px;
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+.playback-speed-dialog label {
+  position: relative;
+  display: block;
+  color: var(--accent);
+  border: 1px solid var(--border, var(--line));
+  border-radius: 10px;
+  font-weight: 600;
+}
+.playback-speed-dialog label:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.playback-speed-dialog input {
+  width: 100%;
+  padding: 10px 38px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.playback-speed-dialog input:focus-visible {
+  outline: none;
+}
+.playback-speed-dialog label span {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.playback-speed-dialog form > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 18px;
+}
+.playback-speed-dialog button {
+  border: 1px solid var(--border, var(--line));
+  border-radius: 9px;
+  padding: 6px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.playback-speed-dialog button[type='submit'] {
+  background: #6d5bd0;
+  color: white;
+  border-color: transparent;
+}

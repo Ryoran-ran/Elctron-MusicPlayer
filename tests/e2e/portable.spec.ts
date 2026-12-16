@@ -8666,6 +8666,57 @@ test('the desktop Portable playback bar stays visible and usable with track info
   }
 })
 
+test('phone speed entry requires a double tap and explicit confirmation', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-speed-entry-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 375, height: 680 })
+    const details = await openPlayer(page)
+    const speed = details.getByRole('button', { name: /^再生速度 / })
+    await expect(speed).toHaveText('100%')
+    await speed.scrollIntoViewIfNeeded()
+    const touch = await page.context().newCDPSession(page)
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+    const tap = async () => {
+      const box = (await speed.boundingBox())!
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+      })
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      })
+    }
+    const dialog = page.getByRole('dialog', { name: '再生速度を入力' })
+    await tap()
+    await expect(dialog).toBeHidden()
+    await tap()
+    const input = dialog.getByRole('textbox')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveAttribute('inputmode', 'numeric')
+    await input.fill('250')
+    await dialog.getByRole('button', { name: 'キャンセル' }).click()
+    await expect(speed).toHaveText('100%')
+    await tap()
+    await tap()
+    await expect(input).toHaveValue('100')
+    await input.fill('２５０')
+    await expect(page.locator('audio')).toHaveJSProperty('playbackRate', 1)
+    await expect(dialog).toBeInViewport({ ratio: 1 })
+    await dialog.getByRole('button', { name: '250%で確定' }).click()
+    await expect(speed).toHaveText('250%')
+    await expect(page.locator('audio')).toHaveJSProperty('playbackRate', 2.5)
+    await touch.detach()
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('local playback supports modes, timers, reservations, actual-play-time fades and persisted independent preferences', async () => {
   test.setTimeout(90000)
   const root = await mkdtemp(path.join(tmpdir(), 'dance-portable-playback-'))

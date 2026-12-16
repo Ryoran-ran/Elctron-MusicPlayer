@@ -1706,6 +1706,7 @@ export default function App() {
         </main>
       </div>
       <Player
+        controlled={remote.status.controlled}
         player={player}
         footerRef={playerBarRef}
         onOpenAlbum={openPlayingAlbum}

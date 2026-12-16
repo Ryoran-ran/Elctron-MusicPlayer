@@ -36,6 +36,7 @@ import {
   PanelLeft,
   PanelRight,
 } from 'lucide-react'
+import { PlaybackSpeed } from '../components/PlaybackSpeed'
 import { PlaybackNext } from '../components/PlaybackNext'
 import { PlaybackModeSelect } from '../components/PlaybackModeSelect'
 import {
@@ -1236,7 +1237,13 @@ export function RemoteApp({
         >
           <Minus size={18} />
         </button>
-        <strong>{player?.speed ?? 100}%</strong>
+        <PlaybackSpeed
+          key={controlKey}
+          speed={player?.speed ?? 100}
+          maxSpeed={maxSpeed}
+          disabled={disabled}
+          onCommit={(value) => void command({ type: 'speed', value })}
+        />
         <button
           className="remote-icon"
           aria-label="速度を5%上げる"
