@@ -464,14 +464,6 @@ export function RemoteApp({
     playerTagPriority && current
       ? trackTagHeading(current.track.tags, true)
       : ''
-  const playerTagTitle = playerTagPriority && (
-    <>
-      <strong title={currentTagHeading || currentTitle}>
-        {currentTagHeading || currentTitle}
-      </strong>
-      {currentTagHeading && <small title={currentTitle}>{currentTitle}</small>}
-    </>
-  )
   const detailTags =
     (compactPlayer || dockedPlayer) && playerExpanded && current
       ? [
@@ -763,6 +755,19 @@ export function RemoteApp({
           : player?.playing
             ? '再生中'
             : '停止・一時停止中'
+  const playerTagTitle = playerTagPriority && (
+    <>
+      <span className="remote-tag-player-heading">
+        <strong title={currentTagHeading || currentTitle}>
+          {currentTagHeading || currentTitle}
+        </strong>
+        {loadingTrack && (
+          <span className="remote-play-status">{statusText}</span>
+        )}
+      </span>
+      {currentTagHeading && <small title={currentTitle}>{currentTitle}</small>}
+    </>
+  )
   const filteredAlbums =
     library?.albums.filter(
       (item) =>

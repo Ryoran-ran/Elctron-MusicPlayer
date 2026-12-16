@@ -891,6 +891,18 @@ select {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
+.remote-tag-player-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.remote-tag-player-heading > strong {
+  min-width: 0;
+}
+.remote-tag-player-heading > .remote-play-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .remote-player {
   background: white;
   border: 1px solid var(--line);

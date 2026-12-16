@@ -4551,6 +4551,25 @@ test('Portable shows a pending selection immediately and plays only the latest t
     ])
     await closeMenu(page)
     await page.getByRole('button', { name: '端末から取り込み 2曲' }).click()
+    await (
+      await trackMenu(page, 'Alpha')
+    )
+      .getByRole('button', { name: '曲の情報を編集', exact: true })
+      .click()
+    const editor = page.getByRole('dialog', { name: '曲の情報を編集' })
+    await editor.getByRole('button', { name: 'ワルツ', exact: true }).click()
+    await editor.getByRole('button', { name: '保存する', exact: true }).click()
+    await (
+      await menu(page)
+    )
+      .getByRole('button', { name: '表示設定', exact: true })
+      .click()
+    await page
+      .getByRole('dialog', { name: '表示設定', exact: true })
+      .getByRole('button', { name: 'タグを優先', exact: true })
+      .click()
+    await closeMenu(page)
+    await page.setViewportSize({ width: 320, height: 568 })
     await page.evaluate(() => {
       const prototype = IDBObjectStore.prototype
       const get = prototype.get
@@ -4581,8 +4600,27 @@ test('Portable shows a pending selection immediately and plays only the latest t
     const controller = page.getByRole('contentinfo', { name: '再生操作' })
     await alpha.click()
     await expect(alpha.locator('..')).toHaveAttribute('aria-current', 'true')
-    await expect(controller).toContainText('Alpha')
-    await expect(controller).toContainText('読み込み中')
+    const phoneTrack = controller.getByRole('button', {
+      name: '再生詳細を開く',
+    })
+    await expect(phoneTrack.locator('strong')).toHaveText('ワルツ')
+    await expect(phoneTrack.locator('small')).toHaveText('Alpha')
+    await expect(phoneTrack.getByText('読み込み中')).toBeInViewport({
+      ratio: 1,
+    })
+    await expect(phoneTrack).toHaveAccessibleDescription(
+      /ワルツ.*読み込み中.*Alpha/,
+    )
+    await page.setViewportSize({ width: 1280, height: 860 })
+    const desktopTrack = controller.getByRole('button', {
+      name: '再生中のアルバムを開く',
+      exact: true,
+    })
+    await expect(desktopTrack.locator('strong')).toHaveText('ワルツ')
+    await expect(desktopTrack.locator('small')).toHaveText('Alpha')
+    await expect(desktopTrack.getByText('読み込み中')).toBeInViewport({
+      ratio: 1,
+    })
     await expect(
       controller.getByRole('button', { name: '停止', exact: true }),
     ).toBeEnabled()
