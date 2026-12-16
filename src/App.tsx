@@ -1308,7 +1308,7 @@ export default function App() {
                     </button>
                   </div>
                 )}
-                <table className="track-table">
+                <table className="track-table album-track-table">
                   <thead>
                     <tr>
                       {selectingTracks && (
@@ -1335,6 +1335,18 @@ export default function App() {
                       const missingStatus = track.missing
                         ? 'ファイルが見つかりません'
                         : null
+                      const artistOrStatus =
+                        missingStatus ?? track.artist.trim()
+                      const trackTitle = (
+                        <TrackTagTitle
+                          title={track.title}
+                          otherTagCount={
+                            tagPriority ? otherTrackTags(track.tags).length : 0
+                          }
+                          tagHeading={tagHeading}
+                          status={tagPriority ? missingStatus : null}
+                        />
+                      )
                       const current =
                         player.selection?.track.id === track.id &&
                         player.selection.token === library.token
@@ -1392,21 +1404,22 @@ export default function App() {
                                 )
                               }
                             >
-                              <TrackTagTitle
-                                title={track.title}
-                                otherTagCount={
-                                  tagPriority
-                                    ? otherTrackTags(track.tags).length
-                                    : 0
-                                }
-                                tagHeading={tagHeading}
-                                status={tagPriority ? missingStatus : null}
-                              />
-                              {!tagPriority && (
+                              {tagPriority ? (
+                                trackTitle
+                              ) : (
                                 <>
-                                  <span>
-                                    {missingStatus ?? (track.artist || '—')}
+                                  <span className="album-track-name-line">
+                                    {trackTitle}
+                                    <TagList tags={track.tags} />
                                   </span>
+                                  {artistOrStatus && (
+                                    <span
+                                      className="album-track-artist"
+                                      title={artistOrStatus}
+                                    >
+                                      {artistOrStatus}
+                                    </span>
+                                  )}
                                   {track.memo && (
                                     <span
                                       className="track-memo"
@@ -1415,7 +1428,6 @@ export default function App() {
                                       {track.memo}
                                     </span>
                                   )}
-                                  <TagList tags={track.tags} />
                                 </>
                               )}
                             </button>

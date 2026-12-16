@@ -1753,7 +1753,7 @@ svg {
   font-size: 14px;
 }
 .track-heading + .album-search {
-  margin-bottom: 16px;
+  margin-bottom: 8px;
 }
 .track-heading > span {
   font-size: 10px;
@@ -2469,6 +2469,41 @@ svg {
 .track-title span {
   font-size: 10px;
   color: #a7a0b2;
+}
+.album-track-table th {
+  padding-block: 8px;
+}
+.album-track-table td {
+  padding-block: 4px;
+}
+.track-table.album-track-table .track-title {
+  min-height: 36px;
+  justify-content: center;
+  padding-block: 3px;
+  gap: 2px;
+}
+.album-track-table [data-tag-priority] .track-title {
+  min-height: 46px;
+}
+.track-title .album-track-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  width: 100%;
+  color: inherit;
+}
+.album-track-name-line .tag-list {
+  margin: 0;
+}
+.album-track-name-line .tag-chip {
+  padding-block: 1px;
+}
+.album-track-artist {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .track-tag-priority .track-title strong {
   font-size: 15px;

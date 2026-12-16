@@ -269,7 +269,7 @@ test('Electron album search combines dance styles and scopes album playback', as
       )) {
         await window.libraryApi.updateTrack(track.id, {
           title: track.title,
-          artist: track.artist,
+          artist: track.trackNumber === 1 ? '' : '練習バンド',
           memo: track.memo,
           trackNumber: track.trackNumber,
           tags: track.trackNumber === 1 ? ['Waltz'] : ['タンゴ', 'Mambo'],
@@ -286,6 +286,23 @@ test('Electron album search combines dance styles and scopes album playback', as
     const dialog = page.getByRole('dialog', { name: 'アルバム内を絞り込む' })
     const apply = dialog.getByRole('button', { name: '適用', exact: true })
     const rows = page.locator('.track-table tbody tr')
+    await page.setViewportSize({ width: 920, height: 640 })
+    const first = rows.filter({ hasText: '01 Original tone' })
+    await expect(first.getByText('—', { exact: true })).toHaveCount(0)
+    await expect(rows.filter({ hasText: '03 Tango tone' })).toContainText(
+      '練習バンド',
+    )
+    const [rowBounds, titleBounds, tagBounds] = await Promise.all([
+      first.boundingBox(),
+      first.locator('.track-tag-name').boundingBox(),
+      first.locator('.tag-chip').boundingBox(),
+    ])
+    expect(rowBounds!.height).toBeLessThanOrEqual(48)
+    expect(titleBounds!.x + titleBounds!.width).toBeLessThan(tagBounds!.x)
+    expect(titleBounds!.y + titleBounds!.height / 2).toBeCloseTo(
+      tagBounds!.y + tagBounds!.height / 2,
+      0,
+    )
     await search.click()
     await dialog
       .getByRole('group', { name: 'スタンダード', exact: true })
