@@ -322,18 +322,18 @@ PCと端末の設定は原則独立して保持する。
 
 ### 9.2 保存先
 
-| データ | 保存先 |
-|---|---|
-| アプリ本体 | Cache Storage |
-| 音源 | IndexedDBまたはOPFS |
-| ジャケット | IndexedDBまたはOPFS |
-| 曲情報 | IndexedDB |
-| タグ | IndexedDB |
-| グループ | IndexedDB |
-| プレイリスト | IndexedDB |
-| 再生キュー | IndexedDB |
-| 設定 | IndexedDB |
-| 使用履歴 | IndexedDB |
+| データ       | 保存先              |
+| ------------ | ------------------- |
+| アプリ本体   | Cache Storage       |
+| 音源         | IndexedDBまたはOPFS |
+| ジャケット   | IndexedDBまたはOPFS |
+| 曲情報       | IndexedDB           |
+| タグ         | IndexedDB           |
+| グループ     | IndexedDB           |
+| プレイリスト | IndexedDB           |
+| 再生キュー   | IndexedDB           |
+| 設定         | IndexedDB           |
+| 使用履歴     | IndexedDB           |
 
 音源保存方式は実機検証後に決定する。
 
@@ -377,7 +377,7 @@ PCと端末の設定は原則独立して保持する。
 
 ### 10.2 再生速度
 
-- 50〜150%
+- 50〜250%
 - 5%刻み
 - 音程維持
 - 100%へのリセット

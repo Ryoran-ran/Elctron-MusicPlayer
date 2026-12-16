@@ -1263,6 +1263,21 @@ test('local next reservations resume the original album, and final reservations 
   assert.equal(player.canNext, false)
 })
 
+test('local speed reaches 250% in 5% steps, stays bounded and resets', async (t) => {
+  const { player, audio } = setup(t)
+  await player.command({ type: 'speed', value: 245 })
+  for (let i = 0; i < 2; i++) {
+    await player.command({ type: 'adjustSpeed', direction: 1 })
+    assert.equal(player.speed, 250)
+  }
+  await player.select(tracks[0], context, null, true)
+  assert.equal(audio.playbackRate, 2.5)
+  await player.command({ type: 'adjustSpeed', direction: -1 })
+  assert.equal(player.speed, 245)
+  await player.command({ type: 'speed', value: 100 })
+  assert.equal(audio.playbackRate, 1)
+})
+
 test('local settings work before selection, preserve pitch and speed across tracks, and update queue traversal', async (t) => {
   const { player, audio } = setup(t)
   await player.command({ type: 'adjustSpeed', direction: 1 })

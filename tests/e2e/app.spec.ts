@@ -572,18 +572,37 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
       .getByRole('button', { name: 'パネルで停止', exact: true })
       .click()
     await expect(bottomSeek).toHaveValue('0')
-    await page.getByRole('spinbutton', { name: '再生速度（%）' }).fill('120')
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('120')
+    const speedValue = info.getByRole('button', { name: /^再生速度 / })
+    await expect(speedValue).toHaveAttribute(
+      'title',
+      'ダブルクリックで速度を入力',
+    )
+    await speedValue.click()
+    const speedDialog = page.getByRole('dialog', { name: '再生速度を入力' })
+    await expect(speedDialog).toBeHidden()
+    await speedValue.dblclick()
+    const speedInput = speedDialog.getByRole('textbox')
+    await expect(speedInput).toBeFocused()
+    await speedInput.fill('120')
+    await expect(page.locator('audio')).toHaveJSProperty('playbackRate', 1)
+    await speedInput.press('Escape')
+    await expect(speedDialog).toBeHidden()
+    await expect(speedValue).toHaveText('100%')
+    await speedValue.press('Enter')
+    await expect(speedInput).toHaveValue('100')
+    await speedInput.fill('120')
+    await speedInput.press('Enter')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '120%',
+    )
     await page.getByRole('button', { name: '速度を5%下げる' }).click()
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('115')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '115%',
+    )
     await page.getByRole('button', { name: '速度を5%上げる' }).click()
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('120')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '120%',
+    )
     await expect(
       info.getByRole('slider', { name: '速度スライダー', exact: true }),
     ).toHaveCount(0)
@@ -703,9 +722,9 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
     ).toHaveValue('0')
     await openNativePlayerInfo(page)
     await page.getByRole('button', { name: '速度を100%に戻す' }).click()
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('100')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '100%',
+    )
     await page.getByRole('button', { name: '01 Waltz Practice' }).click()
     await page
       .getByRole('button', { name: '02 Short toneを再生', exact: true })
@@ -754,8 +773,11 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
     await expect(page.getByRole('alert')).toContainText(
       '音源ファイルが見つかりません',
     )
-    await page.getByRole('spinbutton', { name: '再生速度（%）' }).fill('93')
-    await page.getByRole('spinbutton', { name: '再生速度（%）' }).press('Tab')
+    await speedValue.dblclick()
+    await speedInput.fill('93')
+    await speedInput.press('Tab')
+    await expect(speedDialog).toBeVisible()
+    await speedDialog.getByRole('button', { name: '95%で確定' }).click()
     await expect
       .poll(
         async () =>
@@ -785,9 +807,9 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
       page.getByRole('region', { name: 'プレイリスト', exact: true }),
     ).toBeVisible()
     await openNativePlayerInfo(page)
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('95')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '95%',
+    )
     await expect(page.locator('audio')).toHaveJSProperty(
       'preservesPitch',
       false,
@@ -2895,6 +2917,26 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(tagged.locator('.time-column .track-bpm')).toHaveText(
       '30.8 MPM',
     )
+    const speedValue = info.getByRole('button', { name: /^再生速度 / })
+    await speedValue.dblclick()
+    const speedInput = page.getByRole('textbox', { name: '再生速度（%）' })
+    await speedInput.fill('245')
+    await speedInput.press('Enter')
+    const faster = info.getByRole('button', { name: '速度を5%上げる' })
+    await faster.click()
+    await expect(speedValue).toHaveText('250%')
+    await expect(faster).toBeDisabled()
+    await expect(page.locator('audio')).toHaveJSProperty('playbackRate', 2.5)
+    await expect(info.locator('.track-bpm')).toHaveText('30.8 → 77.1 MPM')
+    await speedValue.dblclick()
+    await speedInput.fill('300')
+    await speedInput.press('Enter')
+    await expect(speedInput).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: '確定', exact: true }),
+    ).toBeDisabled()
+    await speedInput.press('Escape')
+    await expect(speedValue).toHaveText('250%')
     await info.getByRole('button', { name: '速度を100%に戻す' }).click()
     await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
@@ -3284,9 +3326,9 @@ test('continuous playback, track and album loops, live mode changes and mode per
     await expect(
       page.getByRole('combobox', { name: '再生モード' }),
     ).toHaveValue('single')
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('110')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '110%',
+    )
     await chooseImport(app, page, [path.join(library, '01 Waltz Practice')])
     await page.getByRole('button', { name: '01 Waltz Practice' }).click()
     const mode = page.getByRole('combobox', { name: '再生モード' })
@@ -3406,9 +3448,9 @@ test('continuous playback, track and album loops, live mode changes and mode per
     await expect(
       page.getByRole('combobox', { name: '再生バーのモード' }),
     ).toHaveValue('repeat-album')
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('110')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '110%',
+    )
     await expect(
       page.getByRole('button', { name: '再生', exact: true }),
     ).toBeDisabled()
@@ -4642,9 +4684,9 @@ test('legacy library migration preserves metadata and plays independently after 
       page.getByRole('button', { name: 'My saved CD', exact: false }),
     ).toBeVisible()
     await openNativePlayerInfo(page)
-    await expect(
-      page.getByRole('spinbutton', { name: '再生速度（%）' }),
-    ).toHaveValue('95')
+    await expect(page.getByRole('button', { name: /^再生速度 / })).toHaveText(
+      '95%',
+    )
     await expect(page.getByRole('alert')).toHaveCount(0)
   } finally {
     await app.close()

@@ -3145,26 +3145,13 @@ svg {
 .small-button:hover:not(:disabled) {
   background: #f0ebfa;
 }
-.speed-input {
-  display: flex;
-  align-items: center;
+.speed-controls .playback-speed-value {
+  height: 36px;
   color: #77678f;
-  font-size: 12px;
-  font-weight: 600;
-}
-.speed-input input {
-  border: 0;
-  color: inherit;
-  width: 38px;
-  padding: 2px;
-  text-align: right;
-  font-weight: 600;
   font-size: 15px;
-  appearance: textfield;
-  background: transparent;
 }
-.speed-input input::-webkit-inner-spin-button {
-  appearance: none;
+.speed-controls .playback-speed-value strong {
+  font-weight: 600;
 }
 .reset {
   width: 24px;

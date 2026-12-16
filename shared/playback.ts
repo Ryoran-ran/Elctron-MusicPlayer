@@ -1,3 +1,5 @@
+export const MIN_SPEED = 50
+export const MAX_SPEED = 250
 export const SPEED_STEP = 5
 export const SEEK_STEP_SECONDS = 5
 export const MAX_PLAYBACK_DELAY = 120
@@ -64,7 +66,7 @@ export function nextTrackAfterEnd<T extends { id: number; missing: boolean }>(
 
 export function normalizeSpeed(value: number): number {
   return Math.max(
-    50,
-    Math.min(150, Math.round(value / SPEED_STEP) * SPEED_STEP),
+    MIN_SPEED,
+    Math.min(MAX_SPEED, Math.round(value / SPEED_STEP) * SPEED_STEP),
   )
 }

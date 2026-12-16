@@ -1,4 +1,8 @@
-import { normalizeSpeed, SEEK_STEP_SECONDS } from '../../../shared/playback'
+import {
+  normalizeSpeed,
+  SEEK_STEP_SECONDS,
+  SPEED_STEP,
+} from '../../../shared/playback'
 import {
   remoteSettingsSchema,
   type RemoteCommand,
@@ -1448,7 +1452,7 @@ export class LocalPlayback {
       const speed = normalizeSpeed(
         command.type === 'speed'
           ? command.value
-          : this.speed + command.direction * 5,
+          : this.speed + command.direction * SPEED_STEP,
       )
       this.audio.defaultPlaybackRate = speed / 100
       this.audio.playbackRate = speed / 100

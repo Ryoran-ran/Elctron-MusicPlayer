@@ -975,7 +975,7 @@ test('range validation and IPC value validation', () => {
   assert.equal(parseRange('bytes=0-', 0), null)
   for (const invalid of [-1, 0, '1', NaN, Infinity])
     assert.equal(idSchema.safeParse(invalid).success, false)
-  for (const speed of [49, 151, 93, 101, 100.5, NaN])
+  for (const speed of [49, 151, 93, 101, 100.5, 251, 255, NaN])
     assert.equal(
       playbackPreferencesSchema.safeParse({
         volume: 0.5,
@@ -992,7 +992,7 @@ test('range validation and IPC value validation', () => {
     }).success,
     false,
   )
-  for (const speed of [50, 95, 100, 150]) {
+  for (const speed of [50, 95, 100, 150, 155, 245, 250]) {
     assert.equal(
       playbackPreferencesSchema.safeParse({
         volume: 0.5,

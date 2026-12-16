@@ -1567,9 +1567,10 @@ test('timed fade measures actual playback, pauses both the wait and fade, restor
     await page.setViewportSize({ width: 920, height: 640 })
     await fadeSetting(page, true, 2)
     await page.getByRole('slider', { name: '音量', exact: true }).fill('0.6')
-    await page
-      .getByRole('spinbutton', { name: '再生速度（%）', exact: true })
-      .fill('150')
+    await page.getByRole('button', { name: /^再生速度 / }).dblclick()
+    const speedInput = page.getByRole('textbox', { name: '再生速度（%）' })
+    await speedInput.fill('150')
+    await speedInput.press('Enter')
     await page.getByRole('button', { name: 'Waltz', exact: true }).click()
     await page
       .getByRole('combobox', { name: '再生モード', exact: true })

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_SPEED, MIN_SPEED } from './playback'
 
 export const HISTORY_LIMIT = 100_000
 export const HISTORY_KINDS = [
@@ -57,7 +58,7 @@ export const historyInputSchema = z
       .strict()
       .nullable(),
     position: z.number().finite().min(0).max(86400).nullable(),
-    speed: z.number().finite().min(50).max(150).nullable(),
+    speed: z.number().finite().min(MIN_SPEED).max(MAX_SPEED).nullable(),
     detail: z.string().max(2000),
   })
   .strict()

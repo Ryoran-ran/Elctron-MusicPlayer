@@ -10,6 +10,9 @@ import {
   albumPlaybackTracks,
   nextTrackAfterEnd,
   normalizeSpeed,
+  SPEED_STEP,
+  MIN_SPEED,
+  MAX_SPEED,
   normalizePlaybackDelay,
   normalizeFadeOutAfter,
   DEFAULT_FADE_OUT_AFTER,
@@ -115,7 +118,7 @@ export function usePlayer(
         speed:
           speedOverride ??
           (audio
-            ? Math.max(50, Math.min(150, audio.playbackRate * 100))
+            ? Math.max(MIN_SPEED, Math.min(MAX_SPEED, audio.playbackRate * 100))
             : null),
       })
     },
@@ -861,9 +864,9 @@ export function usePlayer(
     }
   }
   function adjustSpeed(direction: -1 | 1) {
-    const next = normalizeSpeed(speed + direction * 5)
+    const next = normalizeSpeed(speed + direction * SPEED_STEP)
     if (next !== speed) log('speed', `${next}%`, undefined, next)
-    setSpeedState((current) => normalizeSpeed(current + direction * 5))
+    setSpeedState((current) => normalizeSpeed(current + direction * SPEED_STEP))
   }
 
   const restore = useCallback(
