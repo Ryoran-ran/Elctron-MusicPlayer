@@ -9,8 +9,10 @@ import { danceStyleLabels } from './tags'
 import { TEMPO_UNITS } from './tempo'
 
 export const REMOTE_NEXT_PLAYBACK_QUERY = 'nextPlayback'
-export const REMOTE_STATE_PATH = `/api/state?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
-export const REMOTE_EVENTS_PATH = `/api/events?${REMOTE_NEXT_PLAYBACK_QUERY}=1`
+export const REMOTE_PRESERVE_PITCH_QUERY = 'preservePitch'
+const playbackQuery = `${REMOTE_NEXT_PLAYBACK_QUERY}=1&${REMOTE_PRESERVE_PITCH_QUERY}=1`
+export const REMOTE_STATE_PATH = `/api/state?${playbackQuery}`
+export const REMOTE_EVENTS_PATH = `/api/events?${playbackQuery}`
 export const REMOTE_TAG_PRIORITY_EVENT = 'tag-priority'
 
 export type RemoteCertificateInfo =
@@ -70,6 +72,7 @@ export const EMPTY_REMOTE_STATUS: RemoteStatus = {
 export const remoteSettingsSchema = z
   .object({
     mode: z.enum(PLAYBACK_MODES),
+    preservePitch: z.boolean().optional(),
     selectOnly: z.boolean(),
     startDelay: z.number().int().min(0).max(MAX_PLAYBACK_DELAY),
     trackGap: z.number().int().min(0).max(MAX_PLAYBACK_DELAY),

@@ -77,6 +77,7 @@ export function PlaybackSettingsDialog({
     settings.startDelayEnabled,
   )
   const [gapEnabled, setGapEnabled] = useState(settings.trackGapEnabled)
+  const [preservePitch, setPreservePitch] = useState(settings.preservePitch)
   const [selectionMode, setSelectionMode] = useState(settings.selectOnly)
   const [fadeEnabled, setFadeEnabled] = useState(settings.fadeOutEnabled)
   const [fadeAfter, setFadeAfter] = useState(String(settings.fadeOutAfter))
@@ -109,6 +110,7 @@ export function PlaybackSettingsDialog({
             trackGap: Number(gap),
             startDelayEnabled: initialEnabled,
             trackGapEnabled: gapEnabled,
+            preservePitch,
             selectOnly: selectionMode,
             fadeOutEnabled: fadeEnabled,
             fadeOutAfter: Number(fadeAfter),
@@ -224,6 +226,24 @@ export function PlaybackSettingsDialog({
             onEnabled={setGapEnabled}
             description="曲が終わってから、次の曲を始めるまで。"
           />
+          <section className="timing-field" aria-label="音程">
+            <div className="timing-field-heading">
+              <strong>音程をキープ</strong>
+              <label className="timing-switch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="音程をキープ"
+                  checked={preservePitch}
+                  onChange={(event) => setPreservePitch(event.target.checked)}
+                />
+                <span aria-hidden="true">
+                  {preservePitch ? 'オン' : 'オフ'}
+                </span>
+              </label>
+            </div>
+            <small>オフにすると、再生速度に合わせて音程も変わります。</small>
+          </section>
         </div>
         <p className="playback-settings-note">
           閉じると変更が保存されます。開始・曲間は0秒で即時再生。オフでも秒数は保持します。

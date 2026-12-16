@@ -534,6 +534,7 @@ export default function App() {
     void window.libraryApi
       .savePreferences({
         speed: player.speed,
+        preservePitch: player.preservePitch,
         volume: player.volume,
         playbackMode: player.playbackMode,
         startDelay: player.startDelay,
@@ -547,6 +548,7 @@ export default function App() {
       .catch(() => reportError('再生設定を保存できませんでした。'))
   }, [
     player.speed,
+    player.preservePitch,
     player.volume,
     player.playbackMode,
     player.startDelay,
@@ -1748,6 +1750,7 @@ export default function App() {
       )}
       {showPlaybackSettings && !remote.status.controlled && (
         <PlaybackSettingsDialog
+          preservePitch={player.preservePitch}
           startDelay={player.startDelay}
           trackGap={player.trackGap}
           startDelayEnabled={player.startDelayEnabled}

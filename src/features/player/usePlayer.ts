@@ -133,6 +133,13 @@ export function usePlayer(
   const [position, setPosition] = useState(0)
   const [duration, setDuration] = useState(0)
   const [speed, setSpeedState] = useState(100)
+  const [preservePitch, setPreservePitch] = useState(true)
+  const preservePitchRef = useRef(true)
+  const applyPitchPreservation = useCallback((value: boolean) => {
+    preservePitchRef.current = value
+    if (audioRef.current) audioRef.current.preservesPitch = value
+    setPreservePitch(value)
+  }, [])
   const [volume, setVolume] = useState(0.8)
   const [muted, setMuted] = useState(false)
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('single')
@@ -212,7 +219,7 @@ export function usePlayer(
     audio.setAttribute('aria-hidden', 'true')
     document.body.append(audio)
     audio.preload = 'metadata'
-    audio.preservesPitch = true
+    audio.preservesPitch = preservePitchRef.current
     audioRef.current = audio
     const updateTime = () => setPosition(audio.currentTime)
     const updateDuration = () =>
@@ -434,7 +441,7 @@ export function usePlayer(
       audio.src = mediaUrl(token, 'track', track.id)
       audio.currentTime = 0
       audio.playbackRate = audio.defaultPlaybackRate
-      audio.preservesPitch = true
+      audio.preservesPitch = preservePitchRef.current
       log('select', autoplay ? '再生を要求' : '選択のみ（再生待ち）')
       if (autoplay) beginPlayback(delay)
     },
@@ -859,22 +866,26 @@ export function usePlayer(
     setSpeedState((current) => normalizeSpeed(current + direction * 5))
   }
 
-  const restore = useCallback((preferences: Preferences) => {
-    setSpeedState(normalizeSpeed(preferences.speed))
-    setVolume(preferences.volume)
-    setPlaybackMode(preferences.playbackMode)
-    setStartDelay(normalizePlaybackDelay(preferences.startDelay))
-    setTrackGap(normalizePlaybackDelay(preferences.trackGap))
-    setStartDelayEnabled(preferences.startDelayEnabled)
-    setTrackGapEnabled(preferences.trackGapEnabled)
-    setSelectOnly(preferences.selectOnly)
-    setFadeOutEnabled(preferences.fadeOutEnabled)
-    setFadeOutAfter(normalizeFadeOutAfter(preferences.fadeOutAfter))
-    fadeSettings.current = {
-      enabled: preferences.fadeOutEnabled,
-      after: normalizeFadeOutAfter(preferences.fadeOutAfter),
-    }
-  }, [])
+  const restore = useCallback(
+    (preferences: Preferences) => {
+      setSpeedState(normalizeSpeed(preferences.speed))
+      applyPitchPreservation(preferences.preservePitch)
+      setVolume(preferences.volume)
+      setPlaybackMode(preferences.playbackMode)
+      setStartDelay(normalizePlaybackDelay(preferences.startDelay))
+      setTrackGap(normalizePlaybackDelay(preferences.trackGap))
+      setStartDelayEnabled(preferences.startDelayEnabled)
+      setTrackGapEnabled(preferences.trackGapEnabled)
+      setSelectOnly(preferences.selectOnly)
+      setFadeOutEnabled(preferences.fadeOutEnabled)
+      setFadeOutAfter(normalizeFadeOutAfter(preferences.fadeOutAfter))
+      fadeSettings.current = {
+        enabled: preferences.fadeOutEnabled,
+        after: normalizeFadeOutAfter(preferences.fadeOutAfter),
+      }
+    },
+    [applyPitchPreservation],
+  )
 
   return {
     selection,
@@ -882,6 +893,7 @@ export function usePlayer(
     position,
     duration,
     speed,
+    preservePitch,
     volume,
     muted,
     playbackMode,
@@ -897,9 +909,10 @@ export function usePlayer(
     waiting,
     startNow,
     setSettings: (settings: PlaybackSettings) => {
+      applyPitchPreservation(settings.preservePitch)
       log(
         'settings',
-        `選択のみ:${settings.selectOnly ? 'オン' : 'オフ'} / 開始待ち:${settings.startDelayEnabled ? settings.startDelay : 0}秒 / 曲間:${settings.trackGapEnabled ? settings.trackGap : 0}秒 / フェード:${settings.fadeOutEnabled ? settings.fadeOutAfter + '秒' : 'オフ'}`,
+        `選択のみ:${settings.selectOnly ? 'オン' : 'オフ'} / 開始待ち:${settings.startDelayEnabled ? settings.startDelay : 0}秒 / 曲間:${settings.trackGapEnabled ? settings.trackGap : 0}秒 / フェード:${settings.fadeOutEnabled ? settings.fadeOutAfter + '秒' : 'オフ'} / 音程をキープ:${settings.preservePitch ? 'オン' : 'オフ'}`,
       )
       setStartDelay(normalizePlaybackDelay(settings.startDelay))
       setTrackGap(normalizePlaybackDelay(settings.trackGap))

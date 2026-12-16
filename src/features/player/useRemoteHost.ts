@@ -160,7 +160,10 @@ export function useRemoteHost(
           p.setPlaybackMode(command.value)
           break
         case 'settings':
-          p.setSettings(command.value)
+          p.setSettings({
+            ...command.value,
+            preservePitch: command.value.preservePitch ?? p.preservePitch,
+          })
           p.setPlaybackMode(command.value.mode)
           break
         case 'seek':
@@ -220,6 +223,7 @@ export function useRemoteHost(
       selectOnly: p.selectOnly,
       settings: {
         mode: p.playbackMode,
+        preservePitch: p.preservePitch,
         selectOnly: p.selectOnly,
         startDelay: p.startDelay,
         trackGap: p.trackGap,
@@ -251,7 +255,14 @@ export function useRemoteHost(
   useEffect(() => {
     if (window.libraryApi?.publishRemotePlayback)
       void window.libraryApi.publishRemotePlayback(state()).catch(() => {})
-  }, [ready, busy, player.playing, player.waiting, player.selection])
+  }, [
+    ready,
+    busy,
+    player.playing,
+    player.waiting,
+    player.selection,
+    player.preservePitch,
+  ])
 
   return { status }
 }

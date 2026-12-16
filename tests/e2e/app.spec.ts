@@ -579,6 +579,27 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
         .evaluate((audio) => (audio as HTMLAudioElement).preservesPitch),
     ).toBe(true)
     await expect(page.locator('audio')).toHaveCount(1)
+    await info
+      .getByRole('button', { name: '再生設定を開く', exact: true })
+      .click()
+    const pitchSettings = page.getByRole('dialog', {
+      name: '再生設定',
+      exact: true,
+    })
+    const keepPitch = pitchSettings.getByRole('switch', {
+      name: '音程をキープ',
+      exact: true,
+    })
+    await expect(keepPitch).toBeChecked()
+    await keepPitch.uncheck()
+    await pitchSettings
+      .getByRole('button', { name: '閉じる', exact: true })
+      .click()
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
+    await expect(info.getByText('音程も変更', { exact: true })).toBeVisible()
     await page
       .getByRole('button', { name: '02 Short toneを再生', exact: true })
       .click()
@@ -589,6 +610,10 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
           .evaluate((audio) => (audio as HTMLAudioElement).playbackRate),
       )
       .toBe(1.2)
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
     await page
       .getByRole('button', { name: '01 Original toneを再生', exact: true })
       .click()
@@ -741,6 +766,10 @@ test('Electron shelf, playback, pitch, seek, persistence and missing files', asy
     await expect(
       page.getByRole('spinbutton', { name: '再生速度（%）' }),
     ).toHaveValue('95')
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
   } finally {
     await app.close()
     await rm(workspace, { recursive: true, force: true })

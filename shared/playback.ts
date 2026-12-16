@@ -14,6 +14,7 @@ export interface PlaybackTimingSettings {
 }
 
 export interface PlaybackSettings extends PlaybackTimingSettings {
+  preservePitch: boolean
   selectOnly: boolean
   fadeOutEnabled: boolean
   fadeOutAfter: number

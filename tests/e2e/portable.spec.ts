@@ -4402,10 +4402,14 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       })
     const protectTrackStart = () =>
       settings.getByRole('switch', { name: '曲の頭切れを防ぐ', exact: true })
+    const keepPitch = () =>
+      settings.getByRole('switch', { name: '音程をキープ', exact: true })
     await expect(selectOnly()).not.toBeChecked()
     await expect(protectTrackStart()).toBeChecked()
+    await expect(keepPitch()).toBeChecked()
     await selectOnly().check()
     await protectTrackStart().uncheck()
+    await keepPitch().uncheck()
     await settings
       .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
@@ -4495,6 +4499,10 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       .click()
     await expect(await openPlayer(page)).toContainText('105%')
     expect(await paused(page)).toBe(true)
+    await expect(page.locator('audio')).toHaveJSProperty(
+      'preservesPitch',
+      false,
+    )
     await (
       await openPlayer(page)
     )
@@ -4514,8 +4522,10 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     settings = await localSettings(page)
     await expect(selectOnly()).toBeChecked()
     await expect(protectTrackStart()).not.toBeChecked()
+    await expect(keepPitch()).not.toBeChecked()
     await selectOnly().uncheck()
     await protectTrackStart().check()
+    await keepPitch().check()
     await page.keyboard.press('Escape')
     await expect(settings).not.toBeVisible()
     await page.reload()
@@ -4523,6 +4533,7 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
     settings = await localSettings(page)
     await expect(selectOnly()).not.toBeChecked()
     await expect(protectTrackStart()).toBeChecked()
+    await expect(keepPitch()).toBeChecked()
     await settings
       .getByRole('button', { name: '再生設定を閉じる', exact: true })
       .click()
@@ -5510,8 +5521,15 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await closeSettings.click()
     await expect(settings).toBeVisible()
     await fadeAfter.fill('180')
+    const remotePitch = settings.getByRole('switch', {
+      name: '音程をキープ',
+      exact: true,
+    })
+    await expect(remotePitch).toBeChecked()
+    await remotePitch.uncheck()
     await closeSettings.click()
     await expect(settings).toHaveCount(0)
+    await expect(pc.locator('audio')).toHaveJSProperty('preservesPitch', false)
     await expect
       .poll(() =>
         pc.evaluate(
@@ -5754,6 +5772,11 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
       ),
     ).toEqual(pcQueue)
     const localPreferences = await localSettings(page)
+    const localPitch = localPreferences.getByRole('switch', {
+      name: '音程をキープ',
+      exact: true,
+    })
+    await expect(localPitch).toBeChecked()
     await expect(
       localPreferences.getByRole('spinbutton', {
         name: 'フェードアウトまでの再生時間（秒）',

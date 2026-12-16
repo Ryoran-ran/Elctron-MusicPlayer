@@ -377,7 +377,9 @@ export function Player({
               <div className="player-adjustments">
                 <div className="speed-row">
                   <span className="eyebrow">再生速度</span>
-                  <span className="pitch-label">音程をキープ</span>
+                  <span className="pitch-label">
+                    {player.preservePitch ? '音程をキープ' : '音程も変更'}
+                  </span>
                 </div>
                 <div className="speed-controls">
                   <button
