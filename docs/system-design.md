@@ -4,10 +4,10 @@
 | ---------- | -------------------------------------------------------------------------------------------- |
 | 基準日     | 2026年12月16日                                                                               |
 | 実装基準   | Git `f0d78e0`（再生速度の直接入力を含む）                                                    |
-| PC版       | [Dance Music Library](../package.json) 0.7.0 · macOS向けElectronアプリ                       |
-| Portable版 | [Dance Music Portable](../portable/package.json) 0.4.0 · ブラウザ／ホーム画面から起動するPWA |
+| PC版       | [Dance Music Library](../package.json) 0.8.0 · macOS向けElectronアプリ                       |
+| Portable版 | [Dance Music Portable](../portable/package.json) 0.5.0 · ブラウザ／ホーム画面から起動するPWA |
 
-バージョンは基準コミットのパッケージ定義に従う。各版の変更点は[更新履歴](../CHANGELOG.md)を参照。本書は現行コードの動作と設計上の制約を記録する。初期の要件や検討経緯は[PC版仕様書](specification.md)と[Portable版仕様書](portable-specification.md)に残している。
+表のバージョンは今回の配布対象を示し、実装基準は機能を確認したコミットを示す。各版の変更点は[更新履歴](../CHANGELOG.md)を参照。本書は現行コードの動作と設計上の制約を記録する。初期の要件や検討経緯は[PC版仕様書](specification.md)と[Portable版仕様書](portable-specification.md)に残している。
 
 ## 目次
 
