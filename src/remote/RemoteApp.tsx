@@ -2271,14 +2271,15 @@ export function RemoteApp({
                         <TrackTagPreview tags={detailPreviewTags} />
                       </div>
                     )}
-                    {playerTagPriority && current && (
-                      <TrackBpm
-                        value={current.track.bpm}
-                        tags={current.track.tags}
-                        unit={tempoUnit}
-                      />
-                    )}
                   </div>
+                  {current && (
+                    <TrackBpm
+                      value={current.track.bpm}
+                      tags={current.track.tags}
+                      unit={tempoUnit}
+                      speed={player?.speed}
+                    />
+                  )}
                   {showNextPlayback && <PlaybackNext next={nextPlayback} />}
                   {!session?.controlId && (
                     <p>

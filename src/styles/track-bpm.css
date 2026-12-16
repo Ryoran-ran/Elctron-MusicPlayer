@@ -13,3 +13,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.track-bpm[data-speed-adjusted] {
+  max-width: 100%;
+}
+.track-bpm[data-speed-adjusted='faster'] .track-bpm-adjusted {
+  color: var(--tempo-faster, #b42318);
+}
+.track-bpm[data-speed-adjusted='slower'] .track-bpm-adjusted {
+  color: var(--tempo-slower, #1d4ed8);
+}

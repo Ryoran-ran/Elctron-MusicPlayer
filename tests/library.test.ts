@@ -58,7 +58,7 @@ import {
   type TrackDanceStyleChange,
 } from '../shared/tags'
 import { DEFAULT_COVER_ADJUSTMENT, moveCover } from '../shared/cover'
-import { formatTrackTempo } from '../shared/tempo'
+import { trackTempoDisplay } from '../shared/tempo'
 import { matchesAlbumTrack } from '../shared/album-track-filter'
 import {
   cdCatalogCoverUrl,
@@ -1797,17 +1797,32 @@ test('album CSV round trips spreadsheet text and matches shuffled rows by ID', (
 })
 
 test('MPM display uses consistent registered dance styles and preserves BPM when the meter is unknown', () => {
-  assert.equal(formatTrackTempo(92.5, 'bpm', ['ワルツ']), '92.5 BPM')
-  assert.equal(formatTrackTempo(92.5, 'mpm', ['Waltz', 'デモ']), '30.8 MPM')
-  assert.equal(
-    formatTrackTempo(128, 'mpm', ['タンゴ', 'スローフォックス']),
-    '32 MPM',
-  )
-  assert.equal(formatTrackTempo(128, 'mpm', ['タンゴ', 'ワルツ']), '128 BPM')
-  assert.equal(formatTrackTempo(104, 'mpm', ['サンバ']), '52 MPM')
-  assert.equal(formatTrackTempo(120, 'mpm', ['パソドブレ']), '60 MPM')
-  assert.equal(formatTrackTempo(126, 'mpm', ['マンボ']), '126 BPM')
-  assert.equal(formatTrackTempo(126, 'mpm', []), '126 BPM')
+  const cases = [
+    [[92.5, 'bpm', ['ワルツ']], { original: 92.5, unit: 'bpm' }],
+    [[92.5, 'mpm', ['Waltz', 'デモ']], { original: 30.8, unit: 'mpm' }],
+    [
+      [128, 'mpm', ['タンゴ', 'スローフォックス']],
+      { original: 32, unit: 'mpm' },
+    ],
+    [[128, 'mpm', ['タンゴ', 'ワルツ']], { original: 128, unit: 'bpm' }],
+    [[104, 'mpm', ['サンバ']], { original: 52, unit: 'mpm' }],
+    [[120, 'mpm', ['パソドブレ']], { original: 60, unit: 'mpm' }],
+    [[126, 'mpm', ['マンボ']], { original: 126, unit: 'bpm' }],
+    [[126, 'mpm', []], { original: 126, unit: 'bpm' }],
+    [[90, 'mpm', ['ワルツ'], 90], { original: 30, unit: 'mpm', adjusted: 27 }],
+    [
+      [92.5, 'mpm', ['ワルツ'], 90],
+      { original: 30.8, unit: 'mpm', adjusted: 27.8 },
+    ],
+    [
+      [123, 'mpm', ['マンボ'], 80],
+      { original: 123, unit: 'bpm', adjusted: 98.4 },
+    ],
+  ] as const
+  for (const [args, expected] of cases) {
+    const [bpm, unit, tags, speed] = args
+    assert.deepEqual(trackTempoDisplay(bpm, unit, tags, speed), expected)
+  }
 })
 
 test('album tempo filtering uses inclusive displayed MPM, rejects unknown meter, and accepts one-sided BPM bounds', () => {

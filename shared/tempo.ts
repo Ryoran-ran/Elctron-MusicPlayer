@@ -34,11 +34,19 @@ export function trackTempo(
     return Number((bpm / beats).toFixed(1))
 }
 
-export function formatTrackTempo(
+export function trackTempoDisplay(
   bpm: number,
   unit: TempoUnit,
   tags: readonly string[],
-): string {
+  speed = 100,
+): { original: number; unit: TempoUnit; adjusted?: number } {
   const value = trackTempo(bpm, unit, tags)
-  return value === undefined ? `${bpm} BPM` : `${value} ${unit.toUpperCase()}`
+  const displayUnit = value === undefined ? 'bpm' : unit
+  const original = value ?? bpm
+  if (speed === 100) return { original, unit: displayUnit }
+
+  // Scale the source BPM before rounding so displayed MPM cannot compound rounding.
+  const scaledBpm = bpm * (speed / 100)
+  const adjusted = trackTempo(scaledBpm, displayUnit, tags) ?? scaledBpm
+  return { original, unit: displayUnit, adjusted: Number(adjusted.toFixed(1)) }
 }

@@ -180,6 +180,8 @@
     --muted: #b3acc7;
     --line: #494156;
     --accent: #b6a4ff;
+    --tempo-faster: #ff928a;
+    --tempo-slower: #9bbcff;
   }
   button,
   select,

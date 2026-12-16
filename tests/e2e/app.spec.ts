@@ -2777,6 +2777,7 @@ test('album and track tags edit, filter across albums, preserve playback and per
     await expect(
       info.getByRole('heading', { name: '01 Original tone' }),
     ).toBeVisible()
+    await expect(info.locator('.track-bpm')).toHaveText('92.5 BPM')
     await expect(footerTrack.locator('strong')).toHaveText('01 Original tone')
     await setTagPriority(true)
     await expect(
@@ -2835,6 +2836,15 @@ test('album and track tags edit, filter across albums, preserve playback and per
     })
     expect(baselines.tempo).toBeCloseTo(baselines.duration, 0)
     await openNativePlayerInfo(page)
+    await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
+    const slower = info.getByRole('button', { name: '速度を5%下げる' })
+    await slower.click()
+    await slower.click()
+    await expect(info.locator('.track-bpm')).toHaveText('30.8 → 27.8 MPM')
+    await expect(tagged.locator('.time-column .track-bpm')).toHaveText(
+      '30.8 MPM',
+    )
+    await info.getByRole('button', { name: '速度を100%に戻す' }).click()
     await expect(info.locator('.track-bpm')).toHaveText('30.8 MPM')
     expect(await page.locator('audio').getAttribute('src')).toBe(playingSource)
     await info.getByRole('button', { name: '再生詳細を閉じる' }).click()

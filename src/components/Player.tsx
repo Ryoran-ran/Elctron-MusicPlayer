@@ -347,13 +347,12 @@ export function Player({
                       <TagList tags={selection.track.tags} />
                     )}
                   </div>
-                  {tagPriority && (
-                    <TrackBpm
-                      value={selection.track.bpm}
-                      tags={selection.track.tags}
-                      unit={tempoUnit}
-                    />
-                  )}
+                  <TrackBpm
+                    value={selection.track.bpm}
+                    tags={selection.track.tags}
+                    unit={tempoUnit}
+                    speed={speed}
+                  />
                   <PlaybackNext
                     next={
                       player.nextPlayback && {

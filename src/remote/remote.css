@@ -1981,15 +1981,6 @@ input[type='range'] {
   align-items: center;
   gap: 8px;
 }
-.remote-player-detail-meta:has(> .track-bpm) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-}
-.remote-player-detail-meta:has(> .remote-player-detail-tags):has(> .track-bpm) {
-  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) auto;
-}
 .remote-player-detail-meta > button {
   display: block;
   min-width: 0;
