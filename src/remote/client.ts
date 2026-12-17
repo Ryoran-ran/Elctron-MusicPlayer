@@ -8,6 +8,8 @@ import type {
 import type { CollectionManager } from './collections'
 import type { LibraryViewEntity } from '../features/library/view-state'
 
+export type LocalEngine = 'webAudio' | 'direct'
+
 export type ConnectionPhase =
   | 'idle'
   | 'loading'
@@ -23,6 +25,8 @@ export interface MusicSnapshot {
   player: RemotePlayback | null
   loadingTrack?: boolean
   leadInEnabled?: boolean
+  engine?: LocalEngine
+  canSwitchEngine?: boolean
   session: RemoteSession | null
   error: string | null
 }
@@ -45,6 +49,8 @@ export interface MusicClient {
   saveLocalPlaybackSettings?: (
     settings: RemoteSettings,
     leadInEnabled: boolean,
+    engine: LocalEngine,
+    signal: AbortSignal,
   ) => Promise<void>
   claim(takeOverFrom?: string): Promise<RemoteSession>
   release(expectedControlId?: string | null): Promise<RemoteSession>

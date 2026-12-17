@@ -4404,6 +4404,9 @@ test('portable saved audio plays on song clicks, respects persisted select-only 
       settings.getByRole('switch', { name: '曲の頭切れを防ぐ', exact: true })
     const keepPitch = () =>
       settings.getByRole('switch', { name: '音程をキープ', exact: true })
+    await expect(
+      settings.getByRole('radio', { name: /直接再生/ }),
+    ).toBeDisabled()
     await expect(selectOnly()).not.toBeChecked()
     await expect(protectTrackStart()).toBeChecked()
     await expect(keepPitch()).toBeChecked()
@@ -5510,6 +5513,9 @@ test('one PWA controls PC audio, downloads and verifies a track, switches safely
     await expect(
       settings.getByRole('switch', { name: '曲の頭切れを防ぐ', exact: true }),
     ).toHaveCount(0)
+    await expect(settings.getByRole('group', { name: '再生方式' })).toHaveCount(
+      0,
+    )
     const fadeAfter = settings.getByRole('spinbutton', {
       name: 'フェードアウトまでの再生時間（秒）',
     })
@@ -7843,7 +7849,15 @@ test('the detailed player can recover audio after the automatic attempt requires
       exact: true,
     })
     await expect(restore).toBeVisible({ timeout: 13000 })
+    await expect(
+      details.getByText(/復旧できない場合は、停止してから再生設定/),
+    ).toBeVisible()
     await expect.poll(() => paused(page)).toBe(true)
+    const stoppedAt = await page
+      .locator('audio')
+      .evaluate((audio) => (audio as HTMLAudioElement).currentTime)
+    expect(stoppedAt).toBeGreaterThan(0.5)
+    expect(stoppedAt).toBeLessThan(4)
     await restore.click()
     await expect(restore).not.toBeVisible()
     await expect(
@@ -7855,7 +7869,7 @@ test('the detailed player can recover audio after the automatic attempt requires
       await page
         .locator('audio')
         .evaluate((audio) => (audio as HTMLAudioElement).currentTime),
-    ).toBeGreaterThan(4)
+    ).toBeGreaterThanOrEqual(stoppedAt - 0.15)
     await expect(
       details.getByRole('heading', { name: 'Recovery', exact: true }),
     ).toBeVisible()
@@ -8659,6 +8673,88 @@ test('the desktop Portable playback bar stays visible and usable with track info
     await expect(panel).toBeHidden()
     expect(await paused(page)).toBe(false)
     await touch.detach()
+  } finally {
+    await app.close()
+    await stopServer(host)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('direct playback is confirmed on close, persists offline and can be reverted', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'dance-direct-'))
+  const host = await server()
+  const app = await launch(path.join(root, 'profile'))
+  try {
+    const page = await portable(app)
+    await page.setViewportSize({ width: 375, height: 680 })
+    const settings = page.getByRole('dialog', { name: '再生設定', exact: true })
+    const standard = settings.getByRole('radio', { name: /標準（Web Audio）/ })
+    const direct = settings.getByRole('radio', { name: /直接再生/ })
+    const change = page.getByRole('button', { name: '切り替える', exact: true })
+    const details = await openPlayer(page)
+    const open = () =>
+      details.getByRole('button', { name: '再生設定', exact: true }).click()
+    await open()
+    await expect(standard).toBeChecked()
+    const pitch = settings.getByRole('switch', { name: '音程をキープ' })
+    await pitch.uncheck()
+    await direct.check()
+    await settings.getByRole('button', { name: '再生設定を閉じる' }).click()
+    await expect(page.getByText(/端末の音量を下げて/)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(standard).toBeChecked()
+    await expect(pitch).not.toBeChecked()
+    await pitch.check()
+    await direct.check()
+    await page.keyboard.press('Escape')
+    const original = await page.locator('audio').elementHandle()
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        const result = put.call(this, value, key)
+        if (this.name === 'settings' && value.key === 'localPlayback') {
+          IDBObjectStore.prototype.put = put
+          this.transaction.abort()
+        }
+        return result
+      }
+    })
+    await change.click()
+    await expect(settings.getByRole('alert')).toContainText(
+      '保存できませんでした',
+    )
+    expect(await original!.evaluate((el) => el.isConnected)).toBe(true)
+    await expect(details).not.toContainText('端末の音量ボタンで調整')
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
+    await change.click()
+    await expect(settings).toBeHidden()
+    await expect(details).toContainText('端末の音量ボタンで調整')
+    expect(await original!.evaluate((el) => el.isConnected)).toBe(false)
+    await expect(page.locator('audio')).toHaveCount(1)
+    await details.getByRole('button', { name: '速度を5%上げる' }).click()
+    await expect(details).toContainText('105%')
+    await expect(page.locator('.remote-shell')).toHaveAttribute(
+      'aria-busy',
+      'false',
+    )
+    await app.evaluate(({ session }) =>
+      session
+        .fromPartition('persist:portable-proof')
+        .enableNetworkEmulation({ offline: true }),
+    )
+    await page.reload()
+    expect(await paused(page)).toBe(true)
+    await openPlayer(page)
+    await expect(details).toContainText('105%')
+    await open()
+    await expect(direct).toBeChecked()
+    await expect(settings.getByText(/フェードアウト（標準のみ）/)).toBeVisible()
+    await standard.check()
+    await settings.getByRole('button', { name: '閉じる', exact: true }).click()
+    await change.click()
+    await expect(settings).toBeHidden()
+    await expect(details).not.toContainText('端末の音量ボタンで調整')
+    expect(await paused(page)).toBe(true)
   } finally {
     await app.close()
     await stopServer(host)

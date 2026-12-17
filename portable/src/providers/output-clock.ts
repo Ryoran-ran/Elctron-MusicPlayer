@@ -8,14 +8,35 @@ export interface ClockReading {
 export class OutputClockMonitor {
   private previous: ClockReading | null = null
   private stalledSince: ClockReading | null = null
+  private healthyMs = 0
+
+  get stable() {
+    return this.healthyMs >= 30_000
+  }
 
   reset() {
     this.previous = this.stalledSince = null
+    this.healthyMs = 0
   }
 
   observe(reading: ClockReading) {
     const previous = this.previous
     this.previous = reading
+    // Only uninterrupted progress of BOTH clocks earns another recovery.
+    // Silence, wall time spent in the background and a successful play() alone
+    // are not evidence of a healthy output clock.
+    const elapsed = previous ? reading.at - previous.at : 0
+    if (
+      previous &&
+      elapsed > 0 &&
+      elapsed <= 5000 &&
+      !previous.outputUnavailable &&
+      !reading.outputUnavailable &&
+      reading.mediaTime - previous.mediaTime > 0.05 &&
+      reading.contextTime - previous.contextTime > 0.03
+    )
+      this.healthyMs += elapsed
+    else this.healthyMs = 0
     if (
       !previous ||
       reading.at - previous.at > 5000 ||

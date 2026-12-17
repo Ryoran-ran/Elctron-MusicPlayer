@@ -5,11 +5,13 @@ import type { LocalPlayback } from './providers/local'
 
 export function PortableDiagnostics({
   journal,
+  local,
   playback,
   notify,
   onRecover,
   recovering,
 }: {
+  local: boolean
   journal: DiagnosticJournal
   playback: LocalPlayback
   notify: (text: string, kind: 'success' | 'error') => void
@@ -84,8 +86,14 @@ export function PortableDiagnostics({
       className="portable-panel portable-diagnostics"
       aria-label="診断操作"
     >
+      <strong>
+        端末の再生方式{' '}
+        {playback.direct ? '直接再生（試験版）' : '標準（Web Audio）'}
+      </strong>
       <p>
-        音が出なくなったら、再起動する前に状態を記録してください。再生は止まりません。
+        音が出ないときは曲を変える前に状態を記録してください。再生は止まりません。
+        {local &&
+          '記録後に停止し、再生設定で方式を切り替えます。端末の音量を下げて同じ曲を再生し、聞こえた場合も記録してください。'}
       </p>
       <button disabled={busy} onClick={() => void run('no-sound')}>
         <Flag size={18} />
@@ -95,7 +103,7 @@ export function PortableDiagnostics({
         <CheckCircle2 size={18} />
         正常に聞こえる状態を記録
       </button>
-      {onRecover && (
+      {local && !playback.direct && onRecover && (
         <button disabled={busy} aria-disabled={recovering} onClick={onRecover}>
           <RotateCcw size={18} />
           {recovering ? '音声出力を復旧しています…' : '音声出力を復旧'}
@@ -109,7 +117,9 @@ export function PortableDiagnostics({
         端末再生の状態を自動記録します。再起動後も保持し、最大2,000件・約4MiBで古い記録から削除します。音源・曲名・接続用URLは含みません。
       </small>
       <small>
-        表示中の再生では約2秒ごとに音声信号の大きさを記録します。曲の無音区間だけでは異常と判定しません。一時停止後も直前の測定結果を残します。
+        {playback.direct
+          ? '直接再生では音声信号を測定できません。聞こえ方は上のボタンで記録してください。'
+          : '表示中の再生では約2秒ごとに音声信号の大きさを記録します。曲の無音区間だけでは異常と判定しません。一時停止後も直前の測定結果を残します。'}
       </small>
       <small role="status">
         保存済み {status.entries}件

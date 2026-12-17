@@ -1,4 +1,4 @@
-export const DIAGNOSTIC_REVISION = 2
+export const DIAGNOSTIC_REVISION = 3
 export const DIAGNOSTIC_LIMITS = {
   entries: 2000,
   bytes: 4 * 1024 * 1024,

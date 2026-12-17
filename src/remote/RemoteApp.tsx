@@ -95,7 +95,12 @@ import {
 } from '../features/player/usePlaybackShortcuts'
 import './remote.css'
 
-import { ApiError, type ConnectionPhase, type MusicClient } from './client'
+import {
+  ApiError,
+  type ConnectionPhase,
+  type LocalEngine,
+  type MusicClient,
+} from './client'
 import { CoverLoaderContext } from './RemoteCover'
 import type { ToastKind } from '../components/toast-store'
 import {
@@ -224,6 +229,9 @@ export function RemoteApp({
   const [library, setLibrary] = useState<RemoteLibrary | null>(null)
   const [player, setPlayer] = useState<RemotePlayback | null>(null)
   const [loadingTrack, setLoadingTrack] = useState(false)
+  const [engine, setEngine] = useState<LocalEngine>()
+  const [canSwitchEngine, setCanSwitchEngine] = useState(false)
+  const direct = local && engine === 'direct'
   const [leadInEnabled, setLeadInEnabled] = useState<boolean>()
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -274,6 +282,8 @@ export function RemoteApp({
       setPlayer(snapshot.player)
       setLoadingTrack(!!snapshot.loadingTrack)
       setLeadInEnabled(snapshot.leadInEnabled)
+      setEngine(snapshot.engine)
+      setCanSwitchEngine(!!snapshot.canSwitchEngine)
       setSession(snapshot.session)
       if (!snapshot.connected || client.target === 'local')
         setOwnershipAction(null)
@@ -344,7 +354,14 @@ export function RemoteApp({
       setPending(false)
     }
   }
-  async function command(command: RemoteCommand, leadIn?: boolean) {
+  async function command(
+    command: RemoteCommand,
+    localOptions?: {
+      leadIn: boolean
+      engine: LocalEngine
+      signal: AbortSignal
+    },
+  ) {
     const localTransport =
       local &&
       (command.type === 'toggle' ||
@@ -384,15 +401,21 @@ export function RemoteApp({
           : undefined
     setError(null)
     try {
-      if (
-        local &&
-        command.type === 'settings' &&
-        leadIn !== undefined &&
-        client?.saveLocalPlaybackSettings
-      )
-        await client.saveLocalPlaybackSettings(command.value, leadIn)
-      else await client.command(command, session.controlId)
-      if (command.type === 'settings')
+      if (localOptions) {
+        if (
+          command.type !== 'settings' ||
+          client.target !== 'local' ||
+          !client.saveLocalPlaybackSettings
+        )
+          return false
+        await client.saveLocalPlaybackSettings(
+          command.value,
+          localOptions.leadIn,
+          localOptions.engine,
+          localOptions.signal,
+        )
+      } else await client.command(command, session.controlId)
+      if (command.type === 'settings' && !localOptions)
         setPlayer((current) =>
           current
             ? {
@@ -1271,16 +1294,22 @@ export function RemoteApp({
         >
           {player?.muted ? <VolumeX size={19} /> : <Volume2 size={19} />}
         </button>
-        <CommitRange
-          key={controlKey}
-          label="音量"
-          value={displayedVolume}
-          max={1}
-          step={0.01}
-          disabled={disabled}
-          onCommit={(value) => void command({ type: 'volume', value })}
-        />
-        <span>{Math.round(displayedVolume * 100)}%</span>
+        {direct ? (
+          <small className="remote-device-volume">端末の音量ボタンで調整</small>
+        ) : (
+          <>
+            <CommitRange
+              key={controlKey}
+              label="音量"
+              value={displayedVolume}
+              max={1}
+              step={0.01}
+              disabled={disabled}
+              onCommit={(value) => void command({ type: 'volume', value })}
+            />
+            <span>{Math.round(displayedVolume * 100)}%</span>
+          </>
+        )}
       </div>
     </div>
   )
@@ -2239,6 +2268,7 @@ export function RemoteApp({
                     className={`remote-play-status${countdownOnArtwork && countdown ? ' remote-obscured' : ''}`}
                   >
                     {statusText}
+                    {direct && ' · 直接再生（試験版）'}
                   </span>
                   {currentTagHeading ? (
                     <>
@@ -2339,10 +2369,12 @@ export function RemoteApp({
               local={local}
               settings={player.settings}
               leadInEnabled={local ? leadInEnabled : undefined}
+              engine={local ? engine : undefined}
+              canSwitchEngine={canSwitchEngine}
               disabled={disabled}
               busy={pending}
-              onSave={(value, leadIn) =>
-                command({ type: 'settings', value }, leadIn)
+              onSave={(value, options) =>
+                command({ type: 'settings', value }, options)
               }
               onClose={() => setSettingsFor(null)}
             />

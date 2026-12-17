@@ -800,3 +800,189 @@ for (const mode of [
     }
   })
 }
+
+test('WebKit direct playback works with blocked Web Audio and keeps a single media element', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 3)
+    await page.evaluate(() => {
+      const { player, records } = window.endOutput
+      const blocked = class {
+        constructor() {
+          records.push('unexpected-context')
+          throw new Error('Web Audio disabled')
+        }
+      }
+      Object.assign(window, {
+        AudioContext: blocked,
+        OfflineAudioContext: blocked,
+      })
+      player.initializeEngine('direct', 0.4, true)
+      document.body.append(player.audio)
+    })
+    await page.locator('#A').click()
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.position))
+      .toBeGreaterThan(0.1)
+    await page.evaluate(async () => {
+      const { player } = window.endOutput
+      await player.command({ type: 'seek', seconds: 1.5 })
+      player.incidentSnapshot()
+      player.recoverOutput()
+    })
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.position))
+      .toBeGreaterThan(1.55)
+    await page.locator('#B').click()
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.track?.key))
+      .toBe('B')
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.position))
+      .toBeGreaterThan(0.1)
+    const result = await page.evaluate(() => {
+      const { player, records, error } = window.endOutput
+      player.stop()
+      return {
+        paused: player.audio.paused,
+        position: player.position,
+        muted: player.audio.muted,
+        attempted: records.includes('unexpected-context'),
+        error,
+      }
+    })
+    expect(result).toEqual({
+      paused: true,
+      position: 0,
+      muted: true,
+      attempted: false,
+      error: null,
+    })
+    await expect(page.locator('audio')).toHaveCount(1)
+  } finally {
+    await browser.close()
+  }
+})
+
+test('WebKit replaces the bridged element and padded source on a paused engine switch', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 4)
+    await page.evaluate(() => {
+      const { player } = window.endOutput
+      player.initializeEngine('webAudio', 0.25, true)
+      player.setLeadInEnabled(true)
+      document.body.append(player.audio)
+    })
+    await page.locator('#A').click()
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.position))
+      .toBeGreaterThan(0.1)
+    const result = await page.evaluate(async () => {
+      const { player } = window.endOutput
+      const previous = player.audio
+      await player.command({ type: 'toggle' })
+      await player.switchEngine(
+        'direct',
+        player.settings,
+        true,
+        async () => {},
+        async () => {},
+        new AbortController().signal,
+      )
+      const snapshot = player.diagnosticSnapshot()
+      return {
+        replaced:
+          !previous.isConnected &&
+          !previous.getAttribute('src') &&
+          player.audio.isConnected,
+        padding: 'audio' in snapshot ? snapshot.audio.leadInSeconds : null,
+        paused: player.audio.paused,
+        position: player.position,
+        muted: player.audio.muted,
+      }
+    })
+    expect(result).toEqual({
+      replaced: true,
+      padding: 0,
+      paused: true,
+      position: 0,
+      muted: true,
+    })
+    // AudioContext.close() releases the disconnected graph asynchronously.
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.context?.state))
+      .toBe('closed')
+    await expect(page.locator('audio')).toHaveCount(1)
+    await page.evaluate(() =>
+      window.endOutput.player.command({ type: 'toggle' }),
+    )
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.position))
+      .toBeGreaterThan(0.1)
+  } finally {
+    await browser.close()
+  }
+})
+
+test('WebKit renews stopped output after a simulated 30-minute absence and waits for a tap', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await preparePage(page, 6)
+    await page.locator('#A').click()
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.position))
+      .toBeGreaterThan(0.1)
+    await page.evaluate(() => window.endOutput.player.stop())
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.canSwitchEngine))
+      .toBe(true)
+    const old = await page.evaluateHandle(() => window.endOutput.context!)
+    await page.evaluate(() => {
+      const { player } = window.endOutput
+      const now = Date.now
+      const visibility = (value: string) => {
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value,
+        })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      visibility('hidden')
+      Date.now = () => now() + 30 * 60 * 1000
+      visibility('visible')
+      Date.now = now
+      Reflect.deleteProperty(document, 'visibilityState')
+      document.getElementById('A')!.onclick = () =>
+        void player.command({ type: 'toggle' })
+    })
+    await expect.poll(() => old.evaluate((ctx) => ctx.state)).toBe('closed')
+    expect(
+      await page.evaluate(() => {
+        const { player, records } = window.endOutput
+        return {
+          key: player.track?.key,
+          position: player.position,
+          paused: player.audio.paused,
+          outputs: records.filter((e) => e === 'output-created').length,
+          resets: records.filter((e) => e === 'idle-output-refreshed').length,
+        }
+      }),
+    ).toEqual({ key: 'A', position: 0, paused: true, outputs: 1, resets: 1 })
+    await page.locator('#A').click()
+    await expect
+      .poll(() => page.evaluate(() => window.endOutput.player.position))
+      .toBeGreaterThan(0.1)
+    expect(
+      await page.evaluate(
+        () =>
+          window.endOutput.records.filter((e) => e === 'output-created').length,
+      ),
+    ).toBe(2)
+  } finally {
+    await browser.close()
+  }
+})
