@@ -6,6 +6,9 @@ import {
 } from '../portable/src/providers/local'
 import { preparePlaybackLeadIn } from '../portable/src/providers/playback-lead-in'
 import type { SavedTrack } from '../portable/src/storage/library'
+import { LocalClient } from '../portable/src/providers/local-client'
+import { PortableClient } from '../portable/src/providers/portable-client'
+import { RemoteProvider } from '../portable/src/providers/remote'
 import type { PlaybackMode } from '../shared/playback'
 
 class TestAudio extends EventTarget {
@@ -208,6 +211,149 @@ function recoverySetup(
   }
 }
 
+test('long background idle releases the stopped output once, preserving the song and settings until a tap', async (t) => {
+  const { player, contexts, events, visible } = recoverySetup(t)
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
+  await player.command({ type: 'speed', value: 125 })
+  await player.command({ type: 'volume', value: 0.4 })
+  await player.select(tracks[0], context, null, true)
+  const old = player.audio
+  const src = old.src
+  player.reserve(tracks[2], 'final')
+  player.stop()
+  visible(false)
+  now += 30 * 60 * 1000 - 1
+  visible(true)
+  assert.equal(player.audio, old)
+  visible(false)
+  now += 20 * 60 * 1000
+  visible(false)
+  now += 10 * 60 * 1000
+  visible(true)
+  visible(true)
+  assert.notEqual(player.audio, old)
+  assert.equal(old.src, '')
+  assert.equal(contexts[0].state, 'closed')
+  assert.equal(contexts.length, 1)
+  assert.equal(player.audio.src, src)
+  assert.equal(player.track?.key, 'A')
+  assert.equal(player.reservation?.kind, 'final')
+  assert.equal(player.position, 0)
+  assert.equal(player.playing, false)
+  assert.equal(player.speed, 125)
+  assert.equal(
+    events.filter((e) => e.event === 'idle-output-refreshed').length,
+    1,
+  )
+  await player.command({ type: 'toggle' })
+  assert.equal(contexts.length, 2)
+  assert.equal(contexts[1].gain.value, 0.4)
+  assert.equal(player.playing, true)
+})
+
+test('foreground refresh skips active, paused, waiting, PC-controlled and direct playback', async (t) => {
+  const { player, visible, contexts } = recoverySetup(t)
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
+  const returnLater = () => {
+    const audio = player.audio,
+      position = player.position,
+      playing = player.playing
+    visible(false)
+    now += 3600000
+    visible(true)
+    assert.equal(player.audio, audio)
+    assert.equal(player.playing, playing)
+    assert.equal(player.position, position)
+  }
+  await player.select(tracks[0], context, null, true)
+  returnLater()
+  player.audio.currentTime = 7
+  await player.command({ type: 'toggle' })
+  returnLater()
+  await player.command({ type: 'seek', seconds: 0 })
+  returnLater()
+  player.stop()
+  player.setRecoveryEnabled(false)
+  returnLater()
+  player.setRecoveryEnabled(true)
+  player.settings = {
+    ...player.settings,
+    startDelayEnabled: true,
+    startDelay: 5,
+  }
+  await player.command({ type: 'toggle' })
+  returnLater()
+  assert.equal(player.waiting, 5)
+  player.stop()
+  await switchPlayback(player)
+  returnLater()
+  assert.equal(contexts.length, 1)
+})
+
+test('startup detects a frozen running clock on two advancing samples, then rearms after stable playback', async (t) => {
+  const { player, events, contexts, advance, detectStall, visible } =
+    recoverySetup(t, { restartWorks: true })
+  await player.select(tracks[0], context, null, true)
+  player.audio.currentTime = 0.5
+  await advance(500)
+  assert.equal(player.recoveryStatus(), null)
+  player.audio.currentTime = 1
+  await advance(500)
+  assert.equal(player.recoveryStatus(), 'repairing')
+  await advance(100)
+  assert.equal(player.recoveryStatus(), null)
+  assert.equal(player.position, 1)
+  const rearmed = () =>
+    events.filter((e) => e.event === 'output-recovery-rearmed').length
+  const progress = async (samples: number) => {
+    for (let index = 0; index < samples; index++) {
+      player.audio.currentTime += 1
+      await advance(2000)
+    }
+  }
+  await progress(8)
+  visible(false)
+  await advance(60000)
+  visible(true)
+  await progress(15)
+  assert.equal(rearmed(), 0)
+  await progress(1)
+  assert.equal(rearmed(), 1)
+  contexts[0].frozen = true
+  await detectStall()
+  assert.equal(player.recoveryStatus(), 'repairing')
+  assert.equal(
+    events.filter((e) => e.event === 'output-recovery-start').length,
+    2,
+  )
+})
+
+test('a stationary song, a muted output or a pause during the startup check cannot initiate recovery', async (t) => {
+  const { player, events, advance } = recoverySetup(t)
+  await player.select(tracks[0], context, null, true)
+  await advance(500)
+  await advance(500)
+  await player.command({ type: 'toggle' })
+  await player.command({ type: 'toggle' })
+  player.audio.currentTime = 0.5
+  await advance(500)
+  await player.command({ type: 'muted', value: true })
+  player.audio.currentTime = 1
+  await advance(500)
+  await player.command({ type: 'muted', value: false })
+  await player.command({ type: 'toggle' })
+  await player.command({ type: 'toggle' })
+  player.audio.currentTime = 1.5
+  await advance(500)
+  await player.command({ type: 'toggle' })
+  player.audio.currentTime = 2
+  await advance(500)
+  assert.equal(player.playing, false)
+  assert.ok(!events.some((e) => e.event === 'output-recovery-start'))
+})
+
 test('a running context with a stalled clock is restarted only while the media clock advances', async (t) => {
   const { player, contexts, events, advance, detectStall } = recoverySetup(t, {
     restartWorks: true,
@@ -238,6 +384,7 @@ test('a running context with a stalled clock is restarted only while the media c
   contexts[0].frozen = true
   await detectStall()
   assert.equal(player.recoveryStatus(), 'manual')
+  assert.equal(player.canSwitchEngine, false)
   assert.equal(player.playing, false)
   assert.equal(contexts[0].resumes, 2)
 })
@@ -1476,4 +1623,298 @@ test('a play button tap can be paused while audio output is still being unlocked
   await start
   assert.equal(audio.plays, 0)
   assert.equal(audio.paused, true)
+})
+
+function switchPlayback(
+  player: LocalPlayback,
+  persist: (muted: boolean) => Promise<void> = async () => {},
+  rollback = async () => {},
+  signal = new AbortController().signal,
+) {
+  return player.switchEngine(
+    player.direct ? 'webAudio' : 'direct',
+    player.settings,
+    player.leadInEnabled,
+    persist,
+    rollback,
+    signal,
+  )
+}
+
+test('direct playback keeps transport, timers and diagnostics independent of Web Audio', async (t) => {
+  const { player, contexts, events, advance, visible } = recoverySetup(t, {
+    audioSession: true,
+  })
+  assert.equal(player.diagnosticSnapshot().engine, null)
+  player.initializeEngine('direct', 0.4, true)
+  await player.command({
+    type: 'settings',
+    value: {
+      ...player.settings,
+      mode: 'continuous',
+      preservePitch: false,
+      fadeOutEnabled: true,
+      fadeOutAfter: 1,
+      startDelayEnabled: true,
+      startDelay: 2,
+      trackGapEnabled: true,
+      trackGap: 1,
+    },
+  })
+  const audio = player.audio as unknown as TestAudio
+  await player.select(tracks[0], context, null, true)
+  assert.equal(player.canSwitchEngine, false)
+  await assert.rejects(switchPlayback(player))
+  await advance(2000)
+  assert.equal(audio.muted, true)
+  assert.equal(audio.preservesPitch, false)
+  await advance(8000)
+  assert.equal(player.playing, true)
+  await assert.rejects(switchPlayback(player))
+  await assert.rejects(player.command({ type: 'volume', value: 0.9 }))
+  await player.command({ type: 'seek', seconds: 13 })
+  assert.equal(player.position, 13)
+  for (const value of [50, 100, 150, 250]) {
+    await player.command({ type: 'speed', value })
+    assert.equal(audio.playbackRate, value / 100)
+  }
+  player.recoverOutput()
+  visible(false)
+  visible(true)
+  const state = player.incidentSnapshot()
+  assert.ok('signal' in state)
+  assert.equal(state.engine, 'direct')
+  assert.equal(state.signal, null)
+  assert.equal(state.output, null)
+  audio.finish()
+  audio.finish()
+  await flush()
+  assert.equal(player.track?.key, 'B')
+  assert.equal(player.canSwitchEngine, false)
+  await advance(1000)
+  assert.equal(audio.plays, 2)
+  assert.equal(audio.muted, true)
+  await player.command({ type: 'mode', value: 'repeat-track' })
+  audio.finish()
+  await flush()
+  await advance(1000)
+  assert.equal(player.track?.key, 'B')
+  assert.equal(audio.plays, 3)
+  player.stop()
+  visible(false)
+  visible(true)
+  assert.equal(player.position, 0)
+  assert.equal(player.playing, false)
+  assert.equal(contexts.length, 0)
+  assert.equal(
+    events.some((e) => e.event.startsWith('output-')),
+    false,
+  )
+})
+
+test('new elements isolate both engines across ten round trips with a paused playlist and final reservation', async (t) => {
+  const { player, contexts, events } = recoverySetup(t)
+  player.initializeEngine('future', 0, false)
+  assert.equal(player.engine, 'webAudio')
+  await player.command({ type: 'speed', value: 150 })
+  await player.command({
+    type: 'settings',
+    value: { ...player.settings, fadeOutEnabled: true, fadeOutAfter: 2 },
+  })
+  player.setLeadInEnabled(true)
+  const list = {
+    id: 'playlist',
+    items: tracks.map((track) => ({ track, entryId: track.key })),
+  }
+  await player.select(tracks[0], list, 'A', true)
+  player.reserve(tracks[2], 'final')
+  await player.command({ type: 'toggle' })
+  const urls = new Set<string>()
+  const revoke = t.mock.method(URL, 'revokeObjectURL')
+  for (let i = 0; i < 20; i++) {
+    const old = player.audio as unknown as TestAudio
+    old.currentTime = 11
+    urls.add(old.src)
+    await switchPlayback(player)
+    assert.notEqual(player.audio, old)
+    assert.equal(old.src, '')
+    assert.equal(player.position, 0)
+    assert.equal(player.playing, false)
+    assert.equal(player.queueEntryId, 'A')
+    assert.equal(player.audio.muted, true)
+    if (player.direct) assert.equal(player.audio.volume, 1)
+    assert.equal(player.speed, 150)
+    assert.equal(player.volume, 0)
+    assert.equal(player.settings.fadeOutEnabled, true)
+    assert.equal(player.leadInEnabled, true)
+    assert.equal(player.direct, i % 2 === 0)
+    old.finish()
+    assert.equal(player.track?.key, 'A')
+    await player.command({ type: 'toggle' })
+    await player.command({ type: 'toggle' })
+  }
+  assert.equal(urls.size, 20)
+  assert.deepEqual(
+    revoke.mock.calls.map((call) => call.arguments[0]),
+    [...urls],
+  )
+  assert.equal(contexts.length, 11)
+  assert.ok(contexts.slice(0, -1).every((ctx) => ctx.state === 'closed'))
+  assert.equal(
+    events.filter((e) => e.event === 'engine-change-complete').length,
+    20,
+  )
+  await player.command({ type: 'toggle' })
+  ;(player.audio as unknown as TestAudio).finish()
+  await flush()
+  assert.equal(player.track?.key, 'C')
+})
+
+test('failed or interrupted engine saves keep the previous source and cancel duplicate requests', async (t) => {
+  const { player, audio } = setup(t)
+  player.initializeEngine(undefined, 0.6, false)
+  await player.select(tracks[0], context)
+  const src = audio.src
+  await assert.rejects(
+    switchPlayback(player, async () => {
+      throw new Error('quota')
+    }),
+    /quota/,
+  )
+  const controller = new AbortController()
+  let restored = false
+  const pending = switchPlayback(
+    player,
+    async () => {
+      controller.abort()
+    },
+    async () => {
+      restored = true
+    },
+    controller.signal,
+  )
+  await assert.rejects(switchPlayback(player))
+  await assert.rejects(pending)
+  assert.equal(restored, true)
+  assert.equal(player.audio, audio)
+  assert.equal(player.engine, 'webAudio')
+  assert.equal(audio.src, src)
+  assert.equal(audio.plays, 0)
+  await switchPlayback(player)
+  assert.equal(player.engine, 'direct')
+})
+
+test('direct play rejection after a countdown waits for a gesture and retries immediately', async (t) => {
+  const { player, audio } = setup(t)
+  const advance = playbackClock(t)
+  player.initializeEngine('direct', 1, false)
+  await player.command({
+    type: 'settings',
+    value: { ...player.settings, startDelayEnabled: true, startDelay: 3 },
+  })
+  t.mock.method(
+    audio,
+    'play',
+    async () => {
+      throw new DOMException('Retry', 'NotAllowedError')
+    },
+    { times: 1 },
+  )
+  await player.select(tracks[1], context, null, true)
+  await advance(3000)
+  assert.match(player.error ?? '', /再生ボタン/)
+  await advance(5000)
+  assert.equal(player.playing, false)
+  assert.equal(player.track?.key, 'B')
+  const retry = player.command({ type: 'toggle' })
+  assert.equal(audio.paused, false)
+  await retry
+  assert.equal(player.error, null)
+  assert.equal(audio.plays, 1)
+})
+
+for (const mode of modes) {
+  test(`direct playback finishes once in ${mode} and retains filtered order`, async (t) => {
+    const { player } = setup(t)
+    const filtered = {
+      ...context,
+      filtered: true as const,
+      items: [context.items[2], context.items[0]],
+    }
+    player.initializeEngine('webAudio', 0.3, true)
+    await player.command({ type: 'mode', value: mode })
+    await player.select(tracks[2], filtered)
+    await switchPlayback(player)
+    assert.deepEqual(player.filteredAlbumTrackKeys, ['C', 'A'])
+    assert.equal(player.playing, false)
+    await player.command({ type: 'toggle' })
+    const audio = player.audio as unknown as TestAudio
+    audio.finish()
+    audio.dispatchEvent(new Event('ended'))
+    await flush()
+    const advances = mode === 'continuous' || mode === 'repeat-album'
+    assert.equal(player.track?.key, advances ? 'A' : 'C')
+    assert.equal(audio.plays, mode === 'single' ? 1 : 2)
+    assert.equal(audio.muted, true)
+    if (advances) {
+      audio.finish()
+      await flush()
+      assert.equal(player.playing, mode === 'repeat-album')
+      assert.equal(player.track?.key, mode === 'repeat-album' ? 'C' : 'A')
+    }
+  })
+}
+
+test('deleting the selection during engine preparation cannot restore its audio', async (t) => {
+  const { player } = setup(t)
+  await player.select(tracks[0], context)
+  const pending = switchPlayback(player)
+  player.discardDeletedSelection(['A'])
+  await assert.rejects(pending)
+  assert.equal(player.track, null)
+  assert.equal(player.audio.src, '')
+  assert.equal(player.playing, false)
+})
+
+test('changing the target cancels a pending local engine change without a PC command', async (t) => {
+  const { player } = setup(t)
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: new EventTarget(),
+  })
+  const remote = new RemoteProvider()
+  const local = new LocalClient(player)
+  const client = new PortableClient(remote, local)
+  t.after(() => {
+    client.dispose()
+    local.dispose()
+    remote.dispose()
+    if (original) Object.defineProperty(globalThis, 'window', original)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
+  const sent = t.mock.method(remote, 'command')
+  t.mock.method(
+    local,
+    'saveLocalPlaybackSettings',
+    async (
+      ...[, , , signal]: Parameters<LocalClient['saveLocalPlaybackSettings']>
+    ) => {
+      await switchPlayback(player, undefined, undefined, signal)
+    },
+  )
+  const save = () =>
+    client.saveLocalPlaybackSettings(
+      player.settings,
+      true,
+      'direct',
+      new AbortController().signal,
+    )
+  const change = save()
+  client.setTarget('remote')
+  await assert.rejects(change)
+  await assert.rejects(save)
+  assert.equal(player.engine, 'webAudio')
+  assert.equal(sent.mock.callCount(), 0)
+  assert.equal(client.snapshot().engine, undefined)
 })

@@ -49,8 +49,18 @@ test('diagnostics persist incident markers across sessions, distinguish versions
     state,
   )
   assert.equal(exported.version, '1.1')
-  assert.equal(exported.diagnosticsRevision, 2)
-  const audible = await next.report(state, 'sound-present')
+  assert.equal(exported.diagnosticsRevision, 3)
+  const direct = {
+    engine: 'direct',
+    audio: state.audio,
+    output: null,
+    signal: null,
+  }
+  const audible = await next.report(direct, 'sound-present')
+  assert.deepEqual(
+    (await next.export()).records.find((item) => item.id === audible)?.state,
+    direct,
+  )
   assert.deepEqual(
     storage.records.find((item) => item.id === audible)?.detail,
     { symptom: 'sound-present' },

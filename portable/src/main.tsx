@@ -1514,6 +1514,7 @@ function App() {
         notifications={!menuOpen && !page && <ToastViewport store={toasts} />}
         playbackNotice={
           mode === 'local' &&
+          !playback.direct &&
           outputRecovery && (
             <div className="portable-output-recovery">
               <span role="status">
@@ -1522,7 +1523,14 @@ function App() {
                   : '音声出力が止まりました。'}
               </span>
               {outputRecovery === 'manual' && (
-                <button onClick={playback.recoverOutput}>音声出力を復旧</button>
+                <>
+                  <button onClick={playback.recoverOutput}>
+                    音声出力を復旧
+                  </button>
+                  <span>
+                    復旧できない場合は、停止してから再生設定で「直接再生（試験版）」をお試しください。
+                  </span>
+                </>
               )}
             </div>
           )
@@ -1806,6 +1814,7 @@ function App() {
               >
                 <PortableDiagnostics
                   journal={diagnostics}
+                  local={mode === 'local'}
                   playback={playback}
                   notify={notify}
                   recovering={
@@ -1813,6 +1822,7 @@ function App() {
                   }
                   onRecover={
                     mode === 'local' &&
+                    !playback.direct &&
                     (outputRecovery || localState.player?.playing)
                       ? playback.recoverOutput
                       : undefined

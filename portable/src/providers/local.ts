@@ -1,3 +1,4 @@
+import type { LocalEngine } from '../../../src/remote/client'
 import {
   normalizeSpeed,
   SEEK_STEP_SECONDS,
@@ -84,8 +85,15 @@ export const DEFAULT_LOCAL_SETTINGS: RemoteSettings & {
 // required just to observe playback (e.g. an isolated WebKit test document).
 let diagnosticSequence = 0
 
+const IDLE_REFRESH_MS = 30 * 60 * 1000
+const STARTUP_CHECK_MS = 500
+
 export class LocalPlayback {
   private media = new Audio()
+  private activeEngine: LocalEngine | null = null
+  private switchController: AbortController | null = null
+  private retryAfterDenial = false
+
   get audio() {
     return this.media
   }
@@ -124,6 +132,8 @@ export class LocalPlayback {
   private readonly outputClock = new OutputClockMonitor()
   private recovery: OutputRecovery | null = null
   private automaticRecoveryUsed = false
+  private hiddenAt: number | null = null
+  private startupTimer: ReturnType<typeof setTimeout> | null = null
   private recoveryEnabled = true
   private signalProbe: PlaybackSignalProbe | null = null
   private signalTimer: ReturnType<typeof setTimeout> | null = null
@@ -207,10 +217,170 @@ export class LocalPlayback {
       /* Optional diagnostic observer. */
     }
   }
+  get engine() {
+    return this.activeEngine ?? 'webAudio'
+  }
+  get direct() {
+    return this.engine === 'direct'
+  }
+  initializeEngine(value: unknown, volume: unknown, muted: unknown) {
+    if (this.activeEngine !== null || this.disposed) return
+    this.activeEngine = value === 'direct' ? 'direct' : 'webAudio'
+    if (typeof volume === 'number' && Number.isFinite(volume))
+      this.volume = Math.max(0, Math.min(1, volume))
+    this.muted =
+      typeof muted === 'boolean' ? muted : this.direct && this.volume === 0
+    this.applyVolume()
+    this.diagnostic('engine-initialized')
+    this.notify()
+  }
+  get canSwitchEngine() {
+    return !this.switchController && !this.disposed && this.idleForEngineChange
+  }
+  private get idleForEngineChange() {
+    return (
+      !this.playing &&
+      !this.pendingLoad &&
+      !this.pendingSeek &&
+      !this.audio.seeking &&
+      !this.recovery &&
+      !this.countdown.pending &&
+      !this.fade.settling
+    )
+  }
+
+  // Stage a fresh, paused element before saving. No Web Audio source or padded
+  // URL can cross the engine boundary. Selection and reservation stay intact.
+  async switchEngine(
+    engine: LocalEngine,
+    settings: typeof this.settings,
+    leadIn: boolean,
+    persist: (muted: boolean) => Promise<void>,
+    rollback: () => Promise<void>,
+    signal: AbortSignal,
+  ) {
+    const from = this.engine
+    if (from === engine || !this.canSwitchEngine || signal.aborted) {
+      this.diagnostic('engine-change-failed', {
+        from,
+        to: engine,
+        stage: 'check',
+        reason: signal.aborted ? 'cancelled' : 'busy',
+      })
+      throw new Error('停止してから変更してください。')
+    }
+    const revision = this.revision
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    signal.addEventListener('abort', cancel, { once: true })
+    this.switchController = controller
+    this.diagnostic('engine-change-request', { from, to: engine })
+    this.notify()
+    let url: string | null = null
+    let stage: 'prepare' | 'persist' | 'install' = 'prepare'
+    let candidate: HTMLAudioElement | undefined
+    const check = () => {
+      controller.signal.throwIfAborted()
+      if (
+        this.disposed ||
+        revision !== this.revision ||
+        !this.idleForEngineChange
+      )
+        throw new Error(
+          '再生状態が変わりました。停止してから変更してください。',
+        )
+    }
+    try {
+      const next = new Audio()
+      candidate = next
+      next.hidden = this.audio.hidden
+      next.preload = 'auto'
+      next.muted = this.muted || (engine === 'direct' && this.volume === 0)
+      next.defaultPlaybackRate = this.audio.defaultPlaybackRate
+      next.playbackRate = next.defaultPlaybackRate
+      const track = this.selection?.track
+      let padding: PreparedLeadIn | null = null
+      if (track) {
+        const blob = await this.readMedia(track.hash)
+        check()
+        if (engine === 'webAudio' && leadIn)
+          padding = await this.prepareSource(
+            blob,
+            track,
+            controller.signal,
+            'selection',
+            leadIn,
+          )
+        check()
+        url = URL.createObjectURL(padding?.blob ?? blob)
+        next.src = url
+        next.load()
+        next.playbackRate = next.defaultPlaybackRate
+      }
+      check()
+      stage = 'persist'
+      await persist(next.muted)
+      stage = 'install'
+      check()
+      if (next.error)
+        throw new Error('音源を再選択するか、標準に戻してください。')
+      this.installAudio(next)
+      candidate = undefined
+      ++this.revision
+      this.completion.cancel()
+      this.cancelNextSource()
+      this.stopSignalSampling()
+      clearTimeout(this.fadeLeadTimer)
+      if (this.url) URL.revokeObjectURL(this.url)
+      this.url = url
+      url = null
+      this.leadIn = padding
+      this.protectTrackStart = leadIn
+      this.settings = settings
+      this.activeEngine = engine
+      this.muted = next.muted
+      this.error = null
+      this.restart = true
+      this.retryAfterDenial = false
+      this.automaticRecoveryUsed = false
+      this.bindAudio(next, true)
+      this.fade.cancel()
+      this.diagnostic('engine-change-complete', { from, to: engine })
+    } catch (error) {
+      this.diagnostic('engine-change-failed', {
+        from,
+        to: engine,
+        stage,
+        reason: recoveryError(error),
+      })
+      if (stage === 'install') await rollback()
+      throw error
+    } finally {
+      if (candidate) {
+        candidate.removeAttribute('src')
+        candidate.load()
+      }
+      if (url) URL.revokeObjectURL(url)
+      signal.removeEventListener('abort', cancel)
+      this.switchController = null
+      this.notify()
+    }
+  }
+
+  private setPitch(audio: HTMLAudioElement, enabled: boolean) {
+    if (!('preservesPitch' in audio)) return false
+    try {
+      audio.preservesPitch = enabled
+      return audio.preservesPitch === enabled
+    } catch {
+      return false
+    }
+  }
   private bindAudio(audio: HTMLAudioElement, bind: boolean) {
     if (bind) {
       audio.preload = 'auto'
-      audio.preservesPitch = this.settings.preservePitch
+      if (!this.setPitch(audio, this.settings.preservePitch))
+        this.error = 'この端末では音程維持の設定を反映できません。'
     }
     const events: [string, EventListener][] = [
       ['timeupdate', this.notify],
@@ -221,7 +391,7 @@ export class LocalPlayback {
       ['playing', this.audible],
       ['seeked', this.audible],
       ['waiting', this.buffering],
-      ['seeking', this.buffering],
+      ['seeking', this.paused],
       ['pause', this.paused],
       ['ended', this.ended],
       ['error', this.failed],
@@ -241,6 +411,7 @@ export class LocalPlayback {
       return this.captureDiagnosticSnapshot()
     } catch (error) {
       return {
+        engine: this.activeEngine,
         revision: this.revision,
         snapshotError: error instanceof Error ? error.name : 'unknown',
       }
@@ -265,6 +436,7 @@ export class LocalPlayback {
       }
     ).audioSession
     return {
+      engine: this.activeEngine,
       revision: this.revision,
       sourceRevision: this.sourceRevision,
       audioId: this.audioId,
@@ -373,6 +545,7 @@ export class LocalPlayback {
   }
   private canMonitorOutput() {
     return (
+      !this.direct &&
       !this.disposed &&
       !this.loadingTrack &&
       !this.recovery &&
@@ -390,13 +563,68 @@ export class LocalPlayback {
         document.visibilityState === 'visible')
     )
   }
+  private canCheckClock() {
+    return (
+      this.recoveryEnabled &&
+      !this.muted &&
+      this.volume > 0 &&
+      this.canMonitorOutput()
+    )
+  }
+
+  // Check only the clocks, without waiting before play() or increasing the
+  // signal sampling/logging rate. Delayed callbacks defer to the normal monitor.
+  private checkStartupClock() {
+    const output = this.output
+    if (!this.canCheckClock() || output?.state !== 'running') return
+    const at = performance.now()
+    const contextTime = output.currentTime
+    const mediaTime = this.audio.currentTime
+    let previous = mediaTime
+    let samples = 0
+    const check = () => {
+      this.startupTimer = null
+      const elapsedMs = performance.now() - at
+      const position = this.audio.currentTime
+      if (
+        output !== this.output ||
+        !this.canCheckClock() ||
+        output.state !== 'running' ||
+        elapsedMs >= SIGNAL_INTERVAL_MS ||
+        !(position - previous > 0.05) ||
+        !(Math.abs(output.currentTime - contextTime) < 0.001)
+      )
+        return
+      previous = position
+      if (++samples < 2) {
+        this.startupTimer = setTimeout(check, STARTUP_CHECK_MS)
+        return
+      }
+      this.diagnostic('output-stall-detected', {
+        phase: 'startup',
+        elapsedMs,
+        mediaDelta: position - mediaTime,
+        contextDelta: output.currentTime - contextTime,
+        outputState: output.state,
+      })
+      void this.recover('automatic')
+    }
+    this.startupTimer = setTimeout(check, STARTUP_CHECK_MS)
+  }
+
   private stopSignalSampling() {
+    if (this.startupTimer !== null) clearTimeout(this.startupTimer)
+    this.startupTimer = null
     if (this.signalTimer) clearTimeout(this.signalTimer)
     this.signalTimer = null
     this.signalProbe?.reset()
     this.outputClock.reset()
   }
   private syncSignalSampling = () => {
+    if (!this.signalTimer) this.checkStartupClock()
+    this.scheduleSignalSample()
+  }
+  private scheduleSignalSample() {
     if (!this.canMonitorOutput()) {
       this.stopSignalSampling()
       return
@@ -405,18 +633,17 @@ export class LocalPlayback {
     this.signalTimer = setTimeout(() => {
       this.signalTimer = null
       this.sampleSignal('interval')
-      if (
-        this.recoveryEnabled &&
-        !this.muted &&
-        this.volume > 0 &&
-        this.canMonitorOutput()
-      ) {
+      if (this.canCheckClock()) {
         const stall = this.outputClock.observe({
           at: performance.now(),
           mediaTime: this.audio.currentTime,
           contextTime: this.output!.currentTime,
           outputUnavailable: this.output!.state !== 'running',
         })
+        if (this.automaticRecoveryUsed && this.outputClock.stable) {
+          this.automaticRecoveryUsed = false
+          this.diagnostic('output-recovery-rearmed')
+        }
         if (stall) {
           this.diagnostic('output-stall-detected', {
             ...stall,
@@ -426,7 +653,7 @@ export class LocalPlayback {
           return
         }
       } else this.outputClock.reset()
-      this.syncSignalSampling()
+      this.scheduleSignalSample()
     }, SIGNAL_INTERVAL_MS)
   }
   private sampleSignal(reason: 'interval' | 'user-report') {
@@ -455,14 +682,41 @@ export class LocalPlayback {
     this.sampleSignal('user-report')
     return this.diagnosticSnapshot()
   }
+  private refreshIdleOutput() {
+    const hiddenAt = this.hiddenAt
+    this.hiddenAt = null
+    if (hiddenAt === null) return
+    const elapsedMs = Date.now() - hiddenAt
+    if (
+      elapsedMs < IDLE_REFRESH_MS ||
+      !this.recoveryEnabled ||
+      this.direct ||
+      !this.output ||
+      !this.canSwitchEngine ||
+      !this.restart ||
+      !this.audio.paused ||
+      this.position !== 0 ||
+      this.fadeState
+    )
+      return
+
+    // Retain the selected Blob, order and reservations. Create the replacement
+    // AudioContext on the next user gesture, never on a visibility event.
+    this.replaceAudio(0)
+    this.diagnostic('idle-output-refreshed', { elapsedMs })
+    this.notify()
+  }
   private signalVisibility = () => {
     if (document.visibilityState === 'hidden') this.signalPageHidden()
     else {
+      this.refreshIdleOutput()
       this.syncSignalSampling()
-      this.prepareNextSource()
+      if (!this.direct) this.prepareNextSource()
     }
   }
   private signalPageHidden = () => {
+    // pagehide and visibilitychange can both fire for the same absence.
+    this.hiddenAt ??= Date.now()
     this.stopSignalSampling()
     this.pauseRecovery('page-hidden')
     this.cancelNextSource()
@@ -635,6 +889,7 @@ export class LocalPlayback {
   private audible = () => {
     clearTimeout(this.fadeLeadTimer)
     if (
+      !this.direct &&
       !this.recovery &&
       !this.audioInterrupted &&
       !this.audio.paused &&
@@ -673,10 +928,7 @@ export class LocalPlayback {
       '音源を再生できません。保存し直すか、別の音源を選択してください。'
     this.notify()
   }
-  // Create/resume during the original button gesture, before reading IndexedDB.
-  // Web Audio also supplies volume/fade on iOS, where audio.volume is ignored.
-  prepareOutput() {
-    this.diagnostic('output-prepare')
+  private configureSession() {
     // Web Audio defaults to ambient audio. Declare music playback where the
     // platform supports it, including when continuing with the screen locked.
     try {
@@ -688,6 +940,12 @@ export class LocalPlayback {
       this.diagnostic('audio-session-unavailable')
       // This optional API must not prevent playback on other browsers.
     }
+  }
+  // Create/resume during the original button gesture, before reading IndexedDB.
+  prepareOutput() {
+    this.configureSession()
+    if (this.direct) return Promise.resolve()
+    this.diagnostic('output-prepare')
     if (!this.output && typeof AudioContext !== 'undefined') {
       this.output = new AudioContext()
       this.outputId = `context-${++diagnosticSequence}`
@@ -771,6 +1029,8 @@ export class LocalPlayback {
 
   private async recover(trigger: 'automatic' | 'manual' | 'resume') {
     if (
+      this.direct ||
+      this.switchController ||
       !this.recoveryEnabled ||
       this.observedAudioSession?.state === 'interrupted' ||
       this.loadingTrack ||
@@ -900,20 +1160,24 @@ export class LocalPlayback {
     await verifyOutputClock(this.output, signal)
   }
 
-  private replaceAudio(position: number) {
+  // Recovery reuses the URL, while an engine switch brings a fresh source.
+  private installAudio(audio: HTMLAudioElement) {
     const previous = this.audio
-    const speed = previous.defaultPlaybackRate
-    const audio = new Audio()
-    audio.hidden = previous.hidden
+    previous.replaceWith?.(audio)
     this.bindAudio(previous, false)
     previous.pause()
     previous.removeAttribute('src')
     previous.load()
     this.releaseOutput('replace-audio')
-    previous.replaceWith?.(audio)
     this.media = audio
     this.audioId = `audio-${++diagnosticSequence}`
     ++this.sourceRevision
+  }
+  private replaceAudio(position: number) {
+    const speed = this.audio.defaultPlaybackRate
+    const audio = new Audio()
+    audio.hidden = this.audio.hidden
+    this.installAudio(audio)
     this.bindAudio(audio, true)
     audio.defaultPlaybackRate = speed
     audio.playbackRate = speed
@@ -942,6 +1206,10 @@ export class LocalPlayback {
     void output.close().catch(() => {})
   }
   private applyVolume() {
+    if (this.direct) {
+      this.audio.muted = this.muted
+      return
+    }
     const value = this.recovery
       ? 0
       : Math.max(0, Math.min(1, this.volume * this.fade.gain))
@@ -981,6 +1249,7 @@ export class LocalPlayback {
     entryId: string | null = null,
     autoplay = false,
   ) {
+    if (this.switchController || this.disposed) return
     this.diagnostic('select-request', { hash: track.hash, autoplay })
     this.reservation = null
     await this.load(
@@ -1012,9 +1281,10 @@ export class LocalPlayback {
     track: SavedTrack,
     owner: AbortSignal,
     purpose: 'selection' | 'next',
+    enabled = this.leadInEnabled,
   ) {
     if (
-      !this.leadInEnabled ||
+      !enabled ||
       !this.reloadOnSeek ||
       typeof AudioContext === 'undefined' ||
       owner.aborted
@@ -1041,7 +1311,11 @@ export class LocalPlayback {
         return await operation
       } finally {
         this.leadInPreparation[purpose] = null
-        if (purpose === 'next' && this.nextSource?.controller.signal !== owner)
+        if (
+          !this.direct &&
+          purpose === 'next' &&
+          this.nextSource?.controller.signal !== owner
+        )
           this.prepareNextSource()
       }
     }
@@ -1065,6 +1339,8 @@ export class LocalPlayback {
   }
   private prepareNextSource() {
     if (
+      this.direct ||
+      this.switchController ||
       !this.leadInEnabled ||
       !this.reloadOnSeek ||
       typeof AudioContext === 'undefined'
@@ -1136,14 +1412,17 @@ export class LocalPlayback {
         ? null
         : Math.round(performance.now() - readStarted)
       const preparationStarted = performance.now()
-      const leadIn = prepared
-        ? prepared.leadIn
-        : await this.prepareSource(
-            blob,
-            selection.track,
-            controller.signal,
-            'selection',
-          )
+      controller.signal.throwIfAborted()
+      const leadIn = this.direct
+        ? null
+        : prepared
+          ? prepared.leadIn
+          : await this.prepareSource(
+              blob,
+              selection.track,
+              controller.signal,
+              'selection',
+            )
       return {
         blob,
         leadIn,
@@ -1156,7 +1435,8 @@ export class LocalPlayback {
     }
     let loaded: Awaited<ReturnType<typeof prepareMedia>>
     try {
-      const output = autoplay ? this.prepareOutput() : Promise.resolve()
+      const output =
+        autoplay && !this.direct ? this.prepareOutput() : Promise.resolve()
       const [media] = await Promise.all([prepareMedia(), output])
       loaded = media
     } catch (error) {
@@ -1186,7 +1466,9 @@ export class LocalPlayback {
     this.audio.src = this.url
     ++this.sourceRevision
     this.audio.playbackRate = this.audio.defaultPlaybackRate
-    this.audio.preservesPitch = this.settings.preservePitch
+    if (!this.setPitch(this.audio, this.settings.preservePitch))
+      this.error = 'この端末では音程維持の設定を反映できません。'
+    if (this.direct) this.applyVolume()
     this.audio.load()
     this.diagnostic('load-ready', {
       revision,
@@ -1211,7 +1493,13 @@ export class LocalPlayback {
     if (autoplay) await this.begin(delay)
   }
   private async begin(delay: number) {
-    if (!this.selection || this.loadingTrack) return
+    if (
+      !this.selection ||
+      this.loadingTrack ||
+      this.switchController ||
+      this.disposed
+    )
+      return
     if (this.fade.settling) this.stop()
     const revision = ++this.revision
     this.countdown.cancel()
@@ -1223,14 +1511,14 @@ export class LocalPlayback {
       if (revision !== this.revision) return
       if (this.restart) {
         this.fade.cancel()
-        if (this.settings.fadeOutEnabled)
+        if (!this.direct && this.settings.fadeOutEnabled)
           this.fade.arm(this.settings.fadeOutAfter)
       }
       try {
         const seek = this.pendingSeek
-        const needsOutput = this.output?.state !== 'running'
+        const needsOutput = !this.direct && this.output?.state !== 'running'
+        this.startingRevision = revision
         if (seek || needsOutput) {
-          this.startingRevision = revision
           if (seek) seek.resume = true
           const output = needsOutput ? this.prepareOutput() : undefined
           this.notify()
@@ -1238,6 +1526,12 @@ export class LocalPlayback {
           if (revision !== this.revision) return
           if (seek && !(await seek.done)) return
           if (revision !== this.revision) return
+        }
+        if (this.direct) {
+          this.configureSession()
+          this.applyVolume()
+          if (this.retryAfterDenial) this.error = null
+          this.retryAfterDenial = false
         }
         this.completion.arm()
         this.diagnostic('play-request', { revision })
@@ -1256,6 +1550,14 @@ export class LocalPlayback {
           name: error instanceof Error ? error.name : 'unknown',
         })
         if (revision !== this.revision) return
+        if (this.direct && recoveryError(error) === 'NotAllowedError') {
+          this.completion.cancel()
+          this.audio.pause()
+          this.retryAfterDenial = true
+          this.error = '再生ボタンを押してください。'
+          this.notify()
+          return
+        }
         this.stop()
         this.error =
           error instanceof Error
@@ -1315,6 +1617,9 @@ export class LocalPlayback {
     else this.stop()
   }
   stop(resetSource = true) {
+    this.switchController?.abort()
+    if (this.retryAfterDenial) this.error = null
+    this.retryAfterDenial = false
     this.diagnostic('stop-request', { resetSource })
     const duration = this.duration
     this.completion.cancel()
@@ -1378,7 +1683,7 @@ export class LocalPlayback {
       } else anchor.context = context
     }
     if (!updated) return
-    this.prepareNextSource()
+    if (!this.direct) this.prepareNextSource()
     this.notify()
   }
   reconcile(tracks: readonly SavedTrack[]) {
@@ -1429,10 +1734,12 @@ export class LocalPlayback {
         /* Optional lock-screen metadata must not affect playback. */
       }
     }
-    this.prepareNextSource()
+    if (!this.direct) this.prepareNextSource()
     this.notify()
   }
   async command(command: RemoteCommand) {
+    if (this.switchController && command.type !== 'stop')
+      throw new Error('再生方式を変更中です。')
     this.diagnostic('command', { type: command.type })
     if (command.type === 'settings' || command.type === 'mode') {
       const settings = remoteSettingsSchema.parse(
@@ -1443,7 +1750,8 @@ export class LocalPlayback {
       const preservePitch =
         settings.preservePitch ?? this.settings.preservePitch
       this.settings = { ...settings, preservePitch }
-      this.audio.preservesPitch = preservePitch
+      if (!this.setPitch(this.audio, preservePitch))
+        this.error = 'この端末では音程維持の設定を反映できません。'
       if (!this.settings.fadeOutEnabled) {
         if (this.recovery) this.recovery.fadeCompleted = false
         this.fade.cancel()
@@ -1454,13 +1762,26 @@ export class LocalPlayback {
           ? command.value
           : this.speed + command.direction * SPEED_STEP,
       )
-      this.audio.defaultPlaybackRate = speed / 100
-      this.audio.playbackRate = speed / 100
+      const previous = this.audio.defaultPlaybackRate
+      try {
+        this.audio.defaultPlaybackRate = speed / 100
+        this.audio.playbackRate = speed / 100
+        if (Math.abs(this.audio.playbackRate - speed / 100) > 0.001)
+          throw new Error()
+      } catch {
+        if (this.audio.defaultPlaybackRate !== previous)
+          this.audio.defaultPlaybackRate = previous
+        if (this.audio.playbackRate !== previous)
+          this.audio.playbackRate = previous
+        throw new Error('この端末では指定した再生速度を使用できません。')
+      }
     } else if (command.type === 'volume' || command.type === 'muted') {
       if (command.type === 'volume') {
+        if (this.direct) throw new Error('端末の音量ボタンで調整してください。')
         this.volume = Math.max(0, Math.min(1, command.value))
         this.muted = false
       } else this.muted = command.value
+      if (this.muted || this.volume === 0) this.outputClock.reset()
       this.applyVolume()
     } else if (command.type === 'cancelReservation') this.reservation = null
     else {
@@ -1486,7 +1807,8 @@ export class LocalPlayback {
             )
           else
             await this.begin(
-              (this.restart || this.fade.settling) &&
+              !this.retryAfterDenial &&
+                (this.restart || this.fade.settling) &&
                 this.settings.startDelayEnabled
                 ? this.settings.startDelay
                 : 0,
@@ -1514,7 +1836,8 @@ export class LocalPlayback {
         } else if (this.reloadOnSeek && this.output) {
           const resume = this.playing
           const revision = ++this.revision
-          const output = resume ? this.prepareOutput() : Promise.resolve()
+          const output =
+            resume && !this.direct ? this.prepareOutput() : Promise.resolve()
           const [ready] = await Promise.all([
             this.resetMediaPosition(target, resume),
             output,
@@ -1550,9 +1873,10 @@ export class LocalPlayback {
       } else throw new Error('この操作は端末で再生では利用できません。')
     }
     if (
-      command.type === 'settings' ||
-      command.type === 'mode' ||
-      command.type === 'cancelReservation'
+      !this.direct &&
+      (command.type === 'settings' ||
+        command.type === 'mode' ||
+        command.type === 'cancelReservation')
     )
       this.prepareNextSource()
     this.notify()
@@ -1563,7 +1887,7 @@ export class LocalPlayback {
     if (keys && !keys.includes(track.key))
       throw new Error('絞り込んだ再生範囲の曲を予約してください。')
     this.reservation = { track, kind }
-    this.prepareNextSource()
+    if (!this.direct) this.prepareNextSource()
     this.notify()
   }
   dispose() {

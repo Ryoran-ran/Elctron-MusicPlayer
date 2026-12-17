@@ -1,4 +1,8 @@
-import type { MusicClient, MusicSnapshot } from '../../../src/remote/client'
+import type {
+  LocalEngine,
+  MusicClient,
+  MusicSnapshot,
+} from '../../../src/remote/client'
 import type {
   RemoteCommand,
   RemoteLibrary,
@@ -140,6 +144,8 @@ export class LocalClient implements MusicClient {
       player,
       loadingTrack: this.playback.loadingTrack,
       leadInEnabled: this.playback.leadInEnabled,
+      engine: this.initialized ? this.playback.engine : undefined,
+      canSwitchEngine: this.initialized && this.playback.canSwitchEngine,
       session,
       error:
         this.playback.error ??
@@ -181,33 +187,36 @@ export class LocalClient implements MusicClient {
   async reconnect() {
     if (!this.initialized) {
       const preferences = await getSetting<{
+        engine?: unknown
         settings?: unknown
         speed?: number
         volume?: number
         muted?: boolean
         leadInEnabled?: boolean
       }>('localPlayback')
+      if (this.disposed) return
+      this.playback.initializeEngine(
+        preferences?.engine,
+        preferences?.volume,
+        preferences?.muted,
+      )
       if (typeof preferences?.leadInEnabled === 'boolean')
         this.playback.setLeadInEnabled(preferences.leadInEnabled)
       const settings = remoteSettingsSchema.safeParse(preferences?.settings)
       if (settings.success)
         await this.playback.command({ type: 'settings', value: settings.data })
       const speed = preferences?.speed ?? (await getSetting<number>('speed'))
-      if (typeof speed === 'number' && Number.isFinite(speed))
-        await this.playback.command({
-          type: 'speed',
-          value: normalizeSpeed(speed),
-        })
-      if (
-        typeof preferences?.volume === 'number' &&
-        Number.isFinite(preferences.volume)
-      )
-        await this.playback.command({
-          type: 'volume',
-          value: preferences.volume,
-        })
-      if (typeof preferences?.muted === 'boolean')
-        await this.playback.command({ type: 'muted', value: preferences.muted })
+      if (typeof speed === 'number' && Number.isFinite(speed)) {
+        try {
+          await this.playback.command({
+            type: 'speed',
+            value: normalizeSpeed(speed),
+          })
+        } catch {
+          // A saved rate may be unsupported after an OS or browser change.
+          this.playback.error = 'この端末では保存した再生速度を使用できません。'
+        }
+      }
       this.initialized = true
     }
     const reload = ++this.reload
@@ -372,23 +381,42 @@ export class LocalClient implements MusicClient {
   private savePreferences(
     settings = this.playback.settings,
     leadInEnabled = this.playback.leadInEnabled,
+    engine = this.playback.engine,
+    muted = this.playback.muted,
   ) {
     return setSetting('localPlayback', {
       settings,
       speed: this.playback.speed,
       volume: this.playback.volume,
-      muted: this.playback.muted,
+      muted,
+      engine,
       leadInEnabled,
     })
   }
   async saveLocalPlaybackSettings(
     settings: RemoteSettings,
     leadInEnabled: boolean,
+    engine: LocalEngine,
+    signal: AbortSignal,
   ) {
+    signal.throwIfAborted()
+    if (!this.initialized || this.disposed)
+      throw new Error('端末の設定を読み込んでいます。')
     const next = {
       ...settings,
       preservePitch:
         settings.preservePitch ?? this.playback.settings.preservePitch,
+    }
+    if (engine !== this.playback.engine) {
+      await this.playback.switchEngine(
+        engine,
+        next,
+        leadInEnabled,
+        (muted) => this.savePreferences(next, leadInEnabled, engine, muted),
+        () => this.savePreferences(),
+        signal,
+      )
+      return
     }
     await this.savePreferences(next, leadInEnabled)
     this.playback.setLeadInEnabled(leadInEnabled)

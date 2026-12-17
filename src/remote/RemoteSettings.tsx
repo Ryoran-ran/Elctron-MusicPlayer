@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Music2,
 } from 'lucide-react'
+import type { LocalEngine } from './client'
 import { remoteSettingsSchema, type RemoteSettings } from '../../shared/remote'
 import { MAX_FADE_OUT_AFTER, MAX_PLAYBACK_DELAY } from '../../shared/playback'
 
@@ -22,6 +23,8 @@ export function RemoteSettingsDialog({
   local = false,
   settings,
   leadInEnabled,
+  engine,
+  canSwitchEngine,
   disabled,
   busy,
   onSave,
@@ -30,17 +33,39 @@ export function RemoteSettingsDialog({
   local?: boolean
   settings: RemoteSettings
   leadInEnabled?: boolean
+  engine?: LocalEngine
+  canSwitchEngine?: boolean
   disabled: boolean
   busy: boolean
   onSave: (
     settings: RemoteSettings,
-    leadInEnabled?: boolean,
+    localOptions?: {
+      leadIn: boolean
+      engine: LocalEngine
+      signal: AbortSignal
+    },
   ) => Promise<boolean>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const original = useRef({ settings, leadInEnabled })
+  const original = useRef({ settings, leadInEnabled, engine })
+  const saving = useRef<AbortController | null>(null)
+  const [method, setMethod] = useState(engine)
+  const [confirm, setConfirm] = useState<RemoteSettings | null>(null)
+  const confirmation = useRef<HTMLDialogElement>(null)
+  const direct = method === 'direct'
+  const changed = method !== original.current.engine
+  const cancelChange = () => {
+    if (busy) return
+    setMethod(original.current.engine)
+    setConfirm(null)
+  }
+  useEffect(() => {
+    const modal = confirmation.current
+    if (confirm) modal?.showModal()
+    return () => modal?.close()
+  }, [confirm])
   const [draft, setDraft] = useState(settings)
   const [leadIn, setLeadIn] = useState(leadInEnabled)
   const [initial, setInitial] = useState(String(settings.startDelay))
@@ -48,11 +73,49 @@ export function RemoteSettingsDialog({
   const [fadeAfter, setFadeAfter] = useState(String(settings.fadeOutAfter))
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
+    if (error)
+      dialog.current
+        ?.querySelector('[role="alert"]')
+        ?.scrollIntoView({ block: 'nearest' })
+  }, [error])
+  useEffect(() => {
     const element = dialog.current
     element?.showModal()
     heading.current?.focus({ preventScroll: true })
-    return () => element?.close()
+    return () => {
+      saving.current?.abort()
+      element?.close()
+    }
   }, [])
+  async function save(value: RemoteSettings) {
+    if (saving.current || busy || disabled) return
+    if (changed && (!canSwitchEngine || engine !== original.current.engine)) {
+      cancelChange()
+      setError('停止してから変更してください。')
+      return
+    }
+    const controller = new AbortController()
+    saving.current = controller
+    setConfirm(null)
+    try {
+      const options =
+        local && method && leadIn !== undefined
+          ? { engine: method, leadIn, signal: controller.signal }
+          : undefined
+      if (local && !options) return
+      const ok = await onSave(value, options)
+      if (controller.signal.aborted) return
+      if (ok) onClose()
+      else
+        setError(
+          local
+            ? '設定を端末に保存できませんでした。もう一度お試しください。音源を読み込めない場合は曲を選び直してください。'
+            : '保存できませんでした。接続と操作権を確認して、もう一度お試しください。',
+        )
+    } finally {
+      saving.current = null
+    }
+  }
   const toggle = (
     key:
       | 'startDelayEnabled'
@@ -76,18 +139,24 @@ export function RemoteSettingsDialog({
       <form
         onSubmit={async (event) => {
           event.preventDefault()
-          if (disabled || busy) return
+          if (disabled || busy || confirm) return
+          const seconds = Number(fadeAfter)
+          const validFade =
+            Number.isInteger(seconds) &&
+            seconds >= 1 &&
+            seconds <= MAX_FADE_OUT_AFTER
           const parsed = remoteSettingsSchema.safeParse({
             ...draft,
             startDelay: Number(initial),
             trackGap: Number(gap),
-            fadeOutAfter: Number(fadeAfter),
+            fadeOutAfter: direct && !validFade ? draft.fadeOutAfter : seconds,
           })
           if (!parsed.success) {
             setError('秒数は範囲内の整数で入力してください。')
             return
           }
           if (
+            !changed &&
             leadIn === original.current.leadInEnabled &&
             Object.entries(parsed.data).every(
               ([key, value]) =>
@@ -99,13 +168,8 @@ export function RemoteSettingsDialog({
             return
           }
           setError(null)
-          if (await onSave(parsed.data, leadIn)) onClose()
-          else
-            setError(
-              local
-                ? '設定を端末に保存できませんでした。もう一度お試しください。'
-                : '保存できませんでした。接続と操作権を確認して、もう一度お試しください。',
-            )
+          if (changed && canSwitchEngine) setConfirm(parsed.data)
+          else await save(parsed.data)
         }}
       >
         <header>
@@ -130,6 +194,47 @@ export function RemoteSettingsDialog({
             <p className="remote-error" role="alert">
               {error}
             </p>
+          )}
+          {local && method && (
+            <fieldset
+              className="remote-engine"
+              disabled={disabled || busy || !canSwitchEngine}
+            >
+              <legend>再生方式</legend>
+              <div>
+                <label>
+                  <input
+                    type="radio"
+                    name="engine"
+                    checked={!direct}
+                    onChange={() => setMethod('webAudio')}
+                  />
+                  <span>
+                    <strong>標準（Web Audio）</strong>
+                    <small>
+                      アプリ内の音量調整とフェードアウトが使えます。
+                    </small>
+                  </span>
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="engine"
+                    checked={direct}
+                    onChange={() => setMethod('direct')}
+                  />
+                  <span>
+                    <strong>直接再生（試験版）</strong>
+                    <small>
+                      再生時間が進んでも音が出ないときにお試しください。音量は端末のボタンで調整します。フェードアウトと曲の頭切れ防止は使えません。
+                    </small>
+                  </span>
+                </label>
+              </div>
+              {!canSwitchEngine && !busy && (
+                <p>停止してから変更してください。</p>
+              )}
+            </fieldset>
           )}
           <label className="remote-mode-field">
             再生モード
@@ -239,14 +344,14 @@ export function RemoteSettingsDialog({
               <label className="remote-setting-heading">
                 <span>
                   <AudioLines size={19} />
-                  フェードアウト
+                  フェードアウト{direct && '（標準のみ）'}
                 </span>
                 <input
                   type="checkbox"
                   role="switch"
                   aria-label="指定時間でフェードアウト"
-                  checked={draft.fadeOutEnabled}
-                  disabled={disabled || busy}
+                  checked={!direct && draft.fadeOutEnabled}
+                  disabled={disabled || busy || direct}
                   onChange={() => toggle('fadeOutEnabled')}
                 />
               </label>
@@ -260,13 +365,15 @@ export function RemoteSettingsDialog({
                   step={1}
                   required
                   value={fadeAfter}
-                  disabled={disabled || busy}
+                  disabled={disabled || busy || direct}
                   onChange={(event) => setFadeAfter(event.target.value)}
                 />
                 <span>秒再生後、約3秒でフェードアウト</span>
               </label>
               <p>
-                終了後は再生モードに従います。一時停止・開始待ちは除外。変更は次の再生から、オフはすぐ解除します。
+                {direct
+                  ? '指定時間を過ぎても曲は止まりません。'
+                  : '終了後は再生モードに従います。一時停止・開始待ちは除外。変更は次の再生から、オフはすぐ解除します。'}
               </p>
             </section>
             {draft.preservePitch !== undefined && (
@@ -292,18 +399,20 @@ export function RemoteSettingsDialog({
                 <label className="remote-setting-heading">
                   <span>
                     <ShieldCheck size={19} />
-                    曲の頭切れを防ぐ
+                    曲の頭切れを防ぐ{direct && '（標準のみ）'}
                   </span>
                   <input
                     type="checkbox"
                     role="switch"
-                    checked={leadIn}
-                    disabled={disabled || busy}
+                    checked={!direct && leadIn}
+                    disabled={disabled || busy || direct}
                     onChange={(event) => setLeadIn(event.target.checked)}
                   />
                 </label>
                 <p>
-                  オフにすると、iPhoneなどで曲の頭切れを防ぐための変換を省きます。次に曲を読み込むときに反映します。
+                  {direct
+                    ? '標準に戻すと以前の設定を使います。'
+                    : 'オフにすると、iPhoneなどで曲の頭切れを防ぐための変換を省きます。次に曲を読み込むときに反映します。'}
                 </p>
               </section>
             )}
@@ -337,6 +446,44 @@ export function RemoteSettingsDialog({
           </button>
         </footer>
       </form>
+      {confirm && (
+        <dialog
+          ref={confirmation}
+          className="remote-takeover"
+          aria-labelledby="engine-confirm-title"
+          onCancel={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            cancelChange()
+          }}
+        >
+          <h2 id="engine-confirm-title">
+            {direct ? '直接再生に切り替えますか？' : '標準に戻しますか？'}
+          </h2>
+          <p>
+            曲は先頭に戻ります。
+            {direct &&
+              '端末の音量を下げてから再生してください。指定時間を過ぎても曲は止まりません。'}
+          </p>
+          <div>
+            <button
+              type="button"
+              className="remote-icon"
+              onClick={cancelChange}
+            >
+              戻る
+            </button>
+            <button
+              type="button"
+              className="remote-primary"
+              disabled={busy}
+              onClick={() => void save(confirm)}
+            >
+              切り替える
+            </button>
+          </div>
+        </dialog>
+      )}
     </dialog>
   )
 }

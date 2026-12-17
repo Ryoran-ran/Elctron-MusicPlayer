@@ -10,6 +10,7 @@ import {
 } from '../../../shared/album-track-filter'
 import type {
   AlbumSaveStatus,
+  LocalEngine,
   MusicClient,
   MusicSnapshot,
 } from '../../../src/remote/client'
@@ -49,6 +50,7 @@ const albumTitleSort = new Intl.Collator('ja', { numeric: true })
 // View IDs are stable across mode switches and separate tracks from different PCs.
 export class PortableClient implements MusicClient {
   target: Target = 'local'
+  private settingsChange?: AbortController
   private ids = new Map<string, number>()
   private viewKeys = new Map<number, string>()
   private nextId = 1
@@ -376,6 +378,7 @@ export class PortableClient implements MusicClient {
     for (const listener of this.listeners) listener()
   }
   setTarget(target: Target) {
+    if (this.target !== target) this.settingsChange?.abort()
     this.target = target
     this.local.playback.setRecoveryEnabled(target === 'local')
     this.publish()
@@ -516,10 +519,28 @@ export class PortableClient implements MusicClient {
   async saveLocalPlaybackSettings(
     settings: RemoteSettings,
     leadInEnabled: boolean,
+    engine: LocalEngine,
+    signal: AbortSignal,
   ) {
     if (this.target !== 'local')
       throw new Error('「端末で再生」に切り替えて設定してください。')
-    await this.local.saveLocalPlaybackSettings(settings, leadInEnabled)
+    if (this.settingsChange) throw new Error('設定を保存中です。')
+    signal.throwIfAborted()
+    const change = new AbortController()
+    const abort = () => change.abort()
+    this.settingsChange = change
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      await this.local.saveLocalPlaybackSettings(
+        settings,
+        leadInEnabled,
+        engine,
+        change.signal,
+      )
+    } finally {
+      signal.removeEventListener('abort', abort)
+      this.settingsChange = undefined
+    }
   }
   async command(command: RemoteCommand, expectedControlId?: string | null) {
     if (this.target === 'remote') {
@@ -894,6 +915,7 @@ export class PortableClient implements MusicClient {
       : this.local.reconnect()
   }
   dispose() {
+    this.settingsChange?.abort()
     this.savedSync.dispose()
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.listeners.clear()
