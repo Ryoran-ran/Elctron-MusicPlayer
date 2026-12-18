@@ -23,7 +23,6 @@ import { readPortableLaunch } from '../../shared/portable'
 import { EMPTY_PREVIEW_QUERY } from '../../shared/preview'
 import { ALBUM_CSV_IMPORT } from '../../shared/album-track-csv'
 import type { PortableAlbumRecovery } from '../../shared/portable-album-transfer'
-import { downloadAlbumTrackCsv } from './storage/album-track-csv'
 import {
   deleteTracks,
   forgetPair,
@@ -344,44 +343,32 @@ function App() {
   }
   function albumActions(albumId: number): RemoteAlbumMenu | undefined {
     const restore = recoveryAction(albumId)
-    const selected = client.deviceAlbum(albumId, true)
-    if (!selected) return restore && { primary: [restore], other: [] }
+    const selected = client.deviceAlbum(albumId)
+    const status = client.albumSaveStatus(albumId)
     const disabled = busy || !!download
     const exportZip: RemoteLibraryAction = {
-      label: 'PC取り込み用ZIPを書き出す',
+      label:
+        status?.saved && status.saved !== status.total
+          ? `保存済みの${status.saved}曲をZIPに書き出す`
+          : 'PC取り込み用ZIPを書き出す',
       icon: <Download size={18} />,
-      disabled: disabled || !selected.album.tracks.length,
+      disabled: disabled || !status?.saved,
       action: () =>
         void action(async () => {
-          const tracks = selected.album.tracks.map((track) =>
-            client.deviceTrack(track.id, selected.key),
-          )
-          if (!tracks.every((track) => track !== undefined))
-            throw new Error('端末で取り込んだ曲が見つかりません。')
+          const saved = client.albumForExport(albumId)
+          if (!saved || saved.records.length !== status?.saved)
+            throw new Error('保存状態が変わりました。もう一度お試しください。')
           const { exportPortableAlbum } = await import('./album-transfer')
-          await exportPortableAlbum(selected.key, selected.album, tracks)
+          await exportPortableAlbum(saved.key, saved.album, saved.records)
           await local.reconnect()
-          notify('PC取り込み用ZIPを書き出しました。')
+          notify(
+            `保存済みの${saved.records.length}曲をPC取り込み用ZIPに書き出しました。`,
+          )
         }),
     }
-    const exportCsv: RemoteLibraryAction = {
-      label: 'CSVを書き出す',
-      icon: <Download size={18} />,
-      disabled: disabled || !selected.album.tracks.length,
-      action: () => {
-        const tracks = selected.album.tracks.map((track) =>
-          client.deviceTrack(track.id, selected.key),
-        )
-        if (!tracks.every((track) => track !== undefined)) {
-          reportError('端末で取り込んだ曲が見つかりません。')
-          return
-        }
-        downloadAlbumTrackCsv(selected.album.title, tracks)
-      },
-    }
-    if (local.albumManagedByPC(selected.key))
+    if (!selected)
       return {
-        primary: [...(restore ? [restore] : []), exportZip, exportCsv],
+        primary: [...(restore ? [restore] : []), exportZip],
         other: [],
       }
     const open =
@@ -458,7 +445,6 @@ function App() {
             },
           ]
         : []),
-      exportCsv,
       {
         label: ALBUM_CSV_IMPORT,
         icon: <Upload size={18} />,

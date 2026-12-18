@@ -1,7 +1,5 @@
 import {
-  albumCsvFilename,
   planAlbumTrackCsv,
-  writeAlbumTrackCsv,
   type AlbumCsvChange,
   type AlbumCsvTrack,
 } from '../../../shared/album-track-csv'
@@ -28,20 +26,6 @@ function csvTrack(track: SavedTrack): AlbumCsvTrack {
       tags: source?.tags ?? [],
     },
   }
-}
-
-export function downloadAlbumTrackCsv(title: string, tracks: SavedTrack[]) {
-  const blob = new Blob([writeAlbumTrackCsv(tracks.map(csvTrack))], {
-    type: 'text/csv;charset=utf-8',
-  })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = albumCsvFilename(title)
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
 export async function previewDeviceAlbumTrackCsv(

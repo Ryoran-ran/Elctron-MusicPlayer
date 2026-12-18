@@ -424,29 +424,33 @@ export class PortableClient implements MusicClient {
   albumSaveStatus(id: number) {
     return this.albumSaveStatuses.get(id)
   }
-  deviceAlbum(id: number, includeManaged = false) {
+  deviceAlbum(id: number) {
     const key = this.viewKeys.get(id)?.slice('album:'.length)
     if (key !== 'files' && !key?.startsWith('device:')) return
-    if (!includeManaged && this.local.albumManagedByPC(key)) return
+    if (this.local.albumManagedByPC(key)) return
     const album = this.library.albums.find((item) => item.id === id)
     if (!album) return
-    if (this.local.albumEdit(key)?.pcAlbumId) {
-      const tracks = album.tracks.filter((track) =>
-        this.deviceTrack(track.id, key),
-      )
-      return tracks.length
-        ? { key, album: { ...album, tracks }, deleted: [] }
-        : undefined
-    }
     return { key, album, deleted: this.deletedTracks.get(id) ?? [] }
   }
-  deviceTrack(id: number, originalAlbum?: string) {
-    if (originalAlbum)
-      return this.savedTracks(id).find(
-        (track) =>
-          track.transferredFrom === originalAlbum ||
-          (!track.metadata && savedAlbumKey(track) === originalAlbum),
-      )
+  albumForExport(id: number) {
+    const album = this.library.albums.find((item) => item.id === id)
+    if (!album) return
+    // Use one saved copy per visible track, in album order. A transferred
+    // track and a later download may both point to the same PC track.
+    const saved = album.tracks.flatMap((track) => {
+      const localId = this.localIds.get(track.id)
+      const record =
+        localId === undefined ? undefined : this.local.savedTrack(localId)
+      return record && !record.deletedAt ? [{ track, record }] : []
+    })
+    if (!saved.length) return
+    return {
+      key: savedAlbumKey(saved[0].record),
+      album: { ...album, tracks: saved.map(({ track }) => track) },
+      records: saved.map(({ record }) => record),
+    }
+  }
+  deviceTrack(id: number) {
     // Visible rows already have a direct lookup. Deleted tracks are excluded
     // from that lookup but still need to be found in the editor.
     const localId = this.localIds.get(id)
