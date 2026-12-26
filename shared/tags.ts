@@ -74,11 +74,15 @@ export function danceStyle(tag: string): DanceStyle | undefined {
   return danceStylesByTag.get(tagKey(tag))
 }
 
-const numberedDanceCodes = new Map<string, DanceStyle>([
+const danceCodes = new Map<string, DanceStyle>([
   ['w', 'ワルツ'],
+  ['sw', 'ワルツ'],
   ['t', 'タンゴ'],
+  ['tg', 'タンゴ'],
   ['f', 'スローフォックス'],
+  ['sf', 'スローフォックス'],
   ['q', 'クイックステップ'],
+  ['qs', 'クイックステップ'],
   ['vw', 'ヴェニーズワルツ'],
   ['c', 'チャチャチャ'],
   ['s', 'サンバ'],
@@ -108,10 +112,23 @@ const danceStylePhrases = [...danceStylesByTag]
 export function suggestDanceStyleFromTitle(
   title: string,
 ): DanceStyle | undefined {
+  return suggestDanceMetadataFromTitle(title).style
+}
+
+export function suggestDanceMetadataFromTitle(title: string): {
+  style?: DanceStyle
+  mpm?: number
+} {
   const tokens = titleWords(title)
   const numbered = /^\d+$/u.test(tokens[0] ?? '')
   const words = numbered ? tokens.slice(1) : tokens
-  const code = numbered ? numberedDanceCodes.get(words[0]) : undefined
+  const code = numbered ? danceCodes.get(words[0]) : undefined
+  // Ballroom titles can end in a style code and MPM, e.g. "SW 29" or "TG32".
+  const tempo =
+    /(?:^|[^\p{L}\p{M}\p{N}])([a-z]{1,2})\s*([1-9]\d)(?:\s*mpm)?[)\]]?$/u.exec(
+      tagKey(title),
+    )
+  const tempoStyle = tempo ? danceCodes.get(tempo[1]) : undefined
   const prefix = danceStylePhrases.find((phrase) =>
     phrase.words.every((word, index) => word === words[index]),
   )?.style
@@ -122,9 +139,11 @@ export function suggestDanceStyleFromTitle(
     ),
   )?.style
   const matches = new Set(
-    [code, prefix, suffix].filter((style) => style !== undefined),
+    [code, prefix, suffix, tempoStyle].filter((style) => style !== undefined),
   )
-  if (matches.size === 1) return matches.values().next().value
+  if (matches.size !== 1) return {}
+  if (tempoStyle && tempo) return { style: tempoStyle, mpm: Number(tempo[2]) }
+  return { style: matches.values().next().value }
 }
 
 export function albumDanceStyles(

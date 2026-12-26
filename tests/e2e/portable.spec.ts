@@ -9823,6 +9823,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
         '17_ChaChaCha-BonitoYSabroso',
         '22_PasoDoble-EspañaCani',
         '23_Salsa-IWillSurvive',
+        'Walking Alone - SW 29',
       ].map((name, index) => {
         const buffer = silence()
         buffer[100] = index
@@ -9831,7 +9832,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     )
     await closeMenu(page)
     await page
-      .getByRole('button', { name: '端末から取り込み 8曲', exact: true })
+      .getByRole('button', { name: '端末から取り込み 9曲', exact: true })
       .click()
     const edit = async (title: string) => {
       await (
@@ -9931,7 +9932,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await dialog.getByRole('button', { name: '検索をクリア' }).click()
     await expect(search).toBeFocused()
     await expect(search).toHaveValue('')
-    await expect(dialog.getByRole('checkbox')).toHaveCount(8)
+    await expect(dialog.getByRole('checkbox')).toHaveCount(9)
     await dialog
       .getByRole('checkbox', { name: 'Firstを選択', exact: true })
       .check()
@@ -9979,7 +9980,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await third.getByRole('button', { name: 'キャンセル', exact: true }).click()
 
     await openBatch()
-    await openTool('曲名から種目を推測')
+    await openTool('曲名から種目・MPMを推測')
     const candidate = (title: string) =>
       dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
     await expect(candidate('First')).toHaveCount(0)
@@ -9992,6 +9993,12 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     )
     await expect(candidate('22_PasoDoble-EspañaCani')).toHaveValue('パソドブレ')
     await expect(candidate('23_Salsa-IWillSurvive')).toHaveValue('マンボ')
+    const waltz = candidate('Walking Alone - SW 29')
+    await expect(waltz).toHaveValue('ワルツ')
+    await waltz.selectOption('タンゴ')
+    await expect(dialog.getByText('29 MPM（87 BPM）')).toHaveCount(0)
+    await waltz.selectOption('ワルツ')
+    await expect(dialog.getByText('29 MPM（87 BPM）')).toBeVisible()
     const previewAudio = dialog.locator('audio')
     await dialog.getByRole('button', { name: '05_Jaaaaを試聴' }).click()
     await expect
@@ -10007,10 +10014,17 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await expect(page.locator('body > audio')).toHaveJSProperty('paused', true)
     await candidate('17_ChaChaCha-BonitoYSabroso').selectOption('タンゴ')
     await dialog
-      .getByRole('button', { name: '種目を保存', exact: true })
+      .getByRole('button', { name: '候補を保存', exact: true })
       .click()
     await expect(dialog).toHaveCount(0)
     await expect(page.locator('audio')).toHaveCount(1)
+    const waltzDetails = await edit('Walking Alone - SW 29')
+    await expect(
+      waltzDetails.getByRole('spinbutton', { name: 'BPM' }),
+    ).toHaveValue('87')
+    await waltzDetails
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
     for (const [title, style, assigned] of [
       ['04_J', 'ジャイブ', 'true'],
       ['05_Jaaaa', 'ジャイブ', 'false'],

@@ -52,6 +52,7 @@ import { DATABASE_VERSION, openDatabase } from '../electron/main/database'
 import { nextTrackAfterEnd, PLAYBACK_MODES } from '../shared/playback'
 import {
   albumMatchesTags,
+  suggestDanceMetadataFromTitle,
   suggestDanceStyleFromTitle,
   trackMatchesTags,
   trackTagHeading,
@@ -1554,6 +1555,7 @@ test('title suggestions recognize separate dance codes and specific names', () =
     ['01_J', 'ジャイブ'],
     ['01_J - 曲名', 'ジャイブ'],
     ['０２＿Ｗ', 'ワルツ'],
+    ['０２＿ＳＷ', 'ワルツ'],
     ['03_VW - 曲名', 'ヴェニーズワルツ'],
     ['04_Waltz-Nocturne', 'ワルツ'],
     ['05_曲名（Viennese Waltz）', 'ヴェニーズワルツ'],
@@ -1584,9 +1586,47 @@ test('title suggestions recognize separate dance codes and specific names', () =
     '23_Salsaland',
     '01_T - Waltz',
     'Waltz - 曲名 - Rumba',
+    'Tango - 曲名 - SW 29',
+    '曲名 - SW 29 BPM',
+    '曲名 - SW 2026',
+    '曲名 - SW 29 Remix',
+    '曲名 - NSW 29',
+    '曲名 - ATG32',
+    '曲名 - SF29 BPM',
+    '曲名 - QS500',
+    '曲名 - VW58 Remix',
+    'Waltz - 曲名 - TG32',
   ]) {
     assert.equal(suggestDanceStyleFromTitle(title), undefined, title)
   }
+})
+
+test('title suggestions pair a trailing ballroom code with its MPM', () => {
+  for (const [title, style, mpm] of [
+    ['Futari No Kimochi - SW 29', 'ワルツ', 29],
+    ['Wu Ji - SW 28', 'ワルツ', 28],
+    ['Mystic Waltz - SW 29', 'ワルツ', 29],
+    ['Waltz Of Chihiro - SW 29', 'ワルツ', 29],
+    ['曲名（ｓｗ　２９）', 'ワルツ', 29],
+    ['曲名 - VW 59 MPM', 'ヴェニーズワルツ', 59],
+    ['曲名 - T 32', 'タンゴ', 32],
+    ['Bad Romance - TG32', 'タンゴ', 32],
+    ['Sunrise Sunset - VW58', 'ヴェニーズワルツ', 58],
+    ['Snowman - VW59', 'ヴェニーズワルツ', 59],
+    ['I Like Chopin - SF29', 'スローフォックス', 29],
+    ['The Final Countdown (Swing Metal Cover) - QS50', 'クイックステップ', 50],
+    ['Roar - QS51', 'クイックステップ', 51],
+    ['曲名（ｓｗ２９）', 'ワルツ', 29],
+    ['曲名 - sf 29 MPM', 'スローフォックス', 29],
+  ] as const) {
+    assert.deepEqual(suggestDanceMetadataFromTitle(title), {
+      style,
+      mpm,
+    })
+  }
+  assert.deepEqual(suggestDanceMetadataFromTitle('Waltz - 29'), {
+    style: 'ワルツ',
+  })
 })
 
 test('CD catalog matching uses the recording title, order and duration and only converts a confirmed tempo unit', () => {

@@ -5306,7 +5306,14 @@ test('album batch editor registers a dance style for a selected range and review
   for (let number = 3; number <= 14; number++) {
     const copy = Buffer.from(audio)
     copy[100] = number
-    const suggestions = ['04_Jaaaa', '05_J', '06_VienneseWaltz-Libiamo', '07_R']
+    const suggestions = [
+      '04_Jaaaa',
+      '05_J',
+      '06_VienneseWaltz-Libiamo',
+      '07_R',
+      '08 Roar - QS51',
+      '09 Mystic Waltz - SW 29',
+    ]
     const name =
       suggestions[number - 4] ?? `${String(number).padStart(2, '0')} Practice`
     await writeFile(path.join(album, `${name}.wav`), copy)
@@ -5369,7 +5376,7 @@ test('album batch editor registers a dance style for a selected range and review
     await expect(dialog.getByRole('menu')).toHaveCount(0)
     await tools.press('ArrowDown')
     await expect(
-      dialog.getByRole('menuitem', { name: '曲名から種目を推測' }),
+      dialog.getByRole('menuitem', { name: '曲名から種目・MPMを推測' }),
     ).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(dialog.getByRole('menu')).toHaveCount(0)
@@ -5431,7 +5438,7 @@ test('album batch editor registers a dance style for a selected range and review
     await expect(toast).toHaveCount(0, { timeout: 5500 })
 
     await openBatch()
-    await openTool('曲名から種目を推測')
+    await openTool('曲名から種目・MPMを推測')
     const candidate = (title: string) =>
       dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
     await expect(candidate(first.title)).toHaveCount(0)
@@ -5451,7 +5458,7 @@ test('album batch editor registers a dance style for a selected range and review
       'ヴェニーズワルツ',
     )
     await expect(candidate('07_R')).toHaveValue('ルンバ')
-    await expect(dialog.getByRole('status')).toHaveText('3曲を登録予定')
+    await expect(dialog.getByRole('status')).toHaveText('5曲を登録予定')
     expect(
       (await loadTracks()).slice(3).every(({ tags }) => !tags.length),
     ).toBe(true)
@@ -5467,11 +5474,33 @@ test('album batch editor registers a dance style for a selected range and review
     await expect(previewAudio).not.toHaveAttribute('src')
     await candidate('06_VienneseWaltz-Libiamo').selectOption('タンゴ')
     await candidate('07_R').selectOption('')
+    await expect(candidate('08 Roar - QS51')).toHaveValue('クイックステップ')
+    await expect(dialog.getByText('51 MPM（204 BPM）')).toBeVisible()
+    const tempo = dialog.getByRole('checkbox', {
+      name: '09 Mystic Waltz - SW 29の29 MPMを保存',
+    })
+    await tempo.uncheck()
     await dialog
-      .getByRole('button', { name: '種目を保存', exact: true })
+      .getByRole('button', { name: '候補を保存', exact: true })
       .click()
     await expect(dialog).toHaveCount(0)
-    await expect(toast).toHaveText('2曲のダンス種目を登録しました。')
+    await expect(toast).toHaveText('4曲の登録内容を保存しました。')
+    const suggestedTracks = await loadTracks()
+    expect(suggestedTracks[7]).toMatchObject({
+      tags: ['クイックステップ'],
+      bpm: 204,
+    })
+    expect(suggestedTracks[8].tags).toEqual(['ワルツ'])
+    expect(suggestedTracks[8].bpm == null).toBe(true)
+    await openBatch()
+    await openTool('曲名から種目・MPMを推測')
+    await expect(candidate('08 Roar - QS51')).toHaveCount(0)
+    await expect(tempo).toBeChecked()
+    await candidate('07_R').selectOption('')
+    await expect(dialog.getByRole('status')).toHaveText('1曲を登録予定')
+    await dialog.getByRole('button', { name: '候補を保存' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect((await loadTracks())[8]).toMatchObject({ tags: ['ワルツ'], bpm: 87 })
     expect((await loadTracks()).slice(3, 7).map(({ tags }) => tags)).toEqual([
       [],
       ['ジャイブ'],

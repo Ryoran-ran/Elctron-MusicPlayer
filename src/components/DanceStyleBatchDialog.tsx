@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Disc3,
   LoaderCircle,
@@ -11,12 +11,13 @@ import {
 import {
   danceStyle,
   danceStyleGroups,
-  suggestDanceStyleFromTitle,
+  suggestDanceMetadataFromTitle,
   tagKey,
   trackDanceStyles,
   type DanceStyle,
   type TrackDanceStyleChange,
 } from '../../shared/tags'
+import { trackBeatsPerMeasure } from '../../shared/tempo'
 import { errorMessage } from '../utils/errors'
 import {
   AlbumCatalogDialog,
@@ -33,10 +34,63 @@ import { useTrackPreview } from './useTrackPreview'
 import '../styles/dance-style-batch.css'
 
 export const danceStyleBatchLabel = 'まとめて編集'
+const suggestionLabel = '曲名から種目・MPMを推測'
 
 type DanceSuggestion = Pick<CatalogTargetTrack, 'id' | 'title'> & {
+  before: DanceStyle[]
   suggested: DanceStyle | undefined
   style: DanceStyle | undefined
+  tempo?: { mpm: number; bpm: number }
+  includeTempo: boolean
+}
+
+function titleSuggestions(tracks: readonly CatalogTargetTrack[]) {
+  const rows: DanceSuggestion[] = []
+  for (const { id, title, tags, bpm } of tracks) {
+    const before = trackDanceStyles(tags)
+    const { style, mpm } = suggestDanceMetadataFromTitle(title)
+    const beats = style && trackBeatsPerMeasure[style]
+    const tempo =
+      bpm == null && mpm && beats ? { mpm, bpm: mpm * beats } : undefined
+    // A tagged track can only receive a missing tempo for its existing style.
+    if (before.length && (!tempo || before.length !== 1 || before[0] !== style))
+      continue
+    rows.push({
+      id,
+      title,
+      before,
+      suggested: style,
+      style,
+      tempo,
+      includeTempo: !!tempo,
+    })
+  }
+  return rows
+}
+
+function suggestionChanges(rows: DanceSuggestion[]) {
+  const changes: TrackDanceStyleChange[] = []
+  for (const {
+    id,
+    title,
+    before,
+    style,
+    suggested,
+    tempo,
+    includeTempo,
+  } of rows) {
+    if (!style) continue
+    const bpm = includeTempo && style === suggested ? tempo?.bpm : undefined
+    if (before.length && bpm === undefined) continue
+    changes.push({
+      id,
+      expectedTitle: title,
+      before,
+      style: before.length ? undefined : style,
+      bpm,
+    })
+  }
+  return changes
 }
 
 export function DanceStyleBatchDialog({
@@ -86,7 +140,7 @@ export function DanceStyleBatchDialog({
   const visibleIds = visibleTracks.map(({ id }) => id)
   const selected = new Set(selection.ids)
   const targets = tracks.filter(({ id }) => selected.has(id))
-  const untagged = tracks.filter(({ tags }) => !trackDanceStyles(tags).length)
+  const candidates = useMemo(() => titleSuggestions(tracks), [tracks])
   const changed =
     style === null
       ? []
@@ -99,12 +153,11 @@ export function DanceStyleBatchDialog({
   const overwrites = changed.filter(({ before }) => before.length > 0)
   const changes: TrackDanceStyleChange[] =
     step === 'suggestions'
-      ? suggestions.flatMap(({ id, title, style }) =>
-          style ? [{ id, expectedTitle: title, before: [], style }] : [],
-        )
+      ? suggestionChanges(suggestions)
       : style
         ? changed.map(({ track, before }) => ({ id: track.id, before, style }))
         : []
+  const savesTempo = changes.some((change) => change.bpm !== undefined)
 
   function updateQuery(value: string) {
     setQuery(value)
@@ -113,13 +166,18 @@ export function DanceStyleBatchDialog({
 
   function openSuggestions() {
     trackScroll.current = trackList.current?.scrollTop ?? 0
-    setSuggestions(
-      untagged.map(({ id, title }) => {
-        const suggested = suggestDanceStyleFromTitle(title)
-        return { id, title, suggested, style: suggested }
-      }),
-    )
+    setSuggestions(candidates)
     setStep('suggestions')
+  }
+
+  function updateSuggestion(
+    id: number,
+    patch: Partial<Pick<DanceSuggestion, 'style' | 'includeTempo'>>,
+  ) {
+    setSuggestions((previous) =>
+      previous.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    )
+    setError(null)
   }
 
   function backToTracks() {
@@ -138,7 +196,9 @@ export function DanceStyleBatchDialog({
         changes,
         step === 'style'
           ? `${changes.length}曲に「${style}」を登録しました。`
-          : `${changes.length}曲のダンス種目を登録しました。`,
+          : savesTempo
+            ? `${changes.length}曲の登録内容を保存しました。`
+            : `${changes.length}曲のダンス種目を登録しました。`,
       )
       onClose()
     } catch (failure) {
@@ -192,7 +252,7 @@ export function DanceStyleBatchDialog({
           </div>
           {step === 'suggestions' ? (
             <h3 tabIndex={-1} ref={focusStep} key="suggestions">
-              曲名から種目を推測
+              {suggestionLabel}
             </h3>
           ) : step === 'style' ? (
             <h3 tabIndex={-1} ref={focusStep} key="style">
@@ -261,10 +321,10 @@ export function DanceStyleBatchDialog({
                   disabled={!tracks.length}
                   items={[
                     {
-                      label: '曲名から種目を推測',
-                      ariaLabel: '曲名から種目を推測',
+                      label: suggestionLabel,
+                      ariaLabel: suggestionLabel,
                       icon: <TextSearch size={17} aria-hidden="true" />,
-                      disabled: !untagged.length,
+                      disabled: !candidates.length,
                       onSelect: openSuggestions,
                     },
                     {
@@ -288,7 +348,9 @@ export function DanceStyleBatchDialog({
             key="suggestions"
           >
             <p className="dance-style-suggestions-help">
-              種目が未登録の曲を一覧にしました。候補を確認し、必要に応じて選び直してください。
+              種目の候補を確認し、必要に応じて選び直してください。
+              {suggestions.some((row) => row.tempo) &&
+                'テンポを保存しない曲はチェックを外してください。'}
             </p>
             {previewOutput.active && (
               <p className="dance-style-suggestions-help">
@@ -308,9 +370,18 @@ export function DanceStyleBatchDialog({
             />
             <ul
               className="dance-style-suggestions"
-              aria-label="種目が未登録の曲"
+              aria-label="種目とMPMの候補"
             >
-              {suggestions.map(({ id, title, suggested, style }) => {
+              {suggestions.map((row) => {
+                const {
+                  id,
+                  title,
+                  suggested,
+                  style,
+                  before,
+                  tempo,
+                  includeTempo,
+                } = row
                 const phase =
                   audition.preview?.id === id ? audition.preview.phase : null
                 const active = phase === 'playing' || phase === 'loading'
@@ -344,37 +415,53 @@ export function DanceStyleBatchDialog({
                         />
                       )}
                     </button>
-                    <label>
+                    <label className="dance-style-choice">
                       <span>{title}</span>
-                      <select
-                        aria-label={`${title}の種目`}
-                        data-unassigned={style ? undefined : ''}
-                        value={style ?? ''}
-                        disabled={saving}
-                        onChange={(event) => {
-                          const style = danceStyle(event.currentTarget.value)
-                          setSuggestions((previous) =>
-                            previous.map((item) =>
-                              item.id === id ? { ...item, style } : item,
-                            ),
-                          )
-                          setError(null)
-                        }}
-                      >
-                        <option value="">
-                          {suggested ? '登録しない' : '候補なし'}
-                        </option>
-                        {danceStyleGroups.map(({ label, styles }) => (
-                          <optgroup key={label} label={label}>
-                            {styles.map((name) => (
-                              <option key={name} value={name}>
-                                {name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        ))}
-                      </select>
+                      {before.length ? (
+                        <span>{before[0]}（登録済み）</span>
+                      ) : (
+                        <select
+                          aria-label={`${title}の種目`}
+                          data-unassigned={style ? undefined : ''}
+                          value={style ?? ''}
+                          disabled={saving}
+                          onChange={(event) => {
+                            updateSuggestion(id, {
+                              style: danceStyle(event.currentTarget.value),
+                            })
+                          }}
+                        >
+                          <option value="">
+                            {suggested ? '登録しない' : '候補なし'}
+                          </option>
+                          {danceStyleGroups.map(({ label, styles }) => (
+                            <optgroup key={label} label={label}>
+                              {styles.map((name) => (
+                                <option key={name} value={name}>
+                                  {name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                      )}
                     </label>
+                    {tempo && style === suggested && (
+                      <label className="dance-style-tempo">
+                        <input
+                          type="checkbox"
+                          aria-label={`${title}の${tempo.mpm} MPMを保存`}
+                          checked={includeTempo}
+                          disabled={saving}
+                          onChange={(event) =>
+                            updateSuggestion(id, {
+                              includeTempo: event.currentTarget.checked,
+                            })
+                          }
+                        />
+                        {tempo.mpm} MPM（{tempo.bpm} BPM）
+                      </label>
+                    )}
                   </li>
                 )
               })}
@@ -482,7 +569,9 @@ export function DanceStyleBatchDialog({
               ? '種目を選ぶ'
               : step === 'style' && overwrites.length
                 ? '種目を上書きして保存'
-                : '種目を保存'
+                : savesTempo
+                  ? '候補を保存'
+                  : '種目を保存'
           }
           cancelLabel={step === 'tracks' ? undefined : '曲に戻る'}
           onCancel={step === 'tracks' ? onClose : backToTracks}
