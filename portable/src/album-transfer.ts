@@ -47,7 +47,7 @@ export async function buildPortableAlbum(
     })
   }
   const cover =
-    recovery || edit?.pcAlbumId
+    recovery || records[0].metadata
       ? records.find((record) => record.cover)?.cover
       : edit?.cover
   const coverName = cover && coverNames.get(cover.type)

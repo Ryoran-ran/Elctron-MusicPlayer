@@ -522,8 +522,9 @@ export function RemoteApp({
   )
   const album = library?.albums.find((item) => item.id === albumId)
   const activeAlbumMenu = album ? albumActions?.(album.id) : undefined
-  const managedAlbumCopy =
-    album && client?.albumSaveStatus?.(album.id)?.managedByPC
+  const albumStatus = album && client?.albumSaveStatus?.(album.id)
+  const canManageSavedCopy =
+    albumStatus?.source !== 'device' || albumStatus.managedByPC
   const playlist = library?.playlists.find((item) => item.id === playlistId)
   const group = library?.groups.find((item) => item.id === selectedGroupId)
   const groupAlbums =
@@ -1706,7 +1707,7 @@ export function RemoteApp({
                         menu={activeAlbumMenu}
                         download={
                           onDownloadAlbum &&
-                          !activeAlbumMenu &&
+                          canManageSavedCopy &&
                           !albumFullySaved(album)
                             ? {
                                 disabled:
@@ -1724,7 +1725,7 @@ export function RemoteApp({
                         }
                         remove={
                           onRemoveSavedAlbum &&
-                          (!activeAlbumMenu || managedAlbumCopy) &&
+                          canManageSavedCopy &&
                           album.tracks.some((track) =>
                             savedTrackIds?.has(track.id),
                           )

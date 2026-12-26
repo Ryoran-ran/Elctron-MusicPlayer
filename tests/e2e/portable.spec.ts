@@ -26,6 +26,7 @@ import {
   Uint8ArrayReader,
   ZipWriter,
 } from '@zip.js/zip.js/lib/zip-core-native.js'
+import { withPortableAlbum } from '../../electron/main/services/portable-album-transfer'
 import { portableLaunchUrl, readPortableLaunch } from '../../shared/portable'
 import { X509Certificate, createHash } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
@@ -367,6 +368,29 @@ async function downloadAlbum(page: Page, title: string) {
   )
     .getByRole('button', { name: `${title}を端末へまとめて保存`, exact: true })
     .click()
+}
+async function exportSavedZip(
+  app: ElectronApplication,
+  menu: Locator,
+  file: string,
+) {
+  await expect(menu.getByRole('button', { name: 'CSVを書き出す' })).toHaveCount(
+    0,
+  )
+  await app.evaluate(({ session }, file) => {
+    session
+      .fromPartition('persist:portable-proof')
+      .once('will-download', (_event, item) => item.setSavePath(file))
+  }, file)
+  await menu.getByRole('button', { name: /ZIP.*書き出す/ }).click()
+  await expect
+    .poll(async () => (await readFile(file).catch(() => null))?.length ?? 0)
+    .toBeGreaterThan(0)
+  return withPortableAlbum(
+    file,
+    new AbortController().signal,
+    (manifest) => manifest,
+  )
 }
 function trackTitle(page: Page, title: string) {
   return page.locator('.remote-track-title').filter({
@@ -2409,7 +2433,6 @@ test('Portable groups album exports and transfers a device album to the PC witho
       '戻る',
       'PC取り込み用ZIPを書き出す',
       '画像を登録',
-      'CSVを書き出す',
       'CSVから一括更新',
       'アルバムを削除',
     ])
@@ -2421,27 +2444,12 @@ test('Portable groups album exports and transfers a device album to the PC witho
     await albumMenu(page, '端末から取り込み')
     await expect(more).toBeVisible()
 
-    const exported = path.join(root, 'album.csv')
-    await app.evaluate(({ session }, file) => {
-      session
-        .fromPartition('persist:portable-proof')
-        .once('will-download', (_event, item) => item.setSavePath(file))
-    }, exported)
-    await (
-      await otherAlbumMenu(page, '端末から取り込み')
-    )
-      .getByRole('button', { name: 'CSVを書き出す' })
-      .click()
-    await expect
-      .poll(async () =>
-        (await readFile(exported, 'utf8').catch(() => '')).includes('"Second"'),
-      )
-      .toBe(true)
-    const csv = await readFile(exported, 'utf8')
-    const changed = csv.replace(
-      '"First","","0","","","",""',
-      '"練習曲","","0","132","ジルバ","デモ",""',
-    )
+    // Existing CSV files from before export was removed can still be read.
+    const key = createHash('sha256').update(silence()).digest('hex')
+    const changed = [
+      '曲ID,曲名,アーティスト,曲順,BPM,ダンス種目,その他のタグ,メモ',
+      `曲-file:${key},練習曲,,0,132,ジルバ,デモ,`,
+    ].join('\r\n')
     await (
       await otherAlbumMenu(page, '端末から取り込み')
     )
@@ -3142,6 +3150,40 @@ async function verifyAlbumHandoff(previouslyTransferred: boolean) {
       await expect(page.getByText('PCで管理', { exact: true })).toBeVisible()
     }
     await assertReadOnly()
+    const added = path.join(root, 'Added.wav')
+    const addedAudio = silence()
+    addedAudio[44] = 42
+    await writeFile(added, addedAudio)
+    const chooseFile = (file: string) =>
+      app.evaluate(({ dialog }, file) => {
+        dialog.showOpenDialog = async () => ({
+          canceled: false,
+          filePaths: [file],
+        })
+      }, file)
+    await chooseFile(added)
+    await pc.evaluate(
+      (id) => window.libraryApi.addTracks(id),
+      library.albums[0].id,
+    )
+    const detail = page.locator(
+      '.remote-album-heading .remote-album-save-status',
+    )
+    await expect(detail).toHaveText('2曲中1曲保存済み')
+    await page.evaluate(() => {
+      window.confirm = () => true
+    })
+    await downloadAlbum(page, album)
+    await expect(detail).toHaveText('2曲中2曲保存済み')
+    await expect
+      .poll(() => counts(page))
+      .toEqual({ tracks: savedRecords + 1, media: 2 })
+    await expect(
+      (await albumMenu(page, album)).getByRole('button', {
+        name: /まとめて保存/,
+      }),
+    ).toHaveCount(0)
+    await page.keyboard.press('Escape')
     await app.evaluate(({ session }) => {
       session
         .fromPartition('persist:portable-proof')
@@ -3151,7 +3193,7 @@ async function verifyAlbumHandoff(previouslyTransferred: boolean) {
     await assertReadOnly()
     const storageScreen = await storage(page)
     await storageScreen
-      .getByRole('button', { name: new RegExp(`^${album} 1曲`) })
+      .getByRole('button', { name: new RegExp(`^${album} 2曲`) })
       .click()
     await expect(
       storageScreen.getByRole('button', {
@@ -3164,19 +3206,24 @@ async function verifyAlbumHandoff(previouslyTransferred: boolean) {
       .click()
     await closeMenu(page)
     const backup = path.join(root, 'managed-album.zip')
-    await app.evaluate(({ session }, file) => {
-      session
-        .fromPartition('persist:portable-proof')
-        .once('will-download', (_event, item) => item.setSavePath(file))
-    }, backup)
-    await (
-      await albumMenu(page, album)
+    const exported = await exportSavedZip(
+      app,
+      await albumMenu(page, album),
+      backup,
     )
-      .getByRole('button', { name: 'PC取り込み用ZIPを書き出す', exact: true })
-      .click()
-    await expect
-      .poll(async () => (await readFile(backup).catch(() => null))?.length ?? 0)
-      .toBeGreaterThan(song.length)
+    expect(exported.album.title).toBe(album)
+    expect(exported.tracks.map((track) => track.details.title)).toEqual([
+      'Direct',
+      'Added',
+    ])
+    expect(exported.tracks[1].hash).toBe(
+      createHash('sha256').update(addedAudio).digest('hex'),
+    )
+    await chooseFile(backup)
+    const reimport = await pc.evaluate(() => window.libraryApi.importAudio())
+    expect(reimport?.importSummary).toEqual({ imported: 0, skipped: 2 })
+    expect(reimport?.albums).toHaveLength(1)
+    expect(reimport?.albums[0].tracks).toHaveLength(2)
     await trackTitle(page, 'Direct').click()
     await expect.poll(() => paused(page)).toBe(false)
 
@@ -3186,7 +3233,7 @@ async function verifyAlbumHandoff(previouslyTransferred: boolean) {
       buffer: silence(),
     })
     await closeMenu(page)
-    expect(await counts(page)).toEqual({ tracks: savedRecords + 1, media: 2 })
+    expect(await counts(page)).toEqual({ tracks: savedRecords + 2, media: 3 })
     await expect(trackTitle(page, 'New')).toHaveCount(0)
     if (!previouslyTransferred) {
       await deviceLists(page, 'プレイリスト')
@@ -6574,7 +6621,11 @@ test('album downloads and saved-album filters retain partial saves, combine sear
       name: 'Albumの保存曲を端末内から一括削除',
       exact: true,
     })
-    await albumMenu(page, 'Album')
+    await expect(
+      (await albumMenu(page, 'Album')).getByRole('button', {
+        name: /ZIP.*書き出す/,
+      }),
+    ).toBeDisabled()
     await expect(removeAlbum).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(
@@ -6624,6 +6675,18 @@ test('album downloads and saved-album filters retain partial saves, combine sear
     await downloadTrack(page, '01 One')
     await expect.poll(() => counts(page)).toEqual({ tracks: 1, media: 1 })
     await expect(detailStatus).toHaveText('3曲中1曲保存済み')
+    const partialMenu = await albumMenu(page, 'Album')
+    await expect(
+      partialMenu.getByRole('button', { name: '保存済みの1曲をZIPに書き出す' }),
+    ).toBeEnabled()
+    const partialZip = await exportSavedZip(
+      app,
+      partialMenu,
+      path.join(root, 'partial.zip'),
+    )
+    expect(partialZip.tracks.map((track) => track.details.title)).toEqual([
+      '01 One',
+    ])
     // Partial albums offer both actions; deletion removes only saved songs.
     await albumMenu(page, 'Album')
     await expect(bulk).toBeEnabled()
@@ -9760,6 +9823,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
         '17_ChaChaCha-BonitoYSabroso',
         '22_PasoDoble-EspañaCani',
         '23_Salsa-IWillSurvive',
+        'Walking Alone - SW 29',
       ].map((name, index) => {
         const buffer = silence()
         buffer[100] = index
@@ -9768,7 +9832,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     )
     await closeMenu(page)
     await page
-      .getByRole('button', { name: '端末から取り込み 8曲', exact: true })
+      .getByRole('button', { name: '端末から取り込み 9曲', exact: true })
       .click()
     const edit = async (title: string) => {
       await (
@@ -9868,7 +9932,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await dialog.getByRole('button', { name: '検索をクリア' }).click()
     await expect(search).toBeFocused()
     await expect(search).toHaveValue('')
-    await expect(dialog.getByRole('checkbox')).toHaveCount(8)
+    await expect(dialog.getByRole('checkbox')).toHaveCount(9)
     await dialog
       .getByRole('checkbox', { name: 'Firstを選択', exact: true })
       .check()
@@ -9916,7 +9980,7 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await third.getByRole('button', { name: 'キャンセル', exact: true }).click()
 
     await openBatch()
-    await openTool('曲名から種目を推測')
+    await openTool('曲名から種目・MPMを推測')
     const candidate = (title: string) =>
       dialog.getByRole('combobox', { name: `${title}の種目`, exact: true })
     await expect(candidate('First')).toHaveCount(0)
@@ -9929,6 +9993,12 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     )
     await expect(candidate('22_PasoDoble-EspañaCani')).toHaveValue('パソドブレ')
     await expect(candidate('23_Salsa-IWillSurvive')).toHaveValue('マンボ')
+    const waltz = candidate('Walking Alone - SW 29')
+    await expect(waltz).toHaveValue('ワルツ')
+    await waltz.selectOption('タンゴ')
+    await expect(dialog.getByText('29 MPM（87 BPM）')).toHaveCount(0)
+    await waltz.selectOption('ワルツ')
+    await expect(dialog.getByText('29 MPM（87 BPM）')).toBeVisible()
     const previewAudio = dialog.locator('audio')
     await dialog.getByRole('button', { name: '05_Jaaaaを試聴' }).click()
     await expect
@@ -9944,10 +10014,17 @@ test('Portable album batch editor saves selected tracks and title suggestions', 
     await expect(page.locator('body > audio')).toHaveJSProperty('paused', true)
     await candidate('17_ChaChaCha-BonitoYSabroso').selectOption('タンゴ')
     await dialog
-      .getByRole('button', { name: '種目を保存', exact: true })
+      .getByRole('button', { name: '候補を保存', exact: true })
       .click()
     await expect(dialog).toHaveCount(0)
     await expect(page.locator('audio')).toHaveCount(1)
+    const waltzDetails = await edit('Walking Alone - SW 29')
+    await expect(
+      waltzDetails.getByRole('spinbutton', { name: 'BPM' }),
+    ).toHaveValue('87')
+    await waltzDetails
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click()
     for (const [title, style, assigned] of [
       ['04_J', 'ジャイブ', 'true'],
       ['05_Jaaaa', 'ジャイブ', 'false'],

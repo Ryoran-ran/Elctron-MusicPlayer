@@ -16,7 +16,7 @@ export const catalogBeatsPerMeasure: Partial<Record<DanceStyle, number>> = {
   ジャイブ: 4,
 }
 
-const trackBeatsPerMeasure: Partial<Record<DanceStyle, number>> = {
+export const trackBeatsPerMeasure: Partial<Record<DanceStyle, number>> = {
   ...catalogBeatsPerMeasure,
   サンバ: 2,
   パソドブレ: 2,

@@ -202,7 +202,7 @@
   color: #8b552b;
 }
 .album-editor
-  :is(.dance-style-batch-tracks, .cd-catalog-fields)
+  :is(.dance-style-batch-tracks, .dance-style-tempo, .cd-catalog-fields)
   input[type='checkbox'] {
   flex: none;
   width: 18px;
@@ -239,13 +239,24 @@
 .album-editor .dance-style-preview-button[data-active] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
-.album-editor .dance-style-suggestions label {
+.album-editor .dance-style-suggestions .dance-style-choice {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(148px, 43%);
   align-items: center;
   gap: 6px 12px;
   margin: 0;
   padding: 0;
+}
+.album-editor .dance-style-suggestions .dance-style-tempo {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
 }
 .album-editor .dance-style-suggestions select {
   width: 100%;
@@ -282,7 +293,7 @@
   .album-editor .dance-style-preview-button {
     align-self: start;
   }
-  .album-editor .dance-style-suggestions label {
+  .album-editor .dance-style-suggestions .dance-style-choice {
     grid-template-columns: minmax(0, 1fr);
   }
 }
